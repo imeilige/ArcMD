@@ -116,7 +116,7 @@ func (a *App) splitPaneView(c *ui.Context, s *splitGroup, pane *splitPane, index
 			ui.Column(c).Grow(1).MinHeight(0).Center().Padding(16).Gap(12).Children(func() {
 				ui.Icon(c, iconSplit).FontSize(28).TextColor(c.Theme().TextMuted)
 				ui.Text(c, i18n.T("打开另一篇文档")).FontSize(15).TextColor(c.Theme().TextMuted)
-				if ui.Button(c, i18n.T("选择文档")).Clicked() {
+				if a.button(c, "split-pick-document", i18n.T("选择文档"), sbtnSecondary, false).Clicked() {
 					a.focusPane(index, false)
 					a.openPalette()
 					a.palette.pane = pane

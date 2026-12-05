@@ -317,3 +317,29 @@ func TestStoreAttachmentsDirRoundTripAndSanitizes(t *testing.T) {
 		t.Fatalf("conflicting PerDocAssets survived load: %+v, %v", sanitized, err)
 	}
 }
+
+func TestStoreExternalHistoryRoundTripAndLegacyDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "spaces.json")
+	store := NewStore(path)
+	st, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := st.Add("Shared", "/shared/notes")
+	s.ExternalHistory = true
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Load()
+	if err != nil || got.Version != CurrentVersion || len(got.Spaces) != 1 || !got.Spaces[0].ExternalHistory {
+		t.Fatalf("ExternalHistory round trip = %+v, %v", got, err)
+	}
+
+	if err := os.WriteFile(path, []byte(`{"version":12,"spaces":[{"id":"legacy","name":"Legacy","root":"/legacy"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := store.Load()
+	if err != nil || len(legacy.Spaces) != 1 || legacy.Spaces[0].ExternalHistory {
+		t.Fatalf("legacy load ExternalHistory = %+v, %v", legacy, err)
+	}
+}

@@ -235,7 +235,7 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 			rewritten = append(rewritten, d)
 		}
 	}
-	err = history.CopyTo(src.Root, rel, dst.Root, to, func(name, text string) (string, error) {
+	err = history.CopyTo(a.historyRoot(src), rel, a.historyRoot(dst), to, func(name, text string) (string, error) {
 		for _, d := range docs {
 			if d.rel == name {
 				return relocateText(name, text, d.urls)
@@ -265,7 +265,7 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 			d.live.refreshSourceFromModel()
 		}
 	}
-	if cleanupErr := history.Forget(src.Root, rel); cleanupErr != nil {
+	if cleanupErr := history.Forget(a.historyRoot(src), rel); cleanupErr != nil {
 		a.notify("文档和历史已移动；原位置的历史副本未能清理。%v", cleanupErr)
 	}
 	if !copied && hasExclusiveAssets {
@@ -336,12 +336,13 @@ func (a *App) movingDocuments(sp *space.Space, rel string) ([]*movingDocument, e
 				d.urls[url] = url
 			}
 		}
-		versions, err := history.List(sp.Root, p.Path)
+		histRoot := a.historyRoot(sp)
+		versions, err := history.List(histRoot, p.Path)
 		if err != nil {
 			return nil, err
 		}
 		for _, v := range versions {
-			text, err := history.Read(sp.Root, p.Path, v)
+			text, err := history.Read(histRoot, p.Path, v)
 			if err != nil {
 				return nil, err
 			}
@@ -640,9 +641,10 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (string, er
 			}
 		}
 	}
-	if versions, hErr := history.List(sp.Root, rel); hErr == nil {
+	histRoot := a.historyRoot(sp)
+	if versions, hErr := history.List(histRoot, rel); hErr == nil {
 		for _, v := range versions {
-			if hText, rErr := history.Read(sp.Root, rel, v); rErr == nil {
+			if hText, rErr := history.Read(histRoot, rel, v); rErr == nil {
 				collectFromText(hText)
 			}
 		}
@@ -656,10 +658,10 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (string, er
 				}
 			}
 		}
-		_ = history.CopyTo(sp.Root, rel, sp.Root, to, func(hName, hText string) (string, error) {
+		_ = history.CopyTo(histRoot, rel, histRoot, to, func(hName, hText string) (string, error) {
 			return relocateText(hName, hText, urls)
 		})
-		_ = history.Forget(sp.Root, rel)
+		_ = history.Forget(histRoot, rel)
 
 		if live != nil && !live.isWhiteboard() && !live.isPDF() && !live.isBook() && !live.isMDZ() && !live.isDatabase() {
 			wasClean := !live.changed()

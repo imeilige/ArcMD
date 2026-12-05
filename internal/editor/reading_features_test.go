@@ -221,6 +221,12 @@ func TestInlineMathDigitStartAndAdjacentLiteralDollarRoundTrip(t *testing.T) {
 			wantCount: 2,
 			wantNoEsc: true,
 		},
+		{
+			name:      "digit-math-and-local-image-with-spaces",
+			src:       "See $1$ and ![a](assets/a b.png)\nthen $a_i$.",
+			wantCount: 3, // Two formulas and one image.
+			wantNoEsc: true,
+		},
 	}
 
 	countObjects := func(ed *Editor) int {

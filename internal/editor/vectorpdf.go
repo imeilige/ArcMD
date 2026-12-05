@@ -1104,7 +1104,12 @@ func (e *Editor) exportVectorRowText(
 				for _, rc := range r.layout.SelectionRects(ui.TextInputRange{Start: sub[0], End: sub[1]}) {
 					rx, ry, rw, rh := rc.X, rc.Y, rc.W, rc.H
 					rad := float64(sg.span.Radius) * sc
-					if sg.span.Radius > 0 {
+					if sg.span.PaddingX > 0 || sg.span.PaddingStart > 0 {
+						pl := max(sg.span.PaddingX, 0) + max(sg.span.PaddingStart, 0)
+						pr := max(sg.span.PaddingX, 0)
+						rx -= pl
+						rw += pl + pr
+					} else if sg.span.Radius > 0 {
 						rx -= 1.5
 						rw += 3
 					}

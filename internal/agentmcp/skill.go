@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -19,14 +20,52 @@ type SkillTarget struct {
 }
 
 // ResolveBinaryCommand returns the CLI command path to embed in SKILL.md and
-// MCP configs, falling back to "arcmd" when running from an ephemeral `go run`
-// build cache, test binary, or macOS AppTranslocation path.
+// MCP configs. It prefers "arcmd" when `arcmd` on PATH resolves to the running
+// executable (surviving reinstalls/symlink moves), and falls back to "arcmd"
+// when running from an ephemeral `go run` build cache, test binary, or macOS
+// AppTranslocation path.
 func ResolveBinaryCommand() string {
 	exe, err := os.Executable()
 	if err != nil {
 		return "arcmd"
 	}
-	return resolveBinaryPath(exe)
+	return resolveBinaryCommand(exe, exec.LookPath, filepath.EvalSymlinks)
+}
+
+func resolveBinaryCommand(
+	exe string,
+	lookPath func(string) (string, error),
+	evalSymlinks func(string) (string, error),
+) string {
+	resolved := resolveBinaryPath(exe)
+	if resolved == "arcmd" || lookPath == nil {
+		return resolved
+	}
+	lp, err := lookPath("arcmd")
+	if err != nil || strings.TrimSpace(lp) == "" {
+		return resolved
+	}
+	if sameBinaryPath(lp, resolved, evalSymlinks) {
+		return "arcmd"
+	}
+	return resolved
+}
+
+func sameBinaryPath(a, b string, evalSymlinks func(string) (string, error)) bool {
+	ca := filepath.Clean(strings.TrimSpace(a))
+	cb := filepath.Clean(strings.TrimSpace(b))
+	if ca == cb {
+		return true
+	}
+	if evalSymlinks != nil {
+		if ra, errA := evalSymlinks(ca); errA == nil {
+			ca = filepath.Clean(ra)
+		}
+		if rb, errB := evalSymlinks(cb); errB == nil {
+			cb = filepath.Clean(rb)
+		}
+	}
+	return ca == cb
 }
 
 func resolveBinaryPath(exe string) string {
@@ -146,13 +185,30 @@ func InstallSkillToDir(targetDir, binPath string) (string, error) {
 
 // SkillMarkdown renders the complete SKILL.md file teaching local AI agents
 // how to operate ArcMD Spaces, documents, rich annotations, whiteboards, and databases.
-func SkillMarkdown(binPath string) string {
-	cmd := strings.TrimSpace(binPath)
-	if cmd == "" {
-		cmd = "arcmd"
-	} else if strings.ContainsAny(cmd, " \t") {
-		cmd = `"` + cmd + `"`
+func skillFallbackCandidates(binPath string) string {
+	cands := []string{
+		`"$HOME/.local/bin/arcmd"`,
+		`"$HOME/.local/opt/arcmd/arcmd"`,
+		`/opt/arcmd/arcmd`,
 	}
+	trimmed := strings.TrimSpace(binPath)
+	if trimmed != "" && !strings.EqualFold(trimmed, "arcmd") && !strings.EqualFold(trimmed, "arcmd.exe") {
+		clean := filepath.ToSlash(filepath.Clean(trimmed))
+		if clean != "/opt/arcmd/arcmd" &&
+			!strings.HasSuffix(clean, "/.local/bin/arcmd") &&
+			!strings.HasSuffix(clean, "/.local/opt/arcmd/arcmd") {
+			quoted := trimmed
+			if strings.ContainsAny(quoted, " \t'\"\\") {
+				quoted = `"` + strings.ReplaceAll(quoted, `"`, `\"`) + `"`
+			}
+			cands = append(cands, quoted)
+		}
+	}
+	return strings.Join(cands, " ")
+}
+
+func SkillMarkdown(binPath string) string {
+	cands := skillFallbackCandidates(binPath)
 	var b strings.Builder
 	b.WriteString(`---
 name: arcmd
@@ -163,26 +219,58 @@ description: Operate the user's local ArcMD app, Spaces, rich Markdown notes, ha
 
 ArcMD is a native rich-document workspace. When the ArcMD desktop app is open, CLI and MCP commands automatically synchronize with the live window over local IPC (updating the sidebar, switching Spaces, preserving ` + "`⌘Z`" + ` undo on open documents, and avoiding file conflicts). When the desktop app is closed, the exact same commands operate safely on disk.
 
-If the ` + "`arcmd`" + ` MCP server is connected in your environment, prefer its structured MCP tools (` + "`space_*`" + `, ` + "`doc_*`" + `, ` + "`whiteboard_write`" + `, ` + "`database_*`" + `). Otherwise run the CLI commands below (add ` + "`-json`" + ` whenever you want machine-readable JSON output).
+If the ` + "`arcmd`" + ` MCP server is connected in your environment, prefer its structured MCP tools (` + "`space_*`" + `, ` + "`doc_*`" + ` including ` + "`doc_daily`" + `, ` + "`doc_tasks`" + `, ` + "`doc_graph`" + `, ` + "`doc_properties`" + `, ` + "`doc_history_export`" + `, plus ` + "`whiteboard_write`" + `, ` + "`database_*`" + `). Otherwise run the CLI commands below (add ` + "`json`" + ` / ` + "`-json`" + ` whenever you want machine-readable JSON output).
 
 ## 1. Quick CLI Reference
 
+### Binary Resolution
+Do not hardcode an absolute install path like ` + "`/opt/arcmd/arcmd`" + `. Prefer ` + "`arcmd`" + ` directly on ` + "`PATH`" + ` (e.g. ` + "`~/.local/bin/arcmd`" + `), falling back to standard install locations only when ` + "`command -v arcmd`" + ` is empty (when not on ` + "`PATH`" + `, invoke ` + "`\"$ARCMD_BIN\"`" + `):
+` + "```sh" + `
+ARCMD_BIN="$(command -v arcmd 2>/dev/null || true)"
+if [ -z "$ARCMD_BIN" ]; then
+  for cand in ` + cands + `; do
+    [ -x "$cand" ] && { ARCMD_BIN="$cand"; break; }
+  done
+fi
+[ -x "$ARCMD_BIN" ] || { echo "arcmd binary not found" >&2; exit 1; }
+` + "```" + `
+
+ArcMD also supports Obsidian-style ` + "`key=value`" + ` syntax (` + "`arcmd [space=\"Name\"] <command> [key=value ...] [flags]`" + `, bare flags like ` + "`json`" + ` / ` + "`open`" + ` / ` + "`todo`" + ` / ` + "`counts`" + `, plus interactive TUI via ` + "`arcmd shell`" + `):
+` + "```sh" + `
+arcmd help                                         # Categorized command overview (or: help <command>)
+arcmd version                                      # Version, runtime, live/offline mode
+arcmd spaces                                       # List Spaces (* marks active)
+arcmd space="研发规范" files kind=markdown          # List Markdown docs in a Space
+arcmd daily:append content="- [ ] 评审架构方案" open # Append to today's Daily Note
+arcmd tasks todo                                   # List incomplete checklist tasks
+arcmd task file="Q4 规划.md" line=12 done           # Mark a checklist item done
+arcmd tags counts                                  # List #tags with counts
+arcmd backlinks file="架构设计.md"                  # Incoming backlinks & snippets
+arcmd unresolved                                   # Broken [[wikilinks]]
+arcmd orphans                                      # Notes with zero backlinks
+arcmd property:set file="Q4 规划.md" name=status value=active
+arcmd history:diff file="Q4 规划.md"                # Unified diff vs latest snapshot
+arcmd export file="Q4 规划.md" format=pdf out="/tmp/q4.pdf"
+arcmd cli status                                   # Check/manage PATH registration (cli install|uninstall)
+arcmd completion zsh                               # Generate zsh / bash / fish completions
+` + "```" + `
+
 ### Status & Spaces
 ` + "```sh" + `
-` + cmd + ` status -json
-` + cmd + ` space list -json
-` + cmd + ` space create -name "研发规范" -icon "🛠️" -color "#245BDB" -switch
-` + cmd + ` space switch "研发规范"
-` + cmd + ` space update -space "研发规范" -appearance dark -attachments "assets"
-` + cmd + ` space remove "旧空间"   # Removes from ArcMD list only; physical folder stays untouched
+arcmd status -json
+arcmd space list -json
+arcmd space create -name "研发规范" -icon "🛠️" -color "#245BDB" -switch
+arcmd space switch "研发规范"
+arcmd space update -space "研发规范" -appearance dark -attachments "assets"
+arcmd space remove "旧空间"   # Removes from ArcMD list only; physical folder stays untouched
 ` + "```" + `
 
 ### Documents (List, Search, Read, Create, Edit, Organize, Safe Trash)
 ` + "```sh" + `
-` + cmd + ` doc list -space "研发规范" -json
-` + cmd + ` doc search -space "研发规范" "延迟优化"
-` + cmd + ` doc read -space "研发规范" -lines "架构设计.md"
-` + cmd + ` doc create -space "研发规范" -title "Q4 规划" -icon "🎯" -cover "gradient:dawn" -open -stdin <<'EOF'
+arcmd doc list -space "研发规范" -json
+arcmd doc search -space "研发规范" "延迟优化"
+arcmd doc read -space "研发规范" -lines "架构设计.md"
+arcmd doc create -space "研发规范" -title "Q4 规划" -icon "🎯" -cover "gradient:dawn" -open -stdin <<'EOF'
 # Q4 规划
 
 > [!IMPORTANT]
@@ -190,23 +278,23 @@ If the ` + "`arcmd`" + ` MCP server is connected in your environment, prefer its
 EOF
 
 # Edit modes: replace | patch | append | prepend | frontmatter
-` + cmd + ` doc edit -space "研发规范" -mode append -heading "## 待办" "Q4 规划.md" -stdin <<'EOF'
+arcmd doc edit -space "研发规范" -mode append -heading "## 待办" "Q4 规划.md" -stdin <<'EOF'
 - [ ] 完成 <span style="border-bottom:1.5px solid #D83931" data-mark="circle" data-mark-color="red">MCP 与 CLI 双通道验证</span>
 EOF
 
-` + cmd + ` doc edit -space "研发规范" -mode patch -old "待确认" -new "已排期" "Q4 规划.md"
-` + cmd + ` doc organize -space "研发规范" -op pin "Q4 规划.md"
-` + cmd + ` doc organize -space "研发规范" -op move -to-dir "归档" "旧方案.md"
-` + cmd + ` doc delete -space "研发规范" "草稿.md"     # Moves to OS Trash + 30-day ArcMD Recently Deleted backup
-` + cmd + ` doc trash-list
-` + cmd + ` doc restore -id "<trashID>"
+arcmd doc edit -space "研发规范" -mode patch -old "待确认" -new "已排期" "Q4 规划.md"
+arcmd doc organize -space "研发规范" -op pin "Q4 规划.md"
+arcmd doc organize -space "研发规范" -op move -to-dir "归档" "旧方案.md"
+arcmd doc delete -space "研发规范" "草稿.md"     # Moves to OS Trash + 30-day ArcMD Recently Deleted backup
+arcmd doc trash-list
+arcmd doc restore -id "<trashID>"
 ` + "```" + `
 
 ### Hand-Drawn Excalidraw Whiteboards (` + "`.excalidraw.svg`" + `)
 Never hand-craft base64 SVG metadata. Let ArcMD synthesize Rough hand-drawn strokes and connector bindings from Mermaid or declarative JSON, and optionally embed right into a document:
 ` + "```sh" + `
 # 1) Convert Mermaid flowchart/sequenceDiagram into an editable hand-drawn whiteboard + embed into a doc:
-` + cmd + ` board write -space "研发规范" -path "assets/agent-flow.excalidraw.svg" -embed "Q4 规划.md" -caption "Agent 调用链路" -mermaid <<'EOF'
+arcmd board write -space "研发规范" -path "assets/agent-flow.excalidraw.svg" -embed "Q4 规划.md" -caption "Agent 调用链路" -mermaid <<'EOF'
 flowchart LR
   A[本地 Agent] -->|MCP / CLI| B{ArcMD 控制层}
   B -->|实时 IPC| C([桌面端窗口])
@@ -214,7 +302,7 @@ flowchart LR
 EOF
 
 # 2) Or pass declarative JSON elements (auto-sizes boxes and snaps "from" -> "to" arrows):
-` + cmd + ` board write -space "研发规范" -path "路线图.excalidraw.svg" -elements-stdin <<'EOF'
+arcmd board write -space "研发规范" -path "路线图.excalidraw.svg" -elements-stdin <<'EOF'
 [
   {"id": "n1", "type": "rectangle", "text": "需求调研", "color": "blue"},
   {"id": "n2", "type": "diamond", "text": "架构评审", "color": "orange"},
@@ -230,7 +318,7 @@ EOF
 Always use ` + "`arcmd db`" + ` (or ` + "`database_schema`" + ` / ` + "`database_records`" + `) so schema JSON, formula/rollup evaluation, backing ` + "`.md`" + ` frontmatter, and GFM snapshot tables stay in sync:
 ` + "```sh" + `
 # Create a database with typed properties, views, and initial records from JSON:
-` + cmd + ` db create -space "研发规范" -path "任务看板.db.md" -spec-stdin <<'EOF'
+arcmd db create -space "研发规范" -path "任务看板.db.md" -spec-stdin <<'EOF'
 {
   "title": "任务看板",
   "icon": "📋",
@@ -254,10 +342,10 @@ Always use ` + "`arcmd db`" + ` (or ` + "`database_schema`" + ` / ` + "`database
 }
 EOF
 
-` + cmd + ` db query -space "研发规范" -db "任务看板.db.md" -json
-` + cmd + ` db add-record -space "研发规范" -db "任务看板.db.md" -title "补充单元测试" -fields '{"状态":"未开始","优先级":"P1","进度":0.2}'
-` + cmd + ` db update-record -space "研发规范" -db "任务看板.db.md" -record "接入 MCP Server" -fields '{"进度":1}'
-` + cmd + ` db embed -space "研发规范" -db "任务看板.db.md" -view "状态看板" -doc "Q4 规划.md"
+arcmd db query -space "研发规范" -db "任务看板.db.md" -json
+arcmd db add-record -space "研发规范" -db "任务看板.db.md" -title "补充单元测试" -fields '{"状态":"未开始","优先级":"P1","进度":0.2}'
+arcmd db update-record -space "研发规范" -db "任务看板.db.md" -record "接入 MCP Server" -fields '{"进度":1}'
+arcmd db embed -space "研发规范" -db "任务看板.db.md" -view "状态看板" -doc "Q4 规划.md"
 ` + "```" + `
 
 ---

@@ -124,3 +124,109 @@ func TestRelocateImagesKeepsUndoAndRoundTrip(t *testing.T) {
 		check()
 	}
 }
+
+func TestBlockAlignAndImageWidthClearHeightUndo(t *testing.T) {
+	e := NewEngine(New())
+	img := NewBlock("image", "pic")
+	img.URL = "assets/a.png"
+	img.ImageWidth = 300
+	img.ImageHeight = 180
+	e.Insert(img)
+	imgID := e.Doc.Blocks[0].ID
+
+	if !e.SetBlockAlign(imgID, "left") || e.Doc.Blocks[0].Align != "left" {
+		t.Fatal("SetBlockAlign left failed")
+	}
+	if e.SetBlockAlign(imgID, "left") {
+		t.Fatal("redundant SetBlockAlign should return false")
+	}
+	if e.SetBlockAlign(imgID, "invalid") {
+		t.Fatal("invalid align should be rejected")
+	}
+	e.SetImageWidth(imgID, 420)
+	if e.Doc.Blocks[0].ImageWidth != 420 || e.Doc.Blocks[0].ImageHeight != 0 {
+		t.Fatalf("SetImageWidth should clear ImageHeight, got %v x %v", e.Doc.Blocks[0].ImageWidth, e.Doc.Blocks[0].ImageHeight)
+	}
+	e.SetImageWidth(imgID, 0)
+	if e.Doc.Blocks[0].ImageWidth != 0 || e.Doc.Blocks[0].ImageHeight != 0 {
+		t.Fatalf("SetImageWidth(0) should reset both, got %v x %v", e.Doc.Blocks[0].ImageWidth, e.Doc.Blocks[0].ImageHeight)
+	}
+
+	e.Undo()
+	if e.Doc.Blocks[0].ImageWidth != 420 {
+		t.Fatalf("undo width got %v, want 420", e.Doc.Blocks[0].ImageWidth)
+	}
+	e.Undo()
+	if e.Doc.Blocks[0].ImageWidth != 300 || e.Doc.Blocks[0].ImageHeight != 180 {
+		t.Fatalf("undo height restore got %v x %v", e.Doc.Blocks[0].ImageWidth, e.Doc.Blocks[0].ImageHeight)
+	}
+	e.Undo()
+	if e.Doc.Blocks[0].Align != "" {
+		t.Fatalf("undo align got %q", e.Doc.Blocks[0].Align)
+	}
+
+	e.ReadOnly = true
+	if e.SetBlockAlign(imgID, "right") {
+		t.Fatal("readOnly SetBlockAlign should fail")
+	}
+	e.SetImageWidth(imgID, 200)
+	if e.Doc.Blocks[0].ImageWidth != 300 {
+		t.Fatal("readOnly SetImageWidth should be ignored")
+	}
+}
+
+func TestInlineImageReplaceSizeDeleteAndReadOnly(t *testing.T) {
+	p := NewBlock("paragraph", "")
+	p.Runs = []Run{
+		{Text: "hi "},
+		InlineImageRun(InlineImage{URL: "assets/old.png", Alt: "badge", Width: 24, Height: 24}, Style{Link: "https://example.com"}),
+		{Text: " end"},
+	}
+	doc := &Document{Format: "arcmd", Version: CurrentVersion, Blocks: []*Block{p}}
+	e := NewEngine(doc)
+	at := Len("hi ")
+
+	if !e.ReplaceInlineImage(at, "assets/old.png", "assets/new.png") {
+		t.Fatal("ReplaceInlineImage failed")
+	}
+	gotRun := e.Doc.Blocks[0].Runs[1]
+	if gotRun.Image.URL != "assets/new.png" || gotRun.Image.Alt != "badge" || gotRun.Style.Link != "https://example.com" {
+		t.Fatalf("ReplaceInlineImage corrupted run: %+v", gotRun)
+	}
+	if e.ReplaceInlineImage(at, "assets/old.png", "assets/stale.png") {
+		t.Fatal("stale expectedURL should fail")
+	}
+
+	if !e.SetInlineImageSize(at, 120, 0) {
+		t.Fatal("SetInlineImageSize failed")
+	}
+	gotRun = e.Doc.Blocks[0].Runs[1]
+	if gotRun.Image.Width != 120 || gotRun.Image.Height != 0 {
+		t.Fatalf("SetInlineImageSize got %v x %v", gotRun.Image.Width, gotRun.Image.Height)
+	}
+
+	if !e.DeleteInlineImage(at) {
+		t.Fatal("DeleteInlineImage failed")
+	}
+	if e.Doc.Blocks[0].Text() != "hi  end" {
+		t.Fatalf("after DeleteInlineImage text = %q", e.Doc.Blocks[0].Text())
+	}
+
+	e.Undo()
+	if len(e.Doc.Blocks[0].Runs) < 2 || e.Doc.Blocks[0].Runs[1].Image.URL != "assets/new.png" {
+		t.Fatalf("undo DeleteInlineImage failed: %+v", e.Doc.Blocks[0].Runs)
+	}
+	e.Undo()
+	if e.Doc.Blocks[0].Runs[1].Image.Width != 24 || e.Doc.Blocks[0].Runs[1].Image.Height != 24 {
+		t.Fatalf("undo SetInlineImageSize failed: %+v", e.Doc.Blocks[0].Runs[1].Image)
+	}
+	e.Undo()
+	if e.Doc.Blocks[0].Runs[1].Image.URL != "assets/old.png" {
+		t.Fatalf("undo ReplaceInlineImage failed: %+v", e.Doc.Blocks[0].Runs[1].Image)
+	}
+
+	e.ReadOnly = true
+	if e.ReplaceInlineImage(at, "assets/old.png", "assets/ro.png") || e.SetInlineImageSize(at, 80, 0) || e.DeleteInlineImage(at) {
+		t.Fatal("readOnly inline image mutations should fail")
+	}
+}

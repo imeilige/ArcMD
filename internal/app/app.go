@@ -18,6 +18,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/agentmcp"
@@ -38,7 +39,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "0.5.6"
+const Version = "0.6.1"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
@@ -87,6 +88,7 @@ type spaceSession struct {
 	tabScroll   ui.ScrollState
 	tabViewport float32
 	tabScrollTo *place
+	morphDrafts [homeActCount]homeMorphDraft
 	// doc is the document the space showed when it was left: its own, or
 	// a favorite of another space, which it shows again on coming back.
 	doc           *document
@@ -159,6 +161,8 @@ type App struct {
 	// URL, so a missing picture does not walk the attachment folder every
 	// frame; dropped whenever files change.
 	imgResolved map[imageKey]resolvedImage
+	imgRefGen   uint64
+	imgRefCache map[string]cachedImageRefCount
 	// selfWrites remembers the files ArcMD just wrote, so its own asset
 	// writes do not trigger attachment relinking.
 	selfWrites map[string]time.Time
@@ -199,6 +203,7 @@ type App struct {
 
 	palette  palette
 	newModal newModalState
+	home     spaceHomeState
 	// qa is the panel of questions about the space (qa.go).
 	qa qaState
 	// pager is the strip of spaces the sidebar pages along (spaceswitch.go),
@@ -241,16 +246,18 @@ type App struct {
 	library   library
 	spaceForm spaceForm
 	// settingsOpen shows the settings window on settingsTab.
-	settingsOpen    bool
-	settingsTab     string
-	shortcutQuery   string
-	moreMenuOpen    bool
-	codeMaxHBuf     string
-	imageMaxHBuf    string
-	codeMaxHSynced  float32
-	imageMaxHSynced float32
-	toolbarModal    customToolbarModal
-	styleCfg        styleConfigState
+	settingsOpen         bool
+	settingsTab          string
+	settingsSpaceOffline map[string]bool
+	shortcutQuery        string
+	moreMenuOpen         bool
+	codeMaxHBuf          string
+	imageMaxHBuf         string
+	codeMaxHSynced       float32
+	imageMaxHSynced      float32
+	toolbarModal         customToolbarModal
+	styleCfg             styleConfigState
+	tagBadgeCache        tagBadgeCacheState
 	// look is the window's look this frame, the two spaces either side
 	// mixed while paging; docTheme the system's theme the document's card
 	// keeps. paperDark is the active space's light or dark, which the
@@ -262,6 +269,9 @@ type App struct {
 	// pickFiles, when set, asks for pictures in place of the system's
 	// dialog: tests answer it.
 	pickFiles func(done func(paths []string))
+	// saveImageDialog and openExternal substitute for native dialogs/shells in tests.
+	saveImageDialog func(defaultName string, done func(string))
+	openExternal    func(target string)
 	// revealFile substitutes for the platform file manager in image tests.
 	revealFile func(path string)
 	// notices are messages for the user, shown as toasts by the next frame.
@@ -287,8 +297,10 @@ type App struct {
 	newWindow func(title string, view func(*ui.Context), close func() bool) windowHandle
 	// watchFiles follows a space's folder (watch.go), and watches are the
 	// folders followed, by space ID.
-	watchFiles watchFunc
-	watches    map[string]folderWatch
+	watchFiles        watchFunc
+	watches           map[string]folderWatch
+	pendingWatchAlive *atomic.Bool
+	lastFocusSync     time.Time
 	// search is the command bar's full-text search (search.go).
 	search searchState
 	// prefs are the preferences beyond the spaces (prefs.json); prefsBroken
@@ -309,10 +321,11 @@ type App struct {
 	unsaved                                 unsavedPrompt
 	// versions is the history window (versions.go); bin keeps what was
 	// deleted recently, which the library lists (trash.go).
-	versions   versionsState
-	gitChanges gitChangesState
-	mergeUI    threeWayMergeState
-	bin        trashbin.Bin
+	versions     versionsState
+	gitChanges   gitChangesState
+	mergeUI      threeWayMergeState
+	cleanupModal attachmentCleanupModal
+	bin          trashbin.Bin
 	// printFile, when set, takes the PDF to print in place of the system's
 	// viewer: tests answer it.
 	services            ui.Services
@@ -367,6 +380,8 @@ type App struct {
 	clipperChecked     bool
 	clipperExtInput    string
 	controlExec        func(func() (any, error)) (any, error)
+	readingPos         map[place]readingPosition
+	readingPosDirty    bool
 }
 
 // trashItem moves the file or folder at p to the system's trash.
@@ -381,14 +396,15 @@ func (a *App) trashItem(p string) error {
 // document on the first run.
 func New(cfg Config) (*App, error) {
 	a := &App{
-		cfg:       cfg,
-		store:     space.NewStore(filepath.Join(cfg.ConfigDir, "spaces.json")),
-		plugins:   plugin.NewManager(filepath.Join(cfg.ConfigDir, "plugins")),
-		sessions:  make(map[string]*spaceSession),
-		openDocs:  make(map[place]*document),
-		prefStore: prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")},
-		bin:       trashbin.Bin{Dir: filepath.Join(cfg.ConfigDir, "trash")},
-		qa:        qaState{secrets: prefs.Secrets{Dir: filepath.Join(cfg.ConfigDir, "credentials")}},
+		cfg:        cfg,
+		store:      space.NewStore(filepath.Join(cfg.ConfigDir, "spaces.json")),
+		plugins:    plugin.NewManager(filepath.Join(cfg.ConfigDir, "plugins")),
+		sessions:   make(map[string]*spaceSession),
+		openDocs:   make(map[place]*document),
+		readingPos: make(map[place]readingPosition),
+		prefStore:  prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")},
+		bin:        trashbin.Bin{Dir: filepath.Join(cfg.ConfigDir, "trash")},
+		qa:         qaState{secrets: prefs.Secrets{Dir: filepath.Join(cfg.ConfigDir, "credentials")}},
 		// The spaces fade in on coming back from the library, not at start.
 		library: library{frames: 1},
 	}
@@ -430,6 +446,7 @@ func New(cfg Config) (*App, error) {
 	a.initPlugins()
 	a.reloadPlugins()
 	a.syncTree()
+	a.loadReadingPositions()
 	skipRestore := false
 	if guard := a.startupGuardPath(); guard != "" {
 		if _, err := os.Stat(guard); err == nil {
@@ -495,6 +512,11 @@ func (a *App) firstRun() error {
 		return err
 	}
 	sp := a.state.Add("Personal", root)
+	if sp.Theme != nil {
+		sp.Theme.TimeGradient = true
+		sp.Theme.Intensity = 1
+		sp.Theme.Noise = 1
+	}
 	if docs, _ := vault.List(root); len(docs) == 0 {
 		if err := vault.Write(root, "Welcome.md", welcome); err != nil {
 			return err
@@ -520,6 +542,8 @@ func AcquireSingleInstance(cfg Config) bool {
 // Run opens the window and runs the app until it quits.
 func (a *App) Run() error {
 	mygo.App.SetPath(mygo.PathUserData, a.cfg.ConfigDir)
+	// MyGo reopens crash.log in PathLogs when a packaged app starts.
+	mygo.App.SetPath(mygo.PathLogs, a.cfg.ConfigDir)
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
@@ -636,6 +660,7 @@ func (a *App) Run() error {
 			TrafficLightPosition: &mygo.Point{X: 18, Y: 20},
 			Vibrancy:             mygo.VibrancySidebar,
 		}, a.View)
+		a.win.OnFocus(func() { a.win.Update(a.onWindowFocus) })
 		a.win.OnLeaveFullScreen(func() {
 			if a.hideAfterFullScreen {
 				a.hideAfterFullScreen = false
@@ -688,36 +713,6 @@ func (a *App) clearStartupGuard() {
 	a.startupPending = ""
 }
 
-func (a *App) fileMenu() *mygo.MenuItem {
-	items := []*mygo.MenuItem{
-		{Role: mygo.RoleNew},
-		{Role: mygo.RoleOpen},
-		{Role: mygo.RoleOpenRecent},
-		mygo.Separator(),
-		{Label: i18n.T("关闭标签"), Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.closeActiveTab()
-		}},
-	}
-	if runtime.GOOS == "darwin" {
-		items = append(items,
-			&mygo.MenuItem{Role: mygo.RoleSave},
-			&mygo.MenuItem{Role: mygo.RoleDuplicate},
-			&mygo.MenuItem{Role: mygo.RoleRename},
-			&mygo.MenuItem{Role: mygo.RoleMoveTo},
-			&mygo.MenuItem{Role: mygo.RoleRevert},
-		)
-	} else {
-		items = append(items,
-			&mygo.MenuItem{Role: mygo.RoleSave},
-			&mygo.MenuItem{Role: mygo.RoleSaveAs},
-			&mygo.MenuItem{Role: mygo.RoleRevert},
-			mygo.Separator(),
-			&mygo.MenuItem{Role: mygo.RoleQuit},
-		)
-	}
-	return &mygo.MenuItem{Role: mygo.RoleFileMenu, Submenu: items}
-}
-
 type mainWindow interface {
 	Show()
 	Hide()
@@ -762,7 +757,9 @@ func (a *App) closeMain(w mainWindow, goos string) bool {
 	}
 	a.finishSpaceEdit()
 	a.captureTabs()
+	a.captureSplits()
 	a.saveState()
+	a.flushReadingPositions()
 	if goos == "darwin" && !a.quitting {
 		if w != nil {
 			if w.IsFullScreen() {
@@ -810,6 +807,43 @@ func (a *App) appMenu() *mygo.MenuItem {
 		mygo.Separator(),
 		{Role: mygo.RoleQuit},
 	}}
+}
+
+// fileMenu provides File actions including opening an existing folder as a
+// space, without accelerators that would intercept ArcMD's custom keymap.
+func (a *App) fileMenu() *mygo.MenuItem {
+	items := []*mygo.MenuItem{
+		{Label: i18n.T("新建文档"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showMainWindow()
+			a.win.Update(func() { a.newDoc(a.currentDir()) })
+		}},
+		{Label: i18n.T("新建空间…"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showMainWindow()
+			a.win.Update(a.newSpaceForm)
+		}},
+		mygo.Separator(),
+		{Label: i18n.T("打开文件…"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showMainWindow()
+			a.win.Update(a.chooseExternalFiles)
+		}},
+		{Label: i18n.T("打开文件夹作为空间…"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showMainWindow()
+			a.win.Update(a.openFolderAsSpace)
+		}},
+		{Label: i18n.T("导入文件夹…"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showMainWindow()
+			a.win.Update(a.pickAndImportFolder)
+		}},
+		mygo.Separator(),
+		{Label: i18n.T("关闭标签"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.closeActiveTab()
+		}},
+		{Role: mygo.RoleClose},
+	}
+	if runtime.GOOS != "darwin" {
+		items = append(items, &mygo.MenuItem{Role: mygo.RoleQuit})
+	}
+	return &mygo.MenuItem{Role: mygo.RoleFileMenu, Submenu: items}
 }
 
 // formatMenu is the Format menu without MyGo's default alignment items: the
@@ -992,16 +1026,10 @@ func (a *App) retireClosedDocuments(candidates ...*document) {
 			a.imgResolved = compact
 		}
 	}
-	if a.search.hitsKey.doc != nil && !resident[a.search.hitsKey.doc] {
-		a.search.hitsKey = hitsKey{}
-		a.search.hits = nil
-	}
-	if len(a.search.liveDocs) > 0 {
-		for d := range a.search.liveDocs {
-			if !resident[d] {
-				delete(a.search.liveDocs, d)
-				a.search.overlayReady = false
-			}
+	for d := range a.search.liveDocs {
+		if !resident[d] {
+			a.search.invalidateOverlay()
+			break
 		}
 	}
 }
@@ -1089,6 +1117,8 @@ func (a *App) probeImageResourceFor(d *document, url string) editor.ImageResourc
 // file or folder of the space changed.
 func (a *App) invalidateResolvedImages() {
 	a.imgResolved = nil
+	a.imgRefGen++
+	clear(a.imgRefCache)
 	a.invalidateNoteTargets()
 }
 
@@ -1107,6 +1137,8 @@ func (a *App) session(id string) *spaceSession {
 // refreshTree reads the active space's folder again.
 func (a *App) refreshTree() {
 	a.treeFor = ""
+	a.imgRefGen++
+	clear(a.imgRefCache)
 	a.invalidatePageDBCache("")
 	a.invalidateNoteTargets()
 	a.syncTree()
@@ -1167,7 +1199,7 @@ func (a *App) openIn(sp *space.Space, rel string) {
 		if a.at < len(a.history) && a.history[a.at] == p {
 			return
 		}
-		if len(a.history) > 0 {
+		if len(a.history) > 0 && a.at < len(a.history) {
 			a.history = a.history[:a.at+1]
 		}
 		a.history = append(a.history, p)
@@ -1195,6 +1227,7 @@ func (a *App) showIn(sp *space.Space, rel string) (shown bool) {
 		for i, p := range a.split.panes {
 			if p.doc != nil && p.doc.space == sp && p.doc.rel == rel {
 				a.focusPane(i, true)
+				a.closeWhatsNew()
 				return true
 			}
 		}
@@ -1205,9 +1238,14 @@ func (a *App) showIn(sp *space.Space, rel string) (shown bool) {
 			for i, p := range group.panes {
 				if p.doc != nil && p.doc.space == sp && p.doc.rel == rel {
 					if a.split != group {
-						return a.restoreSplit(group, i)
+						if a.restoreSplit(group, i) {
+							a.closeWhatsNew()
+							return true
+						}
+						return false
 					}
 					a.focusPane(i, false)
+					a.closeWhatsNew()
 					return true
 				}
 			}
@@ -1215,6 +1253,7 @@ func (a *App) showIn(sp *space.Space, rel string) (shown bool) {
 	}
 	active := sp == a.state.ActiveSpace()
 	if a.doc != nil && a.doc.space == sp && a.doc.rel == rel {
+		a.closeWhatsNew()
 		return true
 	}
 	if w := a.windowOf(sp.ID, rel); w != nil {
@@ -1231,6 +1270,7 @@ func (a *App) showIn(sp *space.Space, rel string) (shown bool) {
 		if errors.Is(err, os.ErrNotExist) {
 			a.forgetCopied(sp.ID, rel)
 			a.state.Forget(sp.ID, rel)
+			a.forgetReadingPositions(sp.ID, rel)
 			a.saveState()
 			a.refreshTree()
 		} else {
@@ -1262,6 +1302,7 @@ func (a *App) showIn(sp *space.Space, rel string) (shown bool) {
 		a.suspendSplit()
 	}
 	prev := a.doc
+	a.rememberReadingPosition(prev)
 	a.syncOpen() // the document left, if pinned, stays open
 	activeSp := a.state.ActiveSpace()
 	var cached *document
@@ -1276,11 +1317,13 @@ func (a *App) showIn(sp *space.Space, rel string) (shown bool) {
 	}
 	if resident := a.residentDocument(sp.ID, rel); resident != nil {
 		if !resident.dirty() && resident.diskText != text {
-			replacement := openDocument(sp, rel, text, resident.source)
+			replacement := a.openDoc(sp, rel, text, resident.source)
 			if resident.isPDF() && replacement.isPDF() {
-				replacement.pdf.GoToPage(resident.pdf.CurrentPage, true)
+				page, frac := resident.pdf.Position()
+				replacement.pdf.RestorePosition(page, frac)
 			} else if resident.isBook() && replacement.isBook() {
-				replacement.book.GoToChapter(resident.book.CurrentChapter, true)
+				ch, sy := resident.book.Position()
+				replacement.book.RestorePosition(ch, sy)
 				replacement.book.SidebarOpen = resident.book.SidebarOpen
 				replacement.book.ShowSource = resident.book.ShowSource
 			} else if resident.isMDZ() && replacement.isMDZ() {
@@ -1305,8 +1348,10 @@ func (a *App) showIn(sp *space.Space, rel string) (shown bool) {
 		a.doc = cached
 	} else {
 		preferSource := cached != nil && cached.rel == rel && cached.source
-		a.doc = openDocument(sp, rel, text, preferSource)
+		a.doc = a.openDoc(sp, rel, text, preferSource)
+		a.restoreReadingPosition(a.doc)
 	}
+	a.closeWhatsNew()
 	if a.doc.isDatabase() {
 		if (prev == nil || prev.space != sp || prev.rel != rel) && !sp.IsExternal() {
 			sp.SetExpanded(rel, true)
@@ -1396,6 +1441,9 @@ func (a *App) reveal(rel string) {
 
 // canGo reports whether the history has a document step steps away.
 func (a *App) canGo(step int) bool {
+	if step < 0 && a.updates.whatsNewOpen {
+		return true
+	}
 	i := a.at + step
 	return i >= 0 && i < len(a.history)
 }
@@ -1403,6 +1451,10 @@ func (a *App) canGo(step int) bool {
 // goHistory goes back (-1) or forward (+1) in the history, switching space
 // where the document is in another.
 func (a *App) goHistory(step int) {
+	if step < 0 && a.updates.whatsNewOpen {
+		a.closeWhatsNew()
+		return
+	}
 	if a.split != nil {
 		a.paneNavigation = true
 		defer func() { a.paneNavigation = false; a.syncSplit() }()
@@ -1459,11 +1511,13 @@ func (a *App) reload() {
 		a.notify("重新载入 %s 失败。%v", vault.Title(rel), err)
 		return
 	}
-	next := openDocument(a.doc.space, rel, text, source)
+	next := a.openDoc(a.doc.space, rel, text, source)
 	if a.doc.isPDF() && next.isPDF() {
-		next.pdf.GoToPage(a.doc.pdf.CurrentPage, true)
+		page, frac := a.doc.pdf.Position()
+		next.pdf.RestorePosition(page, frac)
 	} else if a.doc.isBook() && next.isBook() {
-		next.book.GoToChapter(a.doc.book.CurrentChapter, true)
+		ch, sy := a.doc.book.Position()
+		next.book.RestorePosition(ch, sy)
 		next.book.SidebarOpen = a.doc.book.SidebarOpen
 		next.book.ShowSource = a.doc.book.ShowSource
 	} else if a.doc.isMDZ() && next.isMDZ() {
@@ -1520,7 +1574,7 @@ func (a *App) newDocAt(dir string, index int) {
 		title.Level = 1
 		doc.Blocks = []*model.Block{title, model.NewBlock("paragraph", "")}
 	}
-	content := editor.ExportMarkdown(doc)
+	content := a.exportNewMarkdown(doc)
 	rel, err := vault.CreateFile(sp.Root, dir, untitled, ".md", content)
 	if err != nil {
 		a.notify("新建文档失败。%v", err)
@@ -1821,7 +1875,7 @@ func (a *App) movedImpl(sp *space.Space, from, to string, refreshTree, relinkSec
 	if sp.IsExternal() && from != to {
 		delete(sp.ExternalFiles, from)
 	}
-	_ = history.Move(sp.Root, from, to)
+	_ = history.Move(a.historyRoot(sp), from, to)
 	a.state.Renamed(sp.ID, from, to)
 	a.invalidateResolvedImages()
 	a.invalidateConflictsCache()
@@ -1936,8 +1990,22 @@ func (a *App) switchSpaceOnly(id string) bool {
 		a.clearPicks("")
 	}
 	a.finishSpaceEdit()
+	a.closeWhatsNew()
+	a.home.closeOverlays()
+	a.home.justCaptured = ""
 	from := a.pagerShown(a.now)
 	if cur := a.state.ActiveSpace(); cur != nil {
+		if a.split != nil {
+			for _, p := range a.split.panes {
+				if p != nil {
+					a.rememberReadingPositionNoSave(p.doc)
+				}
+			}
+		}
+		a.rememberReadingPositionNoSave(a.doc)
+		if a.readingPosDirty {
+			a.saveReadingPositions()
+		}
 		a.session(cur.ID).doc = a.doc
 		a.session(cur.ID).splitShown = a.split != nil
 	}
@@ -2097,6 +2165,7 @@ func (a *App) trash(rel string) {
 	a.forgetPicks(sp.ID, rel)
 	a.forgetCopied(sp.ID, rel)
 	a.state.Forget(sp.ID, rel)
+	a.forgetReadingPositions(sp.ID, rel)
 	a.invalidateConflictsCache()
 	a.saveState()
 	a.refreshTree()
@@ -2198,7 +2267,7 @@ func (a *App) exportMarkdown() {
 		a.notify("导出失败。%v", err)
 		return
 	}
-	rel, err := vault.CreateFile(root, path.Dir(name), a.doc.title()+" Export", ".md", editor.ExportMarkdown(a.documentForExport(a.doc)))
+	rel, err := vault.CreateFile(root, path.Dir(name), a.doc.title()+" Export", ".md", editor.ExportMarkdownWithLineEnding(a.documentForExport(a.doc), a.doc.targetLineEnding()))
 	if err != nil {
 		a.notify("导出失败。%v", err)
 		return

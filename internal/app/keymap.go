@@ -60,12 +60,14 @@ var bindings = []binding{
 	{id: "next-space", label: "下一个空间", defaults: []editor.Combo{combo(ui.Cmd|ui.Alt, ui.KeyRight)}},
 	{id: "library", label: "资料库", defaults: []editor.Combo{combo(ui.Cmd|ui.Shift, ui.KeyL)}},
 	{id: "overview", label: "所有空间", defaults: []editor.Combo{combo(ctrlCmd(), ui.KeyS)}},
+	{id: "space-home", label: "空间书桌", defaults: []editor.Combo{combo(ctrlCmd(), ui.KeyH)}},
 	{id: "split-add", label: "添加分屏", defaults: []editor.Combo{combo(ui.Ctrl|ui.Shift, ui.KeyEqual)}},
 	{id: "split-close", label: "关闭此分屏", defaults: []editor.Combo{combo(ui.Ctrl|ui.Shift, ui.KeyMinus)}},
 	{id: "split-next", label: "下一个分屏", defaults: []editor.Combo{combo(ui.Ctrl|ui.Shift, ui.KeyTab)}},
 	{id: "save", label: "立即保存", defaults: []editor.Combo{combo(ui.Cmd, ui.KeyS)}},
 	{id: "outline", label: "展开/收起目录", defaults: []editor.Combo{combo(ui.Cmd|ui.Shift, ui.KeyO)}},
 	{id: "mindmap", label: "思维导图", defaults: []editor.Combo{combo(ctrlCmd(), ui.KeyM)}},
+	{id: "minimap", label: "文档小地图"},
 	{id: "full-width", label: "切换全宽显示", defaults: []editor.Combo{combo(ui.Cmd|ui.Alt, ui.KeyP)}},
 	{id: "zoom-in", label: "放大页面", defaults: zoomInDefaults()},
 	{id: "zoom-out", label: "缩小页面", defaults: []editor.Combo{combo(ui.Cmd, ui.KeyMinus)}},
@@ -420,7 +422,7 @@ func shortcutGroupOf(b binding) string {
 		return "writing"
 	}
 	switch b.id {
-	case "sidebar", "focus", "source", "outline", "mindmap", "full-width",
+	case "sidebar", "focus", "source", "outline", "mindmap", "minimap", "full-width",
 		"zoom-in", "zoom-out", "zoom-reset",
 		"split-add", "split-close", "split-next",
 		"bookmark", "bookmarks", "prev-bookmark", "next-bookmark":

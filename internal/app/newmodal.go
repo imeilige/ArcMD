@@ -338,12 +338,8 @@ func (a *App) newModalView(c *ui.Context) {
 	const radius float32 = 22
 
 	ui.DialogBase(c.Key("new-modal"), &m.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.Transparent).
-			Material(uiglass.Blur{Radius: 4}).
-			Draw(func(pt *ui.Painter, r ui.Rect) {
-				pt.Fill(r, pal.backdrop, 0)
-			}).
-			AlignItems(ui.Center).Justify(ui.Start).
+		styleModalBackdrop(backdrop, c.Theme(), a.look)
+		backdrop.AlignItems(ui.Center).Justify(ui.Start).
 			Padding(topPad, 24, 24, 24)
 		panel.Width(width).Background(ui.Transparent).Radius(radius).
 			Material(uiglass.Blur{Radius: 28}).

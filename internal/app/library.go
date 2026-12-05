@@ -882,8 +882,7 @@ func dayLabel(t, now time.Time) string {
 // libraryFootButton is the library's button at the sidebar's foot: Arc's
 // Library glyph, as Cra draws it (LibraryGlyph), a quiet square like the
 // toolbar's buttons.
-func (a *App) libraryFootButton(c *ui.Context) ui.Element {
-	t := c.Theme()
+func (a *App) libraryFootButton(c *ui.Context, t *ui.Theme) ui.Element {
 	b := ui.Box(c.Key("library")).Size(30, 30).Shrink(0).Radius(8).Cursor(ui.CursorPointer).Focusable().
 		Role(ui.RoleButton).Label(i18n.T("资料库")).Tooltip(a.withKey(i18n.T("资料库"), "library")).Checked(a.library.open)
 	if b.Hovered() || a.library.open {

@@ -2,6 +2,7 @@ package editor
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,37 @@ func clickMarker(t *testing.T, e *Editor, tt *ui.Tester, blockID string) {
 	tt.Press(wx, wy)
 	tt.Release(wx, wy)
 	tt.Frame()
+}
+
+func TestListNumMarkerOnlyHitsFirstVisualLine(t *testing.T) {
+	e := New("999998. " + strings.Repeat("wrapped text ", 12) + "\n999999. Second item")
+	tt := ui.NewTester(func(c *ui.Context) {
+		w, _ := c.Size()
+		View(c, e, Options{Width: w, Theme: c.Theme(), Zoom: 1.5})
+	}, 650, 500)
+	tt.Frame()
+	bounds, _ := tt.Find("文档")
+	r := *e.indexedRow(0)
+	box := e.numberedMarkerRect(r)
+	if box.W <= 32*e.zoomFactor() || r.rect.H < 2*box.H {
+		t.Fatalf("expected a wide marker and wrapped text, got %+v in %+v", box, r.rect)
+	}
+
+	// A point on the second visual line must not hit the first line's marker.
+	x := bounds.X + box.X + 3
+	tt.ClickAt(x, bounds.Y+box.Y+1.5*box.H)
+	if e.listNumOpen {
+		t.Fatal("click beside a wrapped continuation opened the number popover")
+	}
+	y := bounds.Y + box.Y + box.H/2
+	tt.Move(x, y)
+	if got := tt.Cursor(); got != ui.CursorPointer {
+		t.Fatalf("wide marker cursor = %v, want pointer", got)
+	}
+	tt.ClickAt(x, y)
+	if !e.listNumOpen || e.listNumID != r.leaf.Block.ID {
+		t.Fatal("click near the left edge of a wide marker missed the number popover")
+	}
 }
 
 func TestListNumPopoverMarkerClickSetRestartContinueAndUndo(t *testing.T) {
@@ -200,6 +232,43 @@ func TestListNumBlockMenuSubmenuAndReadOnly(t *testing.T) {
 	clickMarker(t, e, tt, secondListID)
 	if e.listNumOpen {
 		t.Fatal("ReadOnly editor opened listNumPopover")
+	}
+}
+
+func TestListNumMarkdownRestartsAfterNestedItems(t *testing.T) {
+	const source = "1. Parent\n   - Nested bullet\n   - [x] Nested task\n1) Restart\n2) Continuation\n\nParagraph\n\n1. New list\n\n- Bullet\n\n1. After bullet\n"
+	doc := ImportMarkdown(source)
+	var start, numbers []int
+	resolved := document.ListNumbers(doc.Blocks)
+	for i, b := range doc.Blocks {
+		if b.Kind == "numbered" {
+			start = append(start, b.Start)
+			numbers = append(numbers, resolved[i])
+		}
+	}
+	if want := []int{0, 1, 0, 0, 0}; !reflect.DeepEqual(start, want) {
+		t.Fatalf("list starts = %v, want %v", start, want)
+	}
+	if want := []int{1, 1, 2, 1, 1}; !reflect.DeepEqual(numbers, want) {
+		t.Fatalf("list numbers = %v, want %v", numbers, want)
+	}
+	if got := ExportMarkdown(doc); got != source {
+		t.Fatalf("unedited Markdown changed:\n%s", got)
+	}
+}
+
+func BenchmarkImportMarkdownSeparatedLists(b *testing.B) {
+	for _, count := range []int{100, 1000, 4000} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			source := strings.Repeat("Section\n\n1. First\n2. Second\n\n", count)
+			b.SetBytes(int64(len(source)))
+			b.ReportAllocs()
+			for b.Loop() {
+				if doc := ImportMarkdown(source); len(doc.Blocks) != 3*count {
+					b.Fatalf("imported %d blocks, want %d", len(doc.Blocks), 3*count)
+				}
+			}
+		})
 	}
 }
 

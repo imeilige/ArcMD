@@ -7,6 +7,26 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 )
 
+func TestMarkdownTrailingProseWhitespace(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{"line ", "line "},
+		{"first  \r\nsecond  \r\n", "first\u2028second  "},
+		{"# Heading  \n", "Heading  "},
+		{"# Heading ###  \n", "Heading"},
+		{"Heading  \n=======  \n", "Heading  "},
+		{"- first \t\n- second\n", "first \t\nsecond"},
+		{"> **bold**  \n", "bold  "},
+	} {
+		doc := ImportMarkdown(tc.source)
+		if got := doc.PlainText(); got != tc.want {
+			t.Errorf("import %q: got %q, want %q", tc.source, got, tc.want)
+		}
+		if got := ImportMarkdown(ExportMarkdown(doc)).PlainText(); got != tc.want {
+			t.Errorf("reopen %q: got %q, want %q", tc.source, got, tc.want)
+		}
+	}
+}
+
 func TestRichMarkdownLosslessRoundTripAllFeatures(t *testing.T) {
 	doc := document.New()
 	doc.Icon = "🚀"

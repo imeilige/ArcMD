@@ -293,6 +293,7 @@ func TestStyleConfigOpenTemplateAndManualReloadControls(t *testing.T) {
 	}
 
 	// Click 打开样式配置文件 in Settings -> Appearance.
+	a.setPaperPreset("sage")
 	a.openSettings(tabAppearance)
 	scrollSettingsTo(t, tt, "打开样式配置文件")
 	if err := tt.Click("打开样式配置文件"); err != nil {
@@ -311,6 +312,9 @@ func TestStyleConfigOpenTemplateAndManualReloadControls(t *testing.T) {
 	}
 	if a.styleCfg.active == nil || a.styleCfg.active.BoldWeight != 600 {
 		t.Fatalf("expected template loaded into active StyleConfig, got %+v", a.styleCfg.active)
+	}
+	if got := a.documentTheme(false).Background; got != ui.Hex("#F2F6F2") {
+		t.Fatalf("opening the starter style changed sage paper to %v", got)
 	}
 
 	// Edit style.json and trigger 重新载入样式配置 via Command Palette immediately (without waiting 1500ms).
@@ -516,6 +520,73 @@ func TestPaperPresetsSettingsPaletteDarkOverrideAndReset(t *testing.T) {
 	}
 }
 
+func TestPaperPresetSwitchWithCustomPaper(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.setPaperPreset("sepia")
+	const style = `{"boldWeight":700,"light":{"paper":"#FFFFFF","accent":"#13579B"},"dark":{"paper":"#121212"}}`
+	if err := os.WriteFile(a.styleConfigPath(), []byte(style), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.reloadStyleConfigAction()
+	if got := a.documentTheme(false).Background; got != ui.Hex("#FFFFFF") {
+		t.Fatalf("loading the file should apply its custom background, got %v", got)
+	}
+
+	assertPaperPixel := func(label string, want ui.Color) {
+		t.Helper()
+		bounds, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %q", label)
+		}
+		x, y := bounds.X+bounds.W-20, bounds.Y+bounds.H-20
+		if label == "预览" {
+			x, y = bounds.X-5, bounds.Y+bounds.H/2 // Inside the sample sheet's padding.
+		}
+		got := tt.Image().RGBAAt(int(x), int(y))
+		if got.R != want.R || got.G != want.G || got.B != want.B {
+			t.Fatalf("%s background at %.0f,%.0f = %v, want %v", label, x, y, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		dark  bool
+		label string
+		paper string
+	}{
+		{false, "宣纸", "#F4ECD8"}, // Re-selecting the current preset must also work.
+		{true, "竹青", "#1B221E"},
+	} {
+		tt.SetDark(tc.dark)
+		a.openSettings(tabAppearance)
+		tt.Frame()
+		if err := tt.Click(tc.label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		assertPaperPixel("预览", ui.Hex(tc.paper))
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		assertPaperPixel("文档", ui.Hex(tc.paper))
+	}
+	if got := a.documentTheme(false).Accent; got != ui.Hex("#13579B") || a.pageStyle(false).BoldWeight != 700 {
+		t.Fatal("selecting paper lost other custom style fields")
+	}
+	saved, err := a.prefStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened := &App{cfg: a.cfg, prefs: saved}
+	if got := reopened.documentTheme(true).Background; got != ui.Hex("#1B221E") {
+		t.Fatalf("reopening lost the selected paper background: %v", got)
+	}
+	a.openSettings(tabAppearance)
+	tt.Frame()
+	if err := tt.Click("使用 style.json 中的纸面底色"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	assertPaperPixel("预览", ui.Hex("#121212"))
+}
+
 func TestStyleConfigCachesThemeAndPage(t *testing.T) {
 	a, _ := newTestApp(t)
 	light1 := a.documentTheme(false)
@@ -546,15 +617,16 @@ func TestPaperPresetSnapshot(t *testing.T) {
 	}
 	a, tt := newTestApp(t)
 	tt.SetSize(1280, 860)
-	a.setPaperPreset("sepia")
+	if err := os.WriteFile(a.styleConfigPath(), []byte(`{"light":{"paper":"#FFFFFF"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.checkStyleConfig(true)
 	a.openSettings(tabAppearance)
 	tt.Frame()
-	if r, ok := tt.Find("界面语言"); ok {
-		tt.Scroll(r.X+r.W/2, r.Y+140, 0, 150)
+	if err := tt.Click("宣纸"); err != nil {
+		t.Fatal(err)
 	}
-	for range 4 {
-		tt.Frame()
-	}
+	tt.Advance(200 * time.Millisecond)
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		t.Fatal(err)
 	}

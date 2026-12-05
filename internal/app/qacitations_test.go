@@ -332,6 +332,8 @@ func TestQACitationPreviewDoesNotOccludeAnswerText(t *testing.T) {
 	// 2. Ultra-narrow 560x600 window: falls back below the chip so the preceding claim stays unobstructed.
 	tt.SetSize(560, 600)
 	tt.Frame()
+	tt.Advance(slide)
+	tt.Frame()
 	chip, ok = tt.Find("来源：Welcome to ArcMD")
 	if !ok {
 		t.Fatalf("citation chip missing in narrow window: %q", tt.Texts())

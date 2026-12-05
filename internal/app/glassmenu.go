@@ -31,6 +31,12 @@ func menuCheckItem(m *ui.Menu, icon *ui.SVG, label string, checked bool) *ui.Men
 	return editor.GlassCheckMenuItem(m, icon, label, checked)
 }
 
+// menuChoiceItem is a text-only item with a trailing check while checked,
+// for menus whose items have no icons.
+func menuChoiceItem(m *ui.Menu, label string, checked bool) *ui.MenuItem {
+	return editor.GlassChoiceItem(m, label, checked)
+}
+
 func menuDangerItem(m *ui.Menu, icon *ui.SVG, label string) *ui.MenuItem {
 	return editor.GlassDangerMenuItem(m, icon, label)
 }

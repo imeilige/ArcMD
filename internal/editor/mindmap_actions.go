@@ -772,7 +772,7 @@ func (m *MindMap) buildCanvasMenu(menu *ui.Menu, viewItems []mindmap.Item, bothS
 			c.After(0)
 		}
 	})
-	if GlassMenuItem(menu, iconHeading1, i18n.T("仅看标题大纲")).Checked(m.headingsOnly).Chosen() {
+	if GlassCheckMenuItem(menu, iconHeading1, i18n.T("仅看标题大纲"), m.headingsOnly).Chosen() {
 		m.setHeadingsOnly(!m.headingsOnly)
 		c.After(0)
 	}
@@ -784,14 +784,14 @@ func (m *MindMap) buildCanvasMenu(menu *ui.Menu, viewItems []mindmap.Item, bothS
 	}
 
 	menu.Separator()
-	if GlassMenuItem(menu, iconMapOneSide, i18n.T("单侧布局")).Checked(!bothSides).Chosen() {
+	if GlassCheckMenuItem(menu, iconMapOneSide, i18n.T("单侧布局"), !bothSides).Chosen() {
 		if bothSides && setBothSides != nil {
 			setBothSides(false)
 			m.locatePending = true
 			c.After(0)
 		}
 	}
-	if GlassMenuItem(menu, iconMapBothSides, i18n.T("双侧布局")).Checked(bothSides).Chosen() {
+	if GlassCheckMenuItem(menu, iconMapBothSides, i18n.T("双侧布局"), bothSides).Chosen() {
 		if !bothSides && setBothSides != nil {
 			setBothSides(true)
 			m.locatePending = true

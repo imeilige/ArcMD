@@ -13,7 +13,7 @@ import (
 // common style for mixed Chinese and English. Code, formulas and source
 // keep what is typed.
 func (e *Editor) spaced(text string, at int) string {
-	if text == "" {
+	if text == "" || e.inImageDestination(at, at) {
 		return text
 	}
 	leaf := e.Engine.LeafAt(at)

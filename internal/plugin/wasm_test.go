@@ -143,6 +143,12 @@ func TestWASMHostDispatchPermissionsAndNetwork(t *testing.T) {
 			http.Redirect(w, r, otherTLS.URL+"/target", http.StatusFound)
 			return
 		}
+		if r.URL.Path == "/s3-redirect" {
+			w.Header().Set("Location", otherTLS.URL+"/bucket/key")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			io.WriteString(w, `<Error><Code>TemporaryRedirect</Code><Endpoint>other.s3.amazonaws.com</Endpoint></Error>`)
+			return
+		}
 		if r.URL.Path == "/downgrade" {
 			http.Redirect(w, r, "http://example.com/evil", http.StatusFound)
 			return
@@ -265,6 +271,17 @@ func TestWASMHostDispatchPermissionsAndNetwork(t *testing.T) {
 	}, nil)
 	if !rep.OK || authOnRedirect != "" {
 		t.Fatalf("cross-origin redirect leaked Authorization %q: %+v", authOnRedirect, rep)
+	}
+
+	// NoRedirect returns raw 307 response including Location header and XML body without following redirect.
+	rep, body = host.dispatch(ctx, invPriv, HostRequest{
+		Op:         "http.request",
+		Method:     "GET",
+		URL:        tlsSrv.URL + "/s3-redirect",
+		NoRedirect: true,
+	}, nil)
+	if !rep.OK || rep.Status != http.StatusTemporaryRedirect || rep.Headers["Location"] != otherTLS.URL+"/bucket/key" || !strings.Contains(string(body), "TemporaryRedirect") {
+		t.Fatalf("NoRedirect failed: rep=%+v body=%q", rep, body)
 	}
 }
 

@@ -1276,6 +1276,66 @@ func (d *Document) PlainText() string {
 	return out.String()
 }
 
+// PlainTextAndCodeSpans returns the same text as PlainText together with sorted
+// [start, end) byte intervals for verbatim blocks (code, raw, math) and inline
+// code/kbd runs so callers can exclude code from tag/link matching while still
+// keeping full-text search over the entire document.
+func (d *Document) PlainTextAndCodeSpans() (string, [][2]int) {
+	if d == nil {
+		return "", nil
+	}
+	var out strings.Builder
+	var spans [][2]int
+	addSpan := func(start, end int) {
+		if end <= start {
+			return
+		}
+		if n := len(spans); n > 0 && spans[n-1][1] == start {
+			spans[n-1][1] = end
+			return
+		}
+		spans = append(spans, [2]int{start, end})
+	}
+	first := true
+	var walk func([]*Block, map[*Block]bool)
+	walk = func(blocks []*Block, covered map[*Block]bool) {
+		for _, block := range blocks {
+			if covered[block] {
+				continue
+			}
+			if len(block.Children) > 0 {
+				inner := covered
+				if block.Kind == "table" {
+					inner = CoveredCells(block)
+				}
+				walk(block.Children, inner)
+				continue
+			}
+			if !first {
+				out.WriteByte('\n')
+			}
+			first = false
+			blockStart := out.Len()
+			if isVerbatim(block) {
+				for _, run := range block.Runs {
+					out.WriteString(run.Text)
+				}
+				addSpan(blockStart, out.Len())
+				continue
+			}
+			for _, run := range block.Runs {
+				runStart := out.Len()
+				out.WriteString(run.Text)
+				if run.Style.Code || run.Style.Kbd {
+					addSpan(runStart, out.Len())
+				}
+			}
+		}
+	}
+	walk(d.Blocks, nil)
+	return out.String(), spans
+}
+
 // VisiblePlainText returns the human-readable text of the document, expanding
 // inline images to their alt text instead of InlineImagePlaceholder ("\ufffc").
 func (d *Document) VisiblePlainText() string {

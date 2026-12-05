@@ -75,6 +75,7 @@ func (a *App) openSettings(tab string) {
 	a.shortcutQuery = ""
 	a.refreshAgentSkillsCache()
 	a.refreshClipperTargets()
+	a.refreshSettingsSpacesCache()
 }
 
 func settingsTabTitle(tab string) string {
@@ -147,11 +148,7 @@ func (a *App) settingsView(c *ui.Context) {
 	}
 
 	ui.DialogBase(c.Key("settings"), &a.settingsOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.Transparent).
-			Material(uiglass.Blur{Radius: 4}).
-			Draw(func(pt *ui.Painter, r ui.Rect) {
-				pt.Fill(r, pal.backdrop, 0)
-			})
+		styleModalBackdrop(backdrop, t, a.look)
 
 		panel.Size(modalW, modalH).Radius(modalRadius).Background(pal.shellBg).
 			Shadow(0, 24, 64, -12, pal.shadow).
@@ -164,11 +161,7 @@ func (a *App) settingsView(c *ui.Context) {
 				}
 				pt.Stroke(r, pal.shellBorder, modalRadius, 1)
 			}).
-			Transition(ui.ElementTransition{
-				Duration: 120 * time.Millisecond,
-				Colors:   true,
-				Enter:    &ui.Motion{Opacity: 0.92, Scale: 0.97, Y: 6},
-			})
+			Transition(modalTransition)
 
 		panel.Children(func() {
 			ui.Row(c.Key("settings-body")).Fill().Gap(0).AlignItems(ui.Stretch).Children(func() {
@@ -271,6 +264,11 @@ func (a *App) settingsView(c *ui.Context) {
 
 								switch a.settingsTab {
 								case tabSpaces:
+									if settingsBtn(c, pal, "settings-open-folder", i18n.T("打开文件夹…"), sbtnSecondary, false).
+										Tooltip(i18n.T("就地使用本地或共享文件夹作为空间，不拷贝文件")).Clicked() {
+										a.settingsOpen = false
+										a.openFolderAsSpace()
+									}
 									if settingsBtn(c, pal, "settings-new-space", i18n.T("新建空间…"), sbtnPrimary, false).Clicked() {
 										a.settingsOpen = false
 										a.newSpaceForm()
@@ -483,14 +481,16 @@ func settingsBtn(c *ui.Context, pal settingsLook, key, label string, variant int
 	if disabled {
 		b.Opacity(0.45)
 	}
-	b.Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).NoWrap()
-	})
+	if label != "" {
+		b.Children(func() {
+			ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).NoWrap()
+		})
+	}
 	return b
 }
 
 // settingsMenuBtn renders a sculpted tactile dropdown trigger matching sbtnSecondary.
-func settingsMenuBtn(c *ui.Context, pal settingsLook, key, label string, build func(m *ui.Menu)) ui.Element {
+func (a *App) settingsMenuBtn(c *ui.Context, pal settingsLook, key, label string, build func(m *ui.Menu)) ui.Element {
 	const r float32 = 8.5
 	b := ui.ButtonBase(c.Key(key)).Height(32).Padding(0, 10, 0, 12).Radius(r).Center().
 		Focusable().Role(ui.RoleButton).Label(label).Cursor(ui.CursorPointer).Shrink(0)
@@ -524,8 +524,7 @@ func settingsMenuBtn(c *ui.Context, pal settingsLook, key, label string, build f
 			ui.Icon(c, iconChevronDown).FontSize(13).TextColor(pal.muted)
 		})
 	})
-	b.Menu(build)
-	return b
+	return a.menuButton(c, b, build)
 }
 
 // settingsInputStyle gives Settings text inputs a crisp white/recessed surface
@@ -779,6 +778,8 @@ func (a *App) settingsGeneral(c *ui.Context, pal settingsLook) {
 		a.toggleAutosave()
 	}
 	settingsDivider(c, pal)
+	a.lineEndingRow(c, pal)
+	settingsDivider(c, pal)
 	settingsToggleRow(c, pal, "typewriter", i18n.T("打字机滚动"), i18n.T("正在写的一行始终停在页面中间。"), &a.prefs.Typewriter, a.savePrefs)
 	settingsDivider(c, pal)
 	settingsToggleRow(c, pal, "draw-annotations", i18n.T("打开文档时画出手绘标注"), i18n.T("页面上的标注依次画出来；减弱动态效果时直接显示。"), &a.prefs.DrawAnnotations, a.savePrefs)
@@ -814,6 +815,28 @@ func (a *App) settingsGeneral(c *ui.Context, pal settingsLook) {
 		[]float32{0, 320, 480, 640}, &a.prefs.ImageMaxHeight, &a.imageMaxHBuf, &a.imageMaxHSynced)
 
 	a.settingsUpdates(c, pal)
+}
+
+func (a *App) lineEndingRow(c *ui.Context, pal settingsLook) {
+	at := 0
+	for i, v := range prefs.LineEndings {
+		if v == a.prefs.LineEnding {
+			at = i
+			break
+		}
+	}
+	ui.Row(c.Key("line-ending")).Padding(14, 0).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2.5).Children(func() {
+			ui.Text(c, i18n.T("换行符")).FontSize(13.5).FontWeight(500).TextColor(pal.text)
+			ui.Text(c, i18n.T("保存 Markdown 时统一全文换行符；自动模式沿用原文件风格，新建文档默认 LF。")).FontSize(12).LineHeight(1.45).TextColor(pal.muted)
+		})
+		before := at
+		settingsSegmented(c, pal, "choice", i18n.T("换行符"), &at, i18n.T("自动"), "LF", "CRLF")
+		if at != before {
+			a.prefs.LineEnding = prefs.LineEndings[at]
+			a.savePrefs()
+		}
+	})
 }
 
 func formatHeightSetting(h float32) string {
@@ -927,10 +950,6 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	if samplePage.HeadingText.A != 0 {
 		sampleHeading = samplePage.HeadingText
 	}
-	sampleHeadingWeight := 600
-	if samplePage.HeadingWeight > 0 {
-		sampleHeadingWeight = samplePage.HeadingWeight
-	}
 	size := a.prefs.ReadingSize()
 	line := a.prefs.ReadingLine()
 
@@ -945,7 +964,7 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 					ui.Text(c, fmt.Sprintf("%.2g px · %.2g", size, line)).FontSize(10.5).FontWeight(500).TextColor(sampleTheme.TextMuted).NoWrap()
 				})
 			})
-			ui.Text(c, i18n.T("留一点空白")).Font(family).FontSize(size * 1.25).FontWeight(sampleHeadingWeight).TextColor(sampleHeading)
+			ui.Text(c, i18n.T("留一点空白")).Font(family).FontSize(size * 1.25).FontWeight(samplePage.HeadingFontWeight()).TextColor(sampleHeading)
 			ui.Text(c, i18n.T("写作可以很简单。打开一页，记下此刻的想法，让文字慢慢成为自己的形状。Quiet words, written slowly.")).
 				Font(family).FontSize(size).LineHeight(line).TextColor(sampleTheme.Text)
 		})
@@ -993,6 +1012,14 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 				}
 			}
 		})
+		if a.hasCustomPaper() {
+			useCustom := !a.prefs.PreferPresetPaper
+			settingsToggleRow(c, pal, "custom-paper", i18n.T("使用 style.json 中的纸面底色"), "", &useCustom, func() {
+				a.prefs.PreferPresetPaper = !useCustom
+				a.styleCfg.mergedValid = false
+				a.savePrefs()
+			})
+		}
 	})
 
 	settingsDivider(c, pal)
@@ -1047,6 +1074,10 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	choice("outline-density", i18n.T("目录行高"), prefs.OutlineDensities, []string{i18n.T("紧凑"), i18n.T("标准"), i18n.T("舒适")}, &a.prefs.OutlineDensity, nil)
 	settingsDivider(c, pal)
 	choice("outline-position", i18n.T("目录位置"), prefs.OutlinePositions, []string{i18n.T("左侧"), i18n.T("右侧")}, &a.prefs.OutlinePosition, nil)
+	settingsDivider(c, pal)
+	settingsToggleRow(c, pal, "minimap", i18n.T("文档小地图"),
+		i18n.T("在编辑器右侧显示整篇文档的缩略图与当前阅读位置；点击或拖动可快速跳转。"),
+		&a.prefs.Minimap, a.savePrefs)
 	settingsDivider(c, pal)
 
 	for idx, item := range []struct {
@@ -1140,7 +1171,9 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	ui.Row(c).Padding(14, 0, 2, 0).AlignItems(ui.Center).Children(func() {
 		if settingsBtn(c, pal, "appearance-reset", i18n.T("恢复默认外观"), sbtnSecondary, false).Clicked() {
 			a.prefs.FontSize, a.prefs.LineHeight, a.prefs.Font, a.prefs.Page, a.prefs.SidebarDensity, a.prefs.PaperPreset = 0, 0, "", "", "", ""
+			a.prefs.PreferPresetPaper = a.hasCustomPaper()
 			a.prefs.OutlineDensity, a.prefs.OutlinePosition, a.prefs.OutlineWidth = "", "", 0
+			a.prefs.Minimap = false
 			a.styleCfg.mergedValid = false
 			a.pageWidthBeforeFull = ""
 			a.savePrefs()
@@ -1178,6 +1211,9 @@ func (a *App) settingsSpaces(c *ui.Context, pal settingsLook) {
 		}
 		spLook := lookOf(space.ThemeOf(sp), a.look.systemDark)
 		isActive := active != nil && active.ID == sp.ID
+		isExternal := sp.IsExternal()
+		linked := !isExternal && !a.isManagedSpaceRoot(sp.Root)
+		offline := !isExternal && ((isActive && a.treeErr != nil) || a.settingsSpaceOffline[sp.ID])
 		ui.Row(c.Key("space-row-"+sp.ID)).Padding(14, 0).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(38, 38).Radius(10).Center().Shrink(0).
 				Border(1, pal.wellRim).
@@ -1187,16 +1223,32 @@ func (a *App) settingsSpaces(c *ui.Context, pal settingsLook) {
 				spaceGlyph(c, sp.Icon, sp.Symbol, sp.Name, 17, spLook.text)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Clip().Gap(2.5).Children(func() {
-				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, sp.Name).FontSize(14).FontWeight(600).TextColor(pal.text).SingleLine()
 					if isActive {
 						ui.Box(c).Padding(2, 7.5).Radius(99).Background(pal.accentSoftBg).Border(1, pal.accentSoftRim).Shrink(0).Children(func() {
 							ui.Text(c, i18n.T("当前")).FontSize(10.5).FontWeight(600).TextColor(pal.accent).NoWrap()
 						})
 					}
+					if linked {
+						ui.Box(c).Padding(2, 7).Radius(99).Background(pal.wellBg).Border(1, pal.wellRim).Shrink(0).Children(func() {
+							ui.Text(c, i18n.T("关联文件夹")).FontSize(10.5).FontWeight(500).TextColor(pal.muted).NoWrap()
+						})
+					}
+					if offline {
+						ui.Box(c).Padding(2, 7).Radius(99).Background(pal.errBg).Border(1, pal.errDot.Alpha(0.35)).Shrink(0).Children(func() {
+							ui.Text(c, i18n.T("不可访问")).FontSize(10.5).FontWeight(600).TextColor(pal.errInk).NoWrap()
+						})
+					}
 				})
-				if sp.IsExternal() {
+				if isExternal {
 					ui.Text(c, i18n.T("内置空间 · 文件保留在原位置")).FontSize(12).TextColor(pal.muted).SingleLine()
+				} else if sp.ExternalHistory {
+					tip := sp.Root + " · " + i18n.T("版本历史保存在 ArcMD 数据目录")
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Tooltip(tip).Children(func() {
+						ui.Text(c, shortPath(sp.Root)).FontSize(12).TextColor(pal.muted).SingleLine().MinWidth(0).Shrink(1)
+						ui.Text(c, "· "+i18n.T("历史外置")).FontSize(12).TextColor(pal.muted).Shrink(0).NoWrap()
+					})
 				} else {
 					ui.Text(c, shortPath(sp.Root)).FontSize(12).TextColor(pal.muted).SingleLine().Tooltip(sp.Root)
 				}
@@ -1206,10 +1258,17 @@ func (a *App) settingsSpaces(c *ui.Context, pal settingsLook) {
 					a.settingsOpen = false
 					a.editSpace(sp)
 				}
-				if settingsBtn(c, pal, "reveal", i18n.T("显示"), sbtnSecondary, sp.IsExternal()).Label(i18n.RevealInFileManagerPrefix() + sp.Name).Clicked() {
+				if !isExternal {
+					if settingsBtn(c, pal, "relocate", i18n.T("更换…"), sbtnSecondary, false).
+						Label(i18n.T("更换文件夹 ") + sp.Name).
+						Tooltip(i18n.T("更改此空间对应的本地或共享文件夹")).Clicked() {
+						a.relocateSpaceFolder(sp)
+					}
+				}
+				if settingsBtn(c, pal, "reveal", i18n.T("显示"), sbtnSecondary, isExternal || offline).Label(i18n.RevealInFileManagerPrefix() + sp.Name).Clicked() {
 					revealDir(sp.Root)
 				}
-				if sp.IsExternal() {
+				if isExternal {
 					if settingsBtn(c, pal, "hide-external", i18n.T("清空并隐藏"), sbtnDanger, a.regularSpaceCount() == 0).
 						Label(i18n.T("清空并隐藏 ") + sp.Name).
 						Tooltip(i18n.T("移除所有外部文件引用并隐藏此空间，文件保留在原位置")).Clicked() {
@@ -1239,9 +1298,14 @@ func (a *App) settingsUpdates(c *ui.Context, pal settingsLook) {
 			ui.Text(c, i18n.T("当前版本 ")+Version).FontSize(13.5).FontWeight(500).TextColor(pal.text)
 			ui.Text(c, a.updateSummary()).FontSize(12).TextColor(pal.muted)
 		})
-		if settingsBtn(c, pal, "check-now", i18n.T("检查更新…"), sbtnSecondary, false).Clicked() {
-			a.checkForUpdates()
-		}
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			if settingsBtn(c, pal, "whats-new", i18n.T("更新日志"), sbtnSecondary, false).Clicked() {
+				a.openWhatsNew(Version)
+			}
+			if settingsBtn(c, pal, "check-now", i18n.T("检查更新…"), sbtnSecondary, false).Clicked() {
+				a.checkForUpdates()
+			}
+		})
 	})
 }
 
@@ -1306,7 +1370,7 @@ func (a *App) settingsAbout(c *ui.Context, pal settingsLook, narrow bool) {
 		})
 
 		// Whisper-quiet colophon footer links.
-		ui.Row(c.Key("about-footer")).Margin(16, 0, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("about-footer")).Margin(16, 0, 0, 0).Gap(10).AlignItems(ui.Center).Justify(ui.Center).Wrap().Children(func() {
 			repoLink := ui.Link(c.Key("repository"), i18n.T("GitHub 开源仓库"), repoURL).
 				FontSize(12).FontWeight(500).TextColor(pal.aboutSign).NoWrap().
 				Tooltip(i18n.T("在浏览器中打开 GitHub 开源仓库"))
@@ -1331,6 +1395,28 @@ func (a *App) settingsAbout(c *ui.Context, pal settingsLook, narrow bool) {
 			})
 			if tourBtn.Clicked() {
 				a.startTour()
+			}
+
+			ui.Text(c, "·").FontSize(12).TextColor(pal.aboutSign.Alpha(0.45))
+
+			coffeeBtn := ui.ButtonBase(c.Key("about-sponsor")).Padding(2, 4).Radius(4).
+				Center().Cursor(ui.CursorPointer).
+				Label(i18n.T("请作者喝杯咖啡")).Tooltip(i18n.T("微信扫码赞赏作者"))
+			coffeeInk := pal.aboutSign
+			if coffeeBtn.Hovered() {
+				coffeeInk = pal.aboutHeading
+			}
+			coffeeBtn.Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, iconCoffee).FontSize(12).TextColor(coffeeInk)
+					txt := ui.Text(c, i18n.T("请作者喝杯咖啡")).FontSize(12).FontWeight(500).TextColor(coffeeInk).NoWrap()
+					if coffeeBtn.Hovered() {
+						txt.Underline()
+					}
+				})
+			})
+			if coffeeBtn.Clicked() {
+				a.openSponsor()
 			}
 		})
 	})

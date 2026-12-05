@@ -24,6 +24,10 @@ type Link struct {
 // htmlCommentSpans returns [start, end) byte intervals of closed <!-- ... -->
 // HTML comments in text so comment blocks do not create backlinks or tags.
 func htmlCommentSpans(text string) [][2]int {
+	return htmlCommentSpansExcluding(text, nil)
+}
+
+func htmlCommentSpansExcluding(text string, skip [][2]int) [][2]int {
 	if !strings.Contains(text, "<!--") {
 		return nil
 	}
@@ -34,6 +38,10 @@ func htmlCommentSpans(text string) [][2]int {
 			break
 		}
 		start := i + at
+		if skipTo, inside := inSpans(start, skip); inside {
+			i = skipTo
+			continue
+		}
 		end := strings.Index(text[start+4:], "-->")
 		if end < 0 {
 			break
@@ -43,6 +51,53 @@ func htmlCommentSpans(text string) [][2]int {
 		i = stop
 	}
 	return out
+}
+
+func normalizeSpans(spans [][2]int, limit int) [][2]int {
+	if len(spans) == 0 || limit <= 0 {
+		return nil
+	}
+	var valid [][2]int
+	for _, sp := range spans {
+		a, z := max(0, sp[0]), min(limit, sp[1])
+		if a < z {
+			valid = append(valid, [2]int{a, z})
+		}
+	}
+	if len(valid) == 0 {
+		return nil
+	}
+	sort.Slice(valid, func(i, j int) bool {
+		if valid[i][0] != valid[j][0] {
+			return valid[i][0] < valid[j][0]
+		}
+		return valid[i][1] < valid[j][1]
+	})
+	out := valid[:1]
+	for _, sp := range valid[1:] {
+		last := &out[len(out)-1]
+		if sp[0] <= last[1] {
+			if sp[1] > last[1] {
+				last[1] = sp[1]
+			}
+		} else {
+			out = append(out, sp)
+		}
+	}
+	return out
+}
+
+func mergeSpans(a, b [][2]int) [][2]int {
+	if len(a) == 0 {
+		return b
+	}
+	if len(b) == 0 {
+		return a
+	}
+	combined := make([][2]int, 0, len(a)+len(b))
+	combined = append(combined, a...)
+	combined = append(combined, b...)
+	return normalizeSpans(combined, int(^uint(0)>>1))
 }
 
 func inSpans(pos int, spans [][2]int) (int, bool) {
@@ -57,10 +112,53 @@ func inSpans(pos int, spans [][2]int) (int, bool) {
 	return 0, false
 }
 
+func endsAt(pos int, spans [][2]int) bool {
+	for _, sp := range spans {
+		if sp[1] == pos {
+			return true
+		}
+		if sp[0] > pos {
+			return false
+		}
+	}
+	return false
+}
+
+func nextSpanStart(pos int, spans [][2]int, limit int) int {
+	for _, sp := range spans {
+		if sp[0] > pos {
+			if sp[0] < limit {
+				return sp[0]
+			}
+			return limit
+		}
+	}
+	return limit
+}
+
+func overlapsSpans(start, end int, spans [][2]int) bool {
+	for _, sp := range spans {
+		if sp[0] >= end {
+			return false
+		}
+		if sp[1] > start {
+			return true
+		}
+	}
+	return false
+}
+
 // Links returns the links in text, in order. A link stays on one line and
 // holds no brackets.
 func Links(text string) []Link {
-	comments := htmlCommentSpans(text)
+	return LinksExcluding(text, nil)
+}
+
+// LinksExcluding returns the links in text outside skip byte intervals.
+func LinksExcluding(text string, skip [][2]int) []Link {
+	normSkip := normalizeSpans(skip, len(text))
+	comments := htmlCommentSpansExcluding(text, normSkip)
+	excluded := mergeSpans(normSkip, comments)
 	var out []Link
 	for i := 0; i < len(text); {
 		at := strings.Index(text[i:], "[[")
@@ -68,7 +166,7 @@ func Links(text string) []Link {
 			break
 		}
 		start := i + at
-		if skipTo, inside := inSpans(start, comments); inside {
+		if skipTo, inside := inSpans(start, excluded); inside {
 			i = skipTo
 			continue
 		}
@@ -83,16 +181,21 @@ func Links(text string) []Link {
 			i = start + 1
 			continue
 		}
+		stop := start + 2 + end + 2
+		if overlapsSpans(start, stop, excluded) {
+			i = stop
+			continue
+		}
 		if start > 0 && text[start-1] == '!' {
 			// Obsidian embeds ("![[...]]") attach files or blocks rather than linking notes.
-			i = start + 2 + end + 2
+			i = stop
 			continue
 		}
 		target, label := Parse(inner)
 		if target != "" {
-			out = append(out, Link{Start: start, End: start + 2 + end + 2, Target: target, Label: label})
+			out = append(out, Link{Start: start, End: stop, Target: target, Label: label})
 		}
-		i = start + 2 + end + 2
+		i = stop
 	}
 	return out
 }
@@ -177,7 +280,14 @@ func tagRune(r rune) bool {
 // space or punctuation, so "C#" and "a#b" and URLs' fragments are none, and
 // its name holds a letter, so "#1" is a number, not a tag.
 func Tags(text string) []Tag {
-	comments := htmlCommentSpans(text)
+	return TagsExcluding(text, nil)
+}
+
+// TagsExcluding returns the tags in text outside skip byte intervals.
+func TagsExcluding(text string, skip [][2]int) []Tag {
+	normSkip := normalizeSpans(skip, len(text))
+	comments := htmlCommentSpansExcluding(text, normSkip)
+	excluded := mergeSpans(normSkip, comments)
 	var out []Tag
 	for i := 0; i < len(text); {
 		at := strings.IndexByte(text[i:], '#')
@@ -185,12 +295,12 @@ func Tags(text string) []Tag {
 			break
 		}
 		start := i + at
-		if skipTo, inside := inSpans(start, comments); inside {
+		if skipTo, inside := inSpans(start, excluded); inside {
 			i = skipTo
 			continue
 		}
 		i = start + 1
-		if start > 0 {
+		if start > 0 && !endsAt(start, excluded) {
 			// After a space or punctuation, as "。#旅行", but not after a
 			// letter, a digit or a path ("C#", "a#b", "x/#frag").
 			prev, _ := utf8.DecodeLastRuneInString(text[:start])
@@ -199,8 +309,9 @@ func Tags(text string) []Tag {
 			}
 		}
 		end := start + 1
+		limit := nextSpanStart(start, excluded, len(text))
 		letter := false
-		for end < len(text) {
+		for end < limit {
 			r, n := utf8.DecodeRuneInString(text[end:])
 			if !tagRune(r) {
 				break
@@ -221,9 +332,14 @@ func Tags(text string) []Tag {
 // TagNames returns the distinct tags of text, in the order first written,
 // each as first spelled.
 func TagNames(text string) []string {
+	return TagNamesExcluding(text, nil)
+}
+
+// TagNamesExcluding returns the distinct tags in text outside skip byte intervals.
+func TagNamesExcluding(text string, skip [][2]int) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, t := range Tags(text) {
+	for _, t := range TagsExcluding(text, skip) {
 		k := strings.ToLower(t.Name)
 		if !seen[k] {
 			seen[k] = true
@@ -231,6 +347,344 @@ func TagNames(text string) []string {
 		}
 	}
 	return out
+}
+
+// MarkdownTags returns the tags in raw Markdown outside code blocks, math
+// blocks, inline code, and code/kbd HTML elements.
+func MarkdownTags(md string) []Tag {
+	return TagsExcluding(md, MarkdownCodeSpans(md))
+}
+
+// MarkdownTagNames returns distinct tags in raw Markdown outside code and math.
+func MarkdownTagNames(md string) []string {
+	return TagNamesExcluding(md, MarkdownCodeSpans(md))
+}
+
+// MarkdownLinks returns [[links]] in raw Markdown outside code and math.
+func MarkdownLinks(md string) []Link {
+	return LinksExcluding(md, MarkdownCodeSpans(md))
+}
+
+// MarkdownCodeSpans returns sorted, merged [start, end) byte intervals of code
+// blocks, math blocks, inline code spans, and <pre>/<code>/<kbd> elements in
+// raw Markdown.
+func MarkdownCodeSpans(md string) [][2]int {
+	if !strings.ContainsAny(md, "`~$<") {
+		return nil
+	}
+	var spans [][2]int
+	addSpan := func(start, end int) {
+		if end <= start {
+			return
+		}
+		if n := len(spans); n > 0 && start <= spans[n-1][1] {
+			if end > spans[n-1][1] {
+				spans[n-1][1] = end
+			}
+			return
+		}
+		spans = append(spans, [2]int{start, end})
+	}
+
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
+	fenceQuoteDepth := 0
+	fenceStart := 0
+
+	inMath := false
+	mathQuoteDepth := 0
+	mathStart := 0
+
+	inComment := false
+	inCodeTag := ""
+	codeTagStart := 0
+
+	for pos := 0; pos < len(md); {
+		lineStart := pos
+		nl := strings.IndexByte(md[pos:], '\n')
+		var lineEnd int
+		var nextPos int
+		if nl >= 0 {
+			lineEnd = pos + nl
+			nextPos = lineEnd + 1
+		} else {
+			lineEnd = len(md)
+			nextPos = len(md)
+		}
+		line := strings.TrimSuffix(md[lineStart:lineEnd], "\r")
+		pos = nextPos
+
+		if inFence {
+			rest := line
+			if fenceQuoteDepth > 0 {
+				var gotDepth int
+				gotDepth, rest = stripUpToQuotes(line, fenceQuoteDepth)
+				if gotDepth < fenceQuoteDepth {
+					addSpan(fenceStart, lineStart)
+					inFence = false
+					goto normalLine
+				}
+			}
+			if isClosingFenceLine(rest, fenceChar, fenceLen) {
+				addSpan(fenceStart, lineEnd)
+				inFence = false
+			}
+			continue
+		}
+
+		if inMath {
+			rest := line
+			if mathQuoteDepth > 0 {
+				var gotDepth int
+				gotDepth, rest = stripUpToQuotes(line, mathQuoteDepth)
+				if gotDepth < mathQuoteDepth {
+					addSpan(mathStart, lineStart)
+					inMath = false
+					goto normalLine
+				}
+			}
+			if strings.TrimSpace(rest) == "$$" {
+				addSpan(mathStart, lineEnd)
+				inMath = false
+			}
+			continue
+		}
+
+	normalLine:
+		if !inComment && inCodeTag == "" {
+			qDepth, afterQuotes := stripQuotePrefixes(line)
+			if ch, n, ok := isOpeningFenceLine(afterQuotes); ok {
+				inFence = true
+				fenceChar = ch
+				fenceLen = n
+				fenceQuoteDepth = qDepth
+				fenceStart = lineStart
+				continue
+			}
+			tr := strings.TrimSpace(afterQuotes)
+			if tr == "$$" {
+				inMath = true
+				mathQuoteDepth = qDepth
+				mathStart = lineStart
+				continue
+			}
+			if len(tr) >= 4 && strings.HasPrefix(tr, "$$") && strings.HasSuffix(tr, "$$") {
+				addSpan(lineStart, lineEnd)
+				continue
+			}
+		}
+
+		for i := 0; i < len(line); {
+			if inCodeTag != "" {
+				if closeEnd, ok := findClosingCodeTag(line[i:], inCodeTag); ok {
+					addSpan(codeTagStart, lineStart+i+closeEnd)
+					inCodeTag = ""
+					i += closeEnd
+					continue
+				}
+				break
+			}
+			if inComment {
+				end := strings.Index(line[i:], "-->")
+				if end < 0 {
+					break
+				}
+				inComment = false
+				i += end + 3
+				continue
+			}
+			if strings.HasPrefix(line[i:], "<!--") {
+				inComment = true
+				i += 4
+				continue
+			}
+			if line[i] == '\\' && i+1 < len(line) && (line[i+1] == '`' || line[i+1] == '$') {
+				i += 2
+				continue
+			}
+			if strings.HasPrefix(line[i:], "$$") {
+				if closeRel := strings.Index(line[i+2:], "$$"); closeRel >= 0 {
+					end := i + 2 + closeRel + 2
+					addSpan(lineStart+i, lineStart+end)
+					i = end
+					continue
+				}
+			}
+			if line[i] == '`' {
+				ticks := 1
+				for i+ticks < len(line) && line[i+ticks] == '`' {
+					ticks++
+				}
+				if closeRel := findExactBacktickRun(line[i+ticks:], ticks); closeRel >= 0 {
+					end := i + ticks + closeRel + ticks
+					addSpan(lineStart+i, lineStart+end)
+					i = end
+					continue
+				}
+				i += ticks
+				continue
+			}
+			if line[i] == '<' {
+				if tag, gt, selfClosing, ok := parseOpeningCodeTag(line[i:]); ok {
+					afterOpen := i + gt + 1
+					if selfClosing {
+						addSpan(lineStart+i, lineStart+afterOpen)
+						i = afterOpen
+						continue
+					}
+					if closeEnd, closed := findClosingCodeTag(line[afterOpen:], tag); closed {
+						addSpan(lineStart+i, lineStart+afterOpen+closeEnd)
+						i = afterOpen + closeEnd
+						continue
+					}
+					inCodeTag = tag
+					codeTagStart = lineStart + i
+					break
+				}
+			}
+			i++
+		}
+	}
+
+	if inFence {
+		addSpan(fenceStart, len(md))
+	}
+	if inMath {
+		addSpan(mathStart, len(md))
+	}
+	if inCodeTag != "" {
+		addSpan(codeTagStart, len(md))
+	}
+	return spans
+}
+
+func stripQuotePrefixes(line string) (int, string) {
+	depth := 0
+	s := line
+	for {
+		i := 0
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i < len(s) && s[i] == '>' {
+			depth++
+			s = s[i+1:]
+			continue
+		}
+		return depth, s
+	}
+}
+
+func stripUpToQuotes(line string, maxDepth int) (int, string) {
+	depth := 0
+	s := line
+	for depth < maxDepth {
+		i := 0
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i < len(s) && s[i] == '>' {
+			depth++
+			s = s[i+1:]
+			continue
+		}
+		break
+	}
+	return depth, s
+}
+
+func isOpeningFenceLine(line string) (byte, int, bool) {
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
+		return 0, 0, false
+	}
+	ch := line[i]
+	j := i
+	for j < len(line) && line[j] == ch {
+		j++
+	}
+	n := j - i
+	if n < 3 {
+		return 0, 0, false
+	}
+	if ch == '`' && strings.IndexByte(line[j:], '`') >= 0 {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func isClosingFenceLine(line string, ch byte, minLen int) bool {
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	j := i
+	for j < len(line) && line[j] == ch {
+		j++
+	}
+	if j-i < minLen {
+		return false
+	}
+	return strings.TrimSpace(line[j:]) == ""
+}
+
+func findExactBacktickRun(s string, count int) int {
+	for i := 0; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		j := i
+		for j < len(s) && s[j] == '`' {
+			j++
+		}
+		if j-i == count {
+			return i
+		}
+		i = j
+	}
+	return -1
+}
+
+func parseOpeningCodeTag(s string) (tag string, gt int, selfClosing bool, ok bool) {
+	for _, cand := range []string{"pre", "code", "kbd"} {
+		n := len(cand)
+		if len(s) > n+1 && strings.EqualFold(s[1:1+n], cand) {
+			next := s[1+n]
+			if next == '>' || next == ' ' || next == '\t' || next == '/' {
+				gtIdx := strings.IndexByte(s, '>')
+				if gtIdx < 0 {
+					return "", 0, false, false
+				}
+				self := gtIdx > 1 && s[gtIdx-1] == '/'
+				return cand, gtIdx, self, true
+			}
+		}
+	}
+	return "", 0, false, false
+}
+
+func findClosingCodeTag(s, tag string) (end int, ok bool) {
+	prefix := "</" + tag
+	for i := 0; i <= len(s)-len(prefix)-1; i++ {
+		if s[i] != '<' || s[i+1] != '/' {
+			continue
+		}
+		if strings.EqualFold(s[i:i+len(prefix)], prefix) {
+			j := i + len(prefix)
+			for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+				j++
+			}
+			if j < len(s) && s[j] == '>' {
+				return j + 1, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // Open reports the start of an unfinished link before the end of text, as
@@ -286,4 +740,29 @@ func ValidTag(name string) bool {
 	name = strings.TrimPrefix(name, "#")
 	tags := Tags("#" + name)
 	return len(tags) == 1 && tags[0].Name == name
+}
+
+// TagSlot maps a tag name deterministically into [0, count), grouping
+// hierarchical subtags (#work/2026) with their root (#work) and folding case.
+func TagSlot(name string, count int) int {
+	if count <= 1 {
+		return 0
+	}
+	s := strings.TrimSpace(strings.TrimPrefix(name, "#"))
+	if root, _, ok := strings.Cut(s, "/"); ok && root != "" {
+		s = root
+	}
+	s = strings.ToLower(s)
+	var h uint64 = 14695981039346656037
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= 1099511628211
+	}
+	// MurmurHash3 64-bit finalizer so short CJK/ASCII tags spread evenly.
+	h ^= h >> 33
+	h *= 0xff51afd7ed558ccd
+	h ^= h >> 33
+	h *= 0xc4ceb9fe1a85ec53
+	h ^= h >> 33
+	return int(h % uint64(count))
 }

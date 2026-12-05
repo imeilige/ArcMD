@@ -8,14 +8,19 @@ import (
 )
 
 const (
-	menuPillDuration        = 90 * time.Millisecond
-	menuPillMaxDuration     = 140 * time.Millisecond
+	menuPillDuration        = 80 * time.Millisecond
+	menuPillMaxDuration     = 120 * time.Millisecond
 	menuPillFadeInDuration  = 55 * time.Millisecond
 	menuPillFadeOutDuration = 45 * time.Millisecond
-	menuPillLongDist        = float32(64)
-	menuPillReattachDist    = float32(48)
-	menuPillEntryAlpha      = float32(0.78)
-	menuPillReanchorThresh  = float32(24)
+	// menuPillLead is how far into a move the capsule already is on the
+	// frame the highlight moves: the row's label changes color in that frame,
+	// so the capsule must be most of the way under it, and it keeps up with a
+	// pointer sweeping the rows instead of trailing behind it.
+	menuPillLead           = 0.25
+	menuPillLongDist       = float32(64)
+	menuPillReattachDist   = float32(48)
+	menuPillEntryAlpha     = float32(0.78)
+	menuPillReanchorThresh = float32(24)
 )
 
 type glassMenuPillKey struct{}
@@ -344,8 +349,8 @@ func (st *glassMenuPillState) step(now time.Time, panelPos ui.Point, tgt glassMe
 			st.fromA = st.curA
 			st.targetCol = tgt.color
 			st.toA = 1
-			st.start = now
 			st.dur = menuPillDuration
+			st.start = now.Add(-time.Duration(float64(st.dur) * menuPillLead))
 			st.quartic = false
 			st.moving = true
 		}
@@ -359,6 +364,8 @@ func (st *glassMenuPillState) step(now time.Time, panelPos ui.Point, tgt glassMe
 		st.beginMove(now, tgt)
 	}
 
+	// A move begun this frame shows its lead at once.
+	st.advance(now)
 	if st.curA <= 0.005 || st.curRect.W <= 0 || st.curRect.H <= 0 {
 		return ui.Rect{}, ui.Color{}, 0, false, st.moving
 	}
@@ -377,7 +384,6 @@ func (st *glassMenuPillState) beginMove(now time.Time, tgt glassMenuPillTarget) 
 	st.curRect = st.fromRect
 	st.curCol = st.fromCol
 	st.curA = st.fromA
-	st.start = now
 	dur := menuPillDuration
 	switch {
 	case dist > menuPillLongDist:
@@ -397,6 +403,7 @@ func (st *glassMenuPillState) beginMove(now time.Time, tgt glassMenuPillTarget) 
 		st.quartic = false
 	}
 	st.dur = dur
+	st.start = now.Add(-time.Duration(float64(dur) * menuPillLead))
 	st.moving = true
 }
 

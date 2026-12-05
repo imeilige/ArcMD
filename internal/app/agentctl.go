@@ -20,14 +20,15 @@ import (
 // DocumentsDir without opening windows, scanning plugins, or loading UI caches.
 func newHeadlessApp(cfg Config) (*App, error) {
 	a := &App{
-		cfg:       cfg,
-		store:     space.NewStore(filepath.Join(cfg.ConfigDir, "spaces.json")),
-		sessions:  make(map[string]*spaceSession),
-		openDocs:  make(map[place]*document),
-		prefStore: prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")},
-		bin:       trashbin.Bin{Dir: filepath.Join(cfg.ConfigDir, "trash")},
-		qa:        qaState{secrets: prefs.Secrets{Dir: filepath.Join(cfg.ConfigDir, "credentials")}},
-		trashFile: trashItemHeadless,
+		cfg:        cfg,
+		store:      space.NewStore(filepath.Join(cfg.ConfigDir, "spaces.json")),
+		sessions:   make(map[string]*spaceSession),
+		openDocs:   make(map[place]*document),
+		readingPos: make(map[place]readingPosition),
+		prefStore:  prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")},
+		bin:        trashbin.Bin{Dir: filepath.Join(cfg.ConfigDir, "trash")},
+		qa:         qaState{secrets: prefs.Secrets{Dir: filepath.Join(cfg.ConfigDir, "credentials")}},
+		trashFile:  trashItemHeadless,
 	}
 	if p, err := a.prefStore.Load(); err == nil {
 		a.prefs = p
@@ -124,6 +125,82 @@ func (a *App) handleControl(req ControlRequest) (any, error) {
 		return a.ctlClipUploadAsset(req.Params)
 	case "clip.save":
 		return a.ctlClipSave(req.Params)
+	case "daily.info":
+		return a.ctlDailyInfo(req.Params)
+	case "daily.read":
+		return a.ctlDailyRead(req.Params)
+	case "daily.append":
+		return a.ctlDailyWrite(req.Params, false)
+	case "daily.prepend":
+		return a.ctlDailyWrite(req.Params, true)
+	case "tasks.list":
+		return a.ctlTasksList(req.Params)
+	case "tasks.update":
+		return a.ctlTasksUpdate(req.Params)
+	case "tags.list":
+		return a.ctlTagsList(req.Params)
+	case "links.outgoing":
+		return a.ctlLinksOutgoing(req.Params)
+	case "links.backlinks":
+		return a.ctlLinksBacklinks(req.Params)
+	case "links.unresolved":
+		return a.ctlLinksUnresolved(req.Params)
+	case "links.orphans":
+		return a.ctlLinksOrphans(req.Params)
+	case "links.deadends":
+		return a.ctlLinksDeadends(req.Params)
+	case "prop.list":
+		return a.ctlPropList(req.Params)
+	case "prop.read":
+		return a.ctlPropRead(req.Params)
+	case "prop.set":
+		return a.ctlPropSet(req.Params)
+	case "prop.remove":
+		return a.ctlPropRemove(req.Params)
+	case "aliases.list":
+		return a.ctlAliasesList(req.Params)
+	case "template.list":
+		return a.ctlTemplateList(req.Params)
+	case "template.read":
+		return a.ctlTemplateRead(req.Params)
+	case "history.list":
+		return a.ctlHistoryList(req.Params)
+	case "history.read":
+		return a.ctlHistoryRead(req.Params)
+	case "history.diff":
+		return a.ctlHistoryDiff(req.Params)
+	case "history.restore":
+		return a.ctlHistoryRestore(req.Params)
+	case "export.doc":
+		return a.ctlExportDoc(req.Params)
+	case "plugin.list":
+		return a.ctlPluginList(req.Params)
+	case "plugin.info":
+		return a.ctlPluginInfo(req.Params)
+	case "plugin.enable":
+		return a.ctlPluginSetEnabled(req.Params, true)
+	case "plugin.disable":
+		return a.ctlPluginSetEnabled(req.Params, false)
+	case "plugin.install":
+		return a.ctlPluginInstall(req.Params)
+	case "plugin.uninstall":
+		return a.ctlPluginUninstall(req.Params)
+	case "doc.active":
+		return a.ctlDocActive()
+	case "doc.favorites":
+		return a.ctlDocFavorites()
+	case "doc.pinned":
+		return a.ctlDocPinned(req.Params)
+	case "doc.folders":
+		return a.ctlDocFolders(req.Params)
+	case "doc.random":
+		return a.ctlDocRandom(req.Params)
+	case "doc.outline":
+		return a.ctlDocOutline(req.Params)
+	case "app.version":
+		return a.ctlAppVersion()
+	case "app.reload":
+		return a.ctlAppReload()
 	default:
 		return nil, fmt.Errorf("unknown action %q", req.Action)
 	}

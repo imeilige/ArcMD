@@ -98,7 +98,7 @@ func copyDirUnique(src, dstParent, to, dir, base string) (string, error) {
 		return "", errors.New("vault: a folder can't copy into itself")
 	}
 	walkSrc := src
-	if eval, evalErr := filepath.EvalSymlinks(src); evalErr == nil {
+	if eval, evalErr := evalSymlinks(src); evalErr == nil {
 		walkSrc = eval
 	}
 	for i := 1; i < 1000; i++ {
@@ -173,11 +173,11 @@ func copyFileUnique(src, root, dir, base string) (string, error) {
 // aliases cannot cause a folder copy to recurse into itself.
 func sameOrInsideDir(src, dstDir string) bool {
 	s := src
-	if eval, err := filepath.EvalSymlinks(s); err == nil {
+	if eval, err := evalSymlinks(s); err == nil {
 		s = eval
 	}
 	d := dstDir
-	if eval, err := filepath.EvalSymlinks(d); err == nil {
+	if eval, err := evalSymlinks(d); err == nil {
 		d = eval
 	}
 	s, err1 := filepath.Abs(s)
@@ -214,7 +214,7 @@ func walkCopy(src, dst string, skipHidden bool) error {
 		if err != nil {
 			return err
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
+		if isLinkMode(d.Type()) {
 			return nil
 		}
 		if p != src && skipHidden {

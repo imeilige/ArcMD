@@ -39,6 +39,7 @@ type headerState struct {
 	iconRect, coverRect ui.Rect
 	titleTop            float32
 	coverImage          *ui.Bitmap
+	coverRes            ImageResource
 	iconOpen, coverOpen bool
 	pickCover           func(done func(url string))
 	// moving is set while the picture cover is being repositioned, movingY
@@ -61,7 +62,7 @@ type headerState struct {
 // blocks start.
 func (e *Editor) layoutHeader(o Options) float32 {
 	h := &e.header
-	h.iconRect, h.coverRect, h.coverImage = ui.Rect{}, ui.Rect{}, nil
+	h.iconRect, h.coverRect, h.coverImage, h.coverRes = ui.Rect{}, ui.Rect{}, nil, ImageResource{}
 	if e.noteSectionChild {
 		return 8
 	}
@@ -71,6 +72,7 @@ func (e *Editor) layoutHeader(o Options) float32 {
 		if !strings.HasPrefix(cover, "gradient:") {
 			res := e.layoutImageResource(cover, 0, o)
 			h.coverImage = res.Bitmap
+			h.coverRes = res
 			// As much of the picture as its proportions ask for, within
 			// bounds: a wide one whole, a tall one a band of it.
 			if iw, ih := res.IntrinsicSize(); iw > 0 && ih > 0 {
@@ -139,8 +141,16 @@ func (e *Editor) paintHeader(p *ui.Painter, bounds ui.Rect) {
 		r.Y += bounds.Y
 		switch {
 		case h.coverImage != nil:
-			place := coverPlace(h.coverImage, r, e.coverY())
-			p.Clip(r, 0, func() { p.Image(h.coverImage, place, ui.Cover) })
+			bitmap := h.coverImage
+			if !e.printing && !e.reduceMotion && r.Y+r.H > bounds.Y+e.Scroll.Y && r.Y < bounds.Y+e.Scroll.Y+e.viewport {
+				frame, next := h.coverRes.frameAt(p.Now())
+				if next > 0 {
+					bitmap = frame
+					p.After(next)
+				}
+			}
+			place := coverPlace(bitmap, r, e.coverY())
+			p.Clip(r, 0, func() { p.Image(bitmap, place, ui.Cover) })
 		default:
 			colors, ok := e.page.Covers[strings.TrimPrefix(e.Doc.Cover, "gradient:")]
 			if !ok {

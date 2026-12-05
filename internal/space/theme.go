@@ -25,6 +25,14 @@ type Theme struct {
 	Noise float64 `json:"noise"`
 	// Appearance is "auto", "light" or "dark".
 	Appearance string `json:"appearance"`
+	// TimeGradient paints the space with the 24-hour Sun Cycle sky gradient
+	// for the current local time when Appearance is "auto".
+	TimeGradient bool `json:"timeGradient,omitempty"`
+}
+
+// IsTimeGradient reports whether the theme uses the live Sun Cycle sky palette.
+func (t Theme) IsTimeGradient() bool {
+	return t.TimeGradient && (t.Appearance == "" || t.Appearance == AppearanceAuto)
 }
 
 // Appearances of a theme, in the editor's order.
@@ -101,11 +109,11 @@ func PageOf(colors []string) int {
 // last: Arc picks one at random, but a fixed turn keeps neighbors apart.
 var newOrder = []int{7, 1, 5, 6, 3, 2, 4, 8, 0}
 
-// NewTheme is a new space's theme, as Arc's: one of its bright Brand colors,
-// on Auto, at 0.8 intensity and without grain. The n-th space takes the
+// NewTheme is a new space's theme: one of Arc's bright Brand colors,
+// on Auto, at full intensity and grain (1.0). The n-th space takes the
 // n-th color of newOrder.
 func NewTheme(n int) Theme {
-	return Theme{Colors: []string{Brand[newOrder[n%len(newOrder)]]}, Intensity: 0.8, Appearance: AppearanceAuto}
+	return Theme{Colors: []string{Brand[newOrder[n%len(newOrder)]]}, Intensity: 1, Noise: 1, Appearance: AppearanceAuto}
 }
 
 // ThemeOf returns the space's theme, made from its single Color for a space
@@ -142,6 +150,7 @@ func ThemeOf(s *Space) Theme {
 	t.Noise = clamp01(t.Noise)
 	switch t.Appearance {
 	case AppearanceLight, AppearanceDark:
+		t.TimeGradient = false
 	default:
 		t.Appearance = AppearanceAuto
 	}

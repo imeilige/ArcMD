@@ -906,6 +906,10 @@ func (p *parser) tagNode() (*node, error) {
 }
 
 func (p *parser) textArgument() ([]*node, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer func() { p.depth-- }()
 	p.skipSpace()
 	if p.pos >= len(p.src) {
 		return nil, errors.New("tex: missing argument")
@@ -926,6 +930,10 @@ func (p *parser) textArgument() ([]*node, error) {
 }
 
 func (p *parser) textGroup() ([]*node, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer func() { p.depth-- }()
 	var out []*node
 	var buf strings.Builder
 	flush := func() {
@@ -972,7 +980,7 @@ func (p *parser) textGroup() ([]*node, error) {
 			}
 			mathSrc := p.src[start:p.pos]
 			p.pos++ // closing $
-			sub := &parser{src: mathSrc}
+			sub := &parser{src: mathSrc, depth: p.depth}
 			mathNodes, end, err := sub.list()
 			if err != nil {
 				return nil, err

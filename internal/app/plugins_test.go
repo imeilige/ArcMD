@@ -1175,3 +1175,80 @@ func TestPluginsDeferWASMHostUntilInvoked(t *testing.T) {
 		t.Fatal("closePlugins() did not release WASMHost")
 	}
 }
+
+type queuedSyncMock struct {
+	mu          sync.Mutex
+	calls       []string
+	inFirst     chan struct{}
+	releaseChan chan struct{}
+}
+
+func (q *queuedSyncMock) Close() error { return nil }
+
+func (q *queuedSyncMock) Invoke(ctx context.Context, req plugin.Request) (*plugin.Response, error) {
+	trig, _ := req.Args["trigger"].(string)
+	q.mu.Lock()
+	idx := len(q.calls)
+	q.calls = append(q.calls, trig)
+	q.mu.Unlock()
+	if idx == 0 {
+		close(q.inFirst)
+		<-q.releaseChan
+	}
+	return &plugin.Response{Status: "ok"}, nil
+}
+
+func TestCloudSyncQueuesPostMergeWhileBusy(t *testing.T) {
+	a, _ := libraryApp(t)
+	wireCloudSyncMock(t, a)
+	a.pluginsUI.sync = true
+
+	plugDir := filepath.Join(a.plugins.Dir(), cloudSyncPluginID)
+	if err := os.MkdirAll(plugDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plugDir, plugin.ManifestFile), []byte(testCloudSyncManifestJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plugDir, "plugin.wasm"), []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.reloadPlugins()
+	p := a.findInstalledPlugin(cloudSyncPluginID)
+	if p == nil {
+		t.Fatal("cloud-sync not installed")
+	}
+
+	mock := &queuedSyncMock{
+		inFirst:     make(chan struct{}),
+		releaseChan: make(chan struct{}),
+	}
+	a.pluginsUI.startInstance = func(inst *plugin.Installed) (plugin.Instance, error) {
+		return mock, nil
+	}
+	delete(a.pluginsUI.instances, cloudSyncPluginID)
+
+	doneFirst := make(chan struct{})
+	go func() {
+		defer close(doneFirst)
+		a.runPluginCommand(p, "sync-now", map[string]any{"trigger": "auto"}, true)
+	}()
+
+	<-mock.inFirst
+	// Trigger post-merge while first sync is still in flight -> must queue instead of dropping.
+	a.runPluginCommand(p, "sync-now", map[string]any{"trigger": "post-merge"}, true)
+	st := a.pluginRunState(cloudSyncPluginID)
+	if !st.pendingSync || st.pendingSyncTrigger != "post-merge" {
+		t.Fatalf("expected post-merge sync to queue while busy, got %+v", st)
+	}
+
+	close(mock.releaseChan)
+	<-doneFirst
+
+	mock.mu.Lock()
+	gotCalls := append([]string(nil), mock.calls...)
+	mock.mu.Unlock()
+	if len(gotCalls) != 2 || gotCalls[0] != "auto" || gotCalls[1] != "post-merge" {
+		t.Fatalf("expected queued post-merge sync to run after auto sync, got %v", gotCalls)
+	}
+}

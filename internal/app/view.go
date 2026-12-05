@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
@@ -60,10 +61,16 @@ func (a *App) View(c *ui.Context) {
 	a.docTheme = base
 	th := space.ThemeOf(sp)
 	if f := &a.spaceForm; f.open && (f.id == "" || sp != nil && f.id == sp.ID) {
+		f.syncTimeGradient()
 		th = f.theme // the space being made or edited shows its look at once
 	}
-	a.look = lookOf(th, base.Dark)
+	sunNow := today()
+	a.look = lookOfAt(th, base.Dark, sunNow)
 	a.paperDark = a.look.Dark
+	if th.IsTimeGradient() {
+		a.paperDark = space.SunPaperDark(sunNow)
+		c.After(time.Minute - time.Duration(sunNow.Second())*time.Second)
+	}
 	if !a.spaceForm.open && a.pager.moving() {
 		// Paging, the window's tint is the two spaces either side mixed.
 		pos := a.pagerShown(c.Now())
@@ -71,13 +78,14 @@ func (a *App) View(c *ui.Context) {
 		pos = min(max(pos, 0), last)
 		lo := int(pos)
 		hi := min(lo+1, int(last))
-		x := lookOf(space.ThemeOf(a.state.Spaces[lo]), base.Dark)
-		y := lookOf(space.ThemeOf(a.state.Spaces[hi]), base.Dark)
+		x := lookOfAt(space.ThemeOf(a.state.Spaces[lo]), base.Dark, sunNow)
+		y := lookOfAt(space.ThemeOf(a.state.Spaces[hi]), base.Dark, sunNow)
 		a.look = mixLooks(x, y, float32(pos-float64(lo)))
 	}
 	t := spaceTheme(base, a.look)
 	c.SetTheme(t)
 	c.SetMenuPresentation(ui.PopoverMenus)
+	dbview.SetMenuAccent(accentFill(a.look))
 	a.syncTree()
 	a.syncWatches()
 	post := a.asyncPost()
@@ -206,8 +214,10 @@ func (a *App) View(c *ui.Context) {
 	a.replaceView(c)
 	a.tagRenameView(c)
 	a.versionsView(c)
+	a.attachmentCleanupView(c)
 	a.updateWindowView(c)
 	a.communityGroupView(c)
+	a.sponsorView(c)
 	a.pdfExportView(c)
 	a.imageExportView(c)
 	a.docxExportView(c)
@@ -281,19 +291,23 @@ func (a *App) shortcuts(c *ui.Context) {
 		a.openSettings(tabGeneral)
 	case a.pressed(c, "overview"):
 		a.toggleOverview()
+	case a.pressed(c, "space-home"):
+		a.openSpaceHome()
 	case a.pressed(c, "library"):
 		a.toggleLibrary()
 	case a.pressed(c, "outline"):
 		a.toggleOutline()
 	case a.pressed(c, "mindmap"):
 		a.toggleActiveDocumentMap()
+	case a.pressed(c, "minimap"):
+		a.toggleMinimap()
 	case a.pressed(c, "full-width"):
 		a.toggleFullWidth()
-	case !a.overlayBlocksZoom() && a.canZoomPage(a.doc) && a.pressed(c, "zoom-in"):
+	case !a.overlayBlocksZoom() && (a.updates.whatsNewOpen || a.canZoomPage(a.doc)) && a.pressed(c, "zoom-in"):
 		a.stepPageZoom(1)
-	case !a.overlayBlocksZoom() && a.canZoomPage(a.doc) && a.pressed(c, "zoom-out"):
+	case !a.overlayBlocksZoom() && (a.updates.whatsNewOpen || a.canZoomPage(a.doc)) && a.pressed(c, "zoom-out"):
 		a.stepPageZoom(-1)
-	case !a.overlayBlocksZoom() && a.canZoomPage(a.doc) && a.pressed(c, "zoom-reset"):
+	case !a.overlayBlocksZoom() && (a.updates.whatsNewOpen || a.canZoomPage(a.doc)) && a.pressed(c, "zoom-reset"):
 		a.resetPageZoom()
 	case a.pressed(c, "bookmark"):
 		a.toggleBookmarkAtCaret()
@@ -381,21 +395,38 @@ func (a *App) main(c *ui.Context, docked float32) {
 	t := c.Theme()
 	w, _ := c.Size()
 	captionWidth := a.captionWidth()
-	main := ui.Row(c.Key("main")).Grow(1).MinWidth(0).AlignItems(ui.Stretch)
-	target := float32(0)
-	if a.qa.open && a.state.ActiveSpace() != nil && (!a.spaceForm.open || a.spaceForm.id != "") {
-		target = qaWidth
-		if captionWidth > 0 {
-			target = min(target, max(0, w-docked))
-		}
+	dockTarget := float32(sidebarWidth)
+	if a.folded() {
+		dockTarget = 0
 	}
-	// Resolve the panel before the document: both must use this frame's
-	// width, and offscreen paragraphs can keep their shaping while it moves.
-	a.qa.shown = main.Animate("qa-width", target, slide)
+	if a.library.open {
+		dockTarget = a.libraryWidth(w)
+	}
+	main := ui.Row(c.Key("main")).Grow(1).MinWidth(0).AlignItems(ui.Stretch)
+	qaVisible := a.qa.open && a.state.ActiveSpace() != nil && (!a.spaceForm.open || a.spaceForm.id != "")
+	if !qaVisible {
+		a.qa.dragging = false
+		a.qa.dragDist = 0
+	}
+	openTarget := float32(0)
+	if qaVisible {
+		openTarget = 1
+	}
+	targetW := a.qaTargetWidth(w, dockTarget)
+	if captionWidth > 0 {
+		targetW = min(targetW, max(0, w-docked))
+	}
+	// Animate open/close progress (0..1) independently of the user's preferred
+	// width so left-edge drag-to-resize tracks the pointer 1:1 with zero lag.
+	openProgress := main.Animate("qa-open", openTarget, slide)
+	if a.qa.dragging && qaVisible {
+		openProgress = 1
+	}
+	a.qa.shown = targetW * openProgress
 	if captionWidth > 0 {
 		a.qa.shown = min(a.qa.shown, max(0, w-docked))
 	}
-	a.qa.resizing = a.qa.shown != target
+	a.qa.resizing = a.qa.dragging || openProgress != openTarget
 	left := float32(8)
 	if docked > 0.5 {
 		left = 0
@@ -413,7 +444,7 @@ func (a *App) main(c *ui.Context, docked float32) {
 			contentWidth := max(0, w-docked-right-left-panel)
 			paper := a.documentTheme(a.paperDark)
 			hasTabs := a.tabBar(c, docked+left, contentWidth, caption, paper)
-			if a.split != nil && !(a.spaceForm.open && a.spaceForm.id == "") {
+			if a.split != nil && !(a.spaceForm.open && a.spaceForm.id == "") && !a.updates.whatsNewOpen {
 				a.splitView(c, hasTabs)
 				return
 			}
@@ -429,12 +460,28 @@ func (a *App) main(c *ui.Context, docked float32) {
 			}
 			card := ui.Themed(c.Key("card"), paper).Grow(1).MinHeight(0).Radius(10).
 				Shadow(0, 1, 4, 0, cardShadow(t)).Border(1, t.Border.Alpha(0.35)).Clip()
+			if a.isSpaceDeskActive() {
+				deskPal := spaceDeskColors(a.look.Dark, a.look)
+				// Space Desk sits over the static window gradient, so skipping
+				// full-card realtime backdrop blur prevents AddBackdrops from
+				// expanding overlay/menu hover damage into a full-screen redraw.
+				card.Background(ui.Transparent).
+					BorderWidth(1).
+					BorderLinearGradient(spaceDeskCardRim(deskPal)).
+					Shadow(0, 8, 28, -6, deskPal.cardShadow).
+					Draw(func(p *ui.Painter, r ui.Rect) {
+						paintSpaceDeskGlass(p, r, 10, deskPal)
+					})
+			}
 			a.splitDropTarget(c, card)
 			a.tourMark("bookmarks", card)
 			card.Children(func() { a.documentContent(c, a.doc, cardW) })
 		})
 		if !a.spaceForm.open || a.spaceForm.id != "" {
-			a.qaPanel(c)
+			a.qaPanel(c, targetW)
+		}
+		if qaVisible && panel > 0.5 {
+			a.qaResizeHandle(c, w, dockTarget, panel)
 		}
 	})
 }
@@ -602,7 +649,15 @@ func (a *App) documentContent(c *ui.Context, d *document, cardWidth float32) {
 		a.draftState(c)
 		return
 	}
+	if a.updates.whatsNewOpen {
+		a.whatsNewDocumentView(c, cardWidth)
+		return
+	}
 	if d == nil {
+		if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() && a.treeErr == nil {
+			a.spaceHomeView(c, sp, cardWidth)
+			return
+		}
 		a.emptyState(c)
 		return
 	}
@@ -610,7 +665,7 @@ func (a *App) documentContent(c *ui.Context, d *document, cardWidth float32) {
 		ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
 			ui.Text(c, i18n.T("文档无法打开")).FontSize(20)
 			ui.Text(c, d.loadErr.Error()).TextColor(c.Theme().Danger).MaxWidth(460)
-			if ui.Button(c, i18n.T("重新载入")).Clicked() {
+			if a.button(c, "reload-document", i18n.T("重新载入"), sbtnSecondary, false).Clicked() {
 				a.activateDocument(d)
 				a.reload()
 			}
@@ -709,7 +764,7 @@ func (a *App) toolbar(c *ui.Context, compact, showExpand bool, caption, cardWidt
 	}
 	right += caption
 	toolbar := ui.Row(c.Key("toolbar")).Height(max(bar.Height, 46)).Padding(0, right, 0, 0).Gap(2).AlignItems(ui.Center).DragWindow()
-	if a.doc != nil && a.doc.loadErr == nil && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() && !a.doc.isWhiteboard() {
+	if !a.updates.whatsNewOpen && a.doc != nil && a.doc.loadErr == nil && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() && !a.doc.isWhiteboard() {
 		a.contextMenu(c, toolbar, a.customToolbarContextMenu)
 	}
 	if a.qa.shown > 0.5 {
@@ -733,6 +788,15 @@ func (a *App) toolbar(c *ui.Context, compact, showExpand bool, caption, cardWidt
 		if iconButton(c, "forward", iconForward, i18n.T("前进"), a.withKey(i18n.T("前进"), "forward"), !a.canGo(1)).Clicked() {
 			a.goHistory(1)
 		}
+		if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
+			homeBtn := iconButton(c, "space-home", iconHome, i18n.T("空间书桌"), a.withKey(i18n.T("空间书桌"), "space-home"), false)
+			if !a.updates.whatsNewOpen && a.doc == nil && a.split == nil && !(a.spaceForm.open && a.spaceForm.id == "") {
+				homeBtn.Background(glass(c.Theme()))
+			}
+			if homeBtn.Clicked() {
+				a.openSpaceHome()
+			}
+		}
 		ui.Box(c).Width(6)
 		// Keep the address pill sized to its content inside a flex slot so the
 		// remaining toolbar strip stays an unobstructed native DragWindow area.
@@ -746,8 +810,12 @@ func (a *App) toolbar(c *ui.Context, compact, showExpand bool, caption, cardWidt
 			a.address(c, usable >= 520)
 		})
 		ui.Box(c).Width(6)
-		a.documentCornerWidth(c, a.doc, cardWidth)
-		a.gitToolbarButton(c)
+		if a.updates.whatsNewOpen {
+			a.whatsNewCorner(c)
+		} else {
+			a.documentCornerWidth(c, a.doc, cardWidth)
+			a.gitToolbarButton(c)
+		}
 		ask := iconButton(c, "ask", iconAsk, i18n.T("问答"), a.withKey(i18n.T("向当前空间提问"), "ask"), a.state.ActiveSpace() == nil)
 		if a.qa.open {
 			ask.Background(glass(c.Theme()))
@@ -789,6 +857,16 @@ func (a *App) address(c *ui.Context, reserveDrag bool) {
 			ui.Text(c, i18n.T("新空间")).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 			return
 		}
+		if a.updates.whatsNewOpen {
+			ver := a.updates.whatsNewVersion
+			if ver == "" {
+				ver = Version
+			}
+			ui.Icon(c, iconFile).FontSize(15).TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, "ArcMD /").TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, "v"+ver+" "+i18n.T("更新日志")+".md").FontWeight(500).SingleLine().Shrink(1).MinWidth(0)
+			return
+		}
 		if a.doc == nil {
 			ui.Icon(c, iconSearch).FontSize(14).TextColor(t.TextMuted).Shrink(0)
 			ui.Text(c, i18n.T("搜索或打开文档")).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
@@ -826,7 +904,10 @@ func (a *App) address(c *ui.Context, reserveDrag bool) {
 // iconButton is a quiet square button showing an icon, as in Arc's
 // toolbar.
 func iconButton(c *ui.Context, key string, icon *ui.SVG, label, tip string, disabled bool) ui.Element {
-	t := c.Theme()
+	return iconButtonWithTheme(c, c.Theme(), key, icon, label, tip, disabled)
+}
+
+func iconButtonWithTheme(c *ui.Context, t *ui.Theme, key string, icon *ui.SVG, label, tip string, disabled bool) ui.Element {
 	b := ui.Box(c.Key(key)).Size(30, 30).Radius(8).Center().Focusable().Role(ui.RoleButton).
 		Label(label).Tooltip(tip).Disabled(disabled)
 	color := t.Text.Alpha(0.72)
@@ -886,6 +967,10 @@ func (a *App) emptyState(c *ui.Context) {
 			ui.Text(c, sp.Name).FontSize(20).Bold()
 		}
 		switch {
+		case a.treeErr != nil && sp != nil && !sp.IsExternal():
+			ui.Text(c, i18n.T("无法读取空间文件夹")).FontSize(14).FontWeight(600).TextColor(t.Danger)
+			ui.Text(c, shortPath(sp.Root)).FontSize(12).TextColor(t.TextMuted).MaxWidth(420).SingleLine().Tooltip(sp.Root)
+			ui.Text(c, a.treeErr.Error()).FontSize(12).TextColor(t.TextMuted).MaxWidth(420).TextAlign(ui.Center)
 		case a.treeErr != nil:
 			ui.Text(c, i18n.T("读取空间文件夹失败。")+a.treeErr.Error()).TextColor(t.Danger).MaxWidth(420).TextAlign(ui.Center)
 		case sp.IsExternal() && len(a.docs) == 0:
@@ -896,15 +981,28 @@ func (a *App) emptyState(c *ui.Context) {
 			ui.Text(c, i18n.T("选择一篇文档，或按 ⌘K 搜索。")).TextColor(t.TextMuted)
 		}
 		ui.Row(c).Gap(8).Children(func() {
-			if sp.IsExternal() {
-				if ui.PrimaryButton(c.Key("empty-open"), i18n.T("打开文件…")).Clicked() {
+			switch {
+			case a.treeErr != nil && sp != nil && !sp.IsExternal():
+				if a.button(c, "empty-relocate", i18n.T("重新定位文件夹…"), sbtnPrimary, false).Clicked() {
+					a.relocateSpaceFolder(sp)
+				}
+				if a.button(c, "empty-retry", i18n.T("重试"), sbtnSecondary, false).Clicked() {
+					a.refreshSpaceFolder(sp, true)
+				}
+			case sp.IsExternal():
+				if a.button(c, "empty-open", i18n.T("打开文件…"), sbtnPrimary, false).Clicked() {
 					a.chooseExternalFiles()
 				}
-			} else if ui.PrimaryButton(c.Key("empty-new"), i18n.T("新建文档")).Tooltip("⌘N").Clicked() {
-				a.newDoc("")
-			}
-			if ui.Button(c.Key("empty-palette"), i18n.T("命令栏")).Tooltip("⌘K").Clicked() {
-				a.openPalette()
+				if a.button(c, "empty-palette", i18n.T("命令栏"), sbtnSecondary, false).Tooltip("⌘K").Clicked() {
+					a.openPalette()
+				}
+			default:
+				if a.button(c, "empty-new", i18n.T("新建文档"), sbtnPrimary, false).Tooltip("⌘N").Clicked() {
+					a.newDoc("")
+				}
+				if a.button(c, "empty-palette", i18n.T("命令栏"), sbtnSecondary, false).Tooltip("⌘K").Clicked() {
+					a.openPalette()
+				}
 			}
 		})
 	})

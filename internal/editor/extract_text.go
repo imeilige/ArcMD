@@ -3,13 +3,13 @@ package editor
 import (
 	"html"
 	"strings"
+	"unicode"
 )
 
-// extractMarkdownPlain extracts searchable plain text and the frontmatter page
-// icon in a single linear pass without constructing a Markdown AST or rich
-// document tree, avoiding tens of megabytes of temporary allocations per
-// thousand files during background workspace indexing.
-func extractMarkdownPlain(source string) (text, icon string) {
+// extractMarkdownPlainWithSpans extracts searchable plain text, the frontmatter
+// page icon, and non-prose code/math byte intervals in a single linear pass
+// without constructing a Markdown AST or rich document tree.
+func extractMarkdownPlainWithSpans(source string) (text, icon string, codeSpans [][2]int) {
 	body := source
 	if strings.HasPrefix(body, "\xef\xbb\xbf") {
 		body = body[3:]
@@ -18,27 +18,80 @@ func extractMarkdownPlain(source string) (text, icon string) {
 		body, icon = stripFrontmatterForSearch(body)
 	}
 	if body == "" {
-		return "", icon
+		return "", icon, nil
 	}
 
 	var out strings.Builder
 	out.Grow(min(len(body), 64<<10))
 	var lineBuf strings.Builder
+	var lineSpans [][2]int
 
 	inFence := false
 	var fenceChar byte
 	fenceLen := 0
+	fenceQuoteDepth := 0
+	fenceSpanStart := -1
+
+	inMath := false
+	mathQuoteDepth := 0
+	mathSpanStart := -1
+
+	inPre := false
+	preSpanStart := -1
+
 	inComment := false
 	skipTag := "" // "script" or "style"
 
-	writeLine := func(s string) {
+	writeLine := func(s string) (start, end int, wrote bool) {
 		if s == "" {
-			return
+			return 0, 0, false
 		}
 		if out.Len() > 0 {
 			out.WriteByte('\n')
 		}
+		start = out.Len()
 		out.WriteString(s)
+		return start, out.Len(), true
+	}
+
+	flushOpenSpan := func(spanStart *int) {
+		if *spanStart >= 0 {
+			codeSpans = appendCodeSpan(codeSpans, *spanStart, out.Len())
+			*spanStart = -1
+		}
+	}
+
+	emitProse := func(trimmed string) {
+		if trimmed == "" || isMarkdownRuleLine(trimmed) || isTableSeparatorLine(trimmed) {
+			return
+		}
+		// Strip ATX heading prefix ("# Heading" — never touches "#tag").
+		trimmed = stripHeadingPrefix(trimmed)
+		// Strip list and task markers ("- ", "* ", "+ ", "1. ", "- [x] ").
+		trimmed = stripListPrefix(trimmed)
+		if trimmed == "" {
+			return
+		}
+		lineBuf.Reset()
+		lineSpans = lineSpans[:0]
+		cleanInlineMarkdown(&lineBuf, trimmed, &lineSpans)
+		raw := lineBuf.String()
+		cleaned := strings.TrimSpace(raw)
+		if cleaned == "" {
+			return
+		}
+		base, _, wrote := writeLine(cleaned)
+		if !wrote || len(lineSpans) == 0 {
+			return
+		}
+		leadTrim := len(raw) - len(strings.TrimLeftFunc(raw, unicode.IsSpace))
+		for _, sp := range lineSpans {
+			a := max(0, sp[0]-leadTrim)
+			z := min(len(cleaned), sp[1]-leadTrim)
+			if a < z {
+				codeSpans = appendCodeSpan(codeSpans, base+a, base+z)
+			}
+		}
 	}
 
 	rest := body
@@ -54,14 +107,72 @@ func extractMarkdownPlain(source string) (text, icon string) {
 		rawLine = strings.TrimSuffix(rawLine, "\r")
 
 		if inFence {
-			if isExtractClosingFence(rawLine, fenceChar, fenceLen) {
+			contentLine := rawLine
+			if fenceQuoteDepth > 0 {
+				var gotDepth int
+				gotDepth, contentLine = stripUpToQuotes(rawLine, fenceQuoteDepth)
+				if gotDepth < fenceQuoteDepth {
+					flushOpenSpan(&fenceSpanStart)
+					inFence = false
+					goto normalLine
+				}
+			}
+			if isExtractClosingFence(contentLine, fenceChar, fenceLen) {
+				flushOpenSpan(&fenceSpanStart)
 				inFence = false
 				continue
 			}
-			writeLine(rawLine)
+			if start, _, wrote := writeLine(contentLine); wrote && fenceSpanStart < 0 {
+				fenceSpanStart = start
+			}
 			continue
 		}
 
+		if inMath {
+			contentLine := rawLine
+			if mathQuoteDepth > 0 {
+				var gotDepth int
+				gotDepth, contentLine = stripUpToQuotes(rawLine, mathQuoteDepth)
+				if gotDepth < mathQuoteDepth {
+					flushOpenSpan(&mathSpanStart)
+					inMath = false
+					goto normalLine
+				}
+			}
+			if strings.TrimSpace(contentLine) == "$$" {
+				flushOpenSpan(&mathSpanStart)
+				inMath = false
+				continue
+			}
+			if start, _, wrote := writeLine(contentLine); wrote && mathSpanStart < 0 {
+				mathSpanStart = start
+			}
+			continue
+		}
+
+		if inPre {
+			if closeIdx, closeEnd, ok := findClosingExtractTag(rawLine, "pre"); ok {
+				beforeClose := strings.TrimSpace(rawLine[:closeIdx])
+				if beforeClose != "" {
+					if start, _, wrote := writeLine(beforeClose); wrote && preSpanStart < 0 {
+						preSpanStart = start
+					}
+				}
+				flushOpenSpan(&preSpanStart)
+				inPre = false
+				afterClose := strings.TrimSpace(rawLine[closeEnd:])
+				if afterClose != "" {
+					emitProse(afterClose)
+				}
+				continue
+			}
+			if start, _, wrote := writeLine(rawLine); wrote && preSpanStart < 0 {
+				preSpanStart = start
+			}
+			continue
+		}
+
+	normalLine:
 		// Strip multi-line or inline HTML comments before interpreting syntax.
 		line := rawLine
 		if inComment || strings.Contains(line, "<!--") {
@@ -76,15 +187,31 @@ func extractMarkdownPlain(source string) (text, icon string) {
 			}
 		}
 
-		if ch, n, ok := isExtractOpeningFence(line); ok {
+		qDepth, afterQuotes := stripBlockquotePrefix(line)
+		if ch, n, ok := isExtractOpeningFence(afterQuotes); ok {
 			inFence = true
 			fenceChar = ch
 			fenceLen = n
+			fenceQuoteDepth = qDepth
+			fenceSpanStart = -1
 			continue
 		}
 
-		trimmed := strings.TrimSpace(line)
+		trimmed := strings.TrimSpace(afterQuotes)
 		if trimmed == "" {
+			continue
+		}
+		if trimmed == "$$" {
+			inMath = true
+			mathQuoteDepth = qDepth
+			mathSpanStart = -1
+			continue
+		}
+		if len(trimmed) >= 4 && strings.HasPrefix(trimmed, "$$") && strings.HasSuffix(trimmed, "$$") {
+			inner := strings.TrimSpace(trimmed[2 : len(trimmed)-2])
+			if start, end, wrote := writeLine(inner); wrote {
+				codeSpans = appendCodeSpan(codeSpans, start, end)
+			}
 			continue
 		}
 
@@ -101,37 +228,92 @@ func extractMarkdownPlain(source string) (text, icon string) {
 			}
 		}
 
-		// Strip leading blockquote markers and GitHub alert markers (> [!NOTE]).
-		hadQuote := false
-		for strings.HasPrefix(trimmed, ">") {
-			hadQuote = true
-			trimmed = strings.TrimSpace(trimmed[1:])
+		// Check multi-line <pre> block without closing </pre> on the same line.
+		if preIdx, preAfter, opened := opensExtractPreTag(trimmed); opened {
+			if _, _, closed := findClosingExtractTag(trimmed[preAfter:], "pre"); !closed {
+				prefix := strings.TrimSpace(trimmed[:preIdx])
+				if prefix != "" {
+					emitProse(prefix)
+				}
+				inPre = true
+				preSpanStart = -1
+				afterOpen := strings.TrimSpace(trimmed[preAfter:])
+				if afterOpen != "" {
+					if start, _, wrote := writeLine(afterOpen); wrote {
+						preSpanStart = start
+					}
+				}
+				continue
+			}
 		}
-		if hadQuote && strings.HasPrefix(trimmed, "[!") {
+
+		// Strip GitHub alert markers (> [!NOTE]).
+		if qDepth > 0 && strings.HasPrefix(trimmed, "[!") {
 			if end := strings.IndexByte(trimmed, ']'); end > 2 && !strings.ContainsAny(trimmed[:end], " \t") {
 				trimmed = strings.TrimSpace(trimmed[end+1:])
 			}
 		}
-		if trimmed == "" || isMarkdownRuleLine(trimmed) || isTableSeparatorLine(trimmed) {
-			continue
-		}
-
-		// Strip ATX heading prefix ("# Heading" — never touches "#tag").
-		trimmed = stripHeadingPrefix(trimmed)
-		// Strip list and task markers ("- ", "* ", "+ ", "1. ", "- [x] ").
-		trimmed = stripListPrefix(trimmed)
-		if trimmed == "" {
-			continue
-		}
-
-		lineBuf.Reset()
-		cleanInlineMarkdown(&lineBuf, trimmed)
-		cleaned := strings.TrimSpace(lineBuf.String())
-		if cleaned != "" {
-			writeLine(cleaned)
-		}
+		emitProse(trimmed)
 	}
-	return out.String(), icon
+
+	if inFence {
+		flushOpenSpan(&fenceSpanStart)
+	}
+	if inMath {
+		flushOpenSpan(&mathSpanStart)
+	}
+	if inPre {
+		flushOpenSpan(&preSpanStart)
+	}
+	return out.String(), icon, codeSpans
+}
+
+func appendCodeSpan(spans [][2]int, start, end int) [][2]int {
+	if end <= start {
+		return spans
+	}
+	if n := len(spans); n > 0 && start <= spans[n-1][1] {
+		if end > spans[n-1][1] {
+			spans[n-1][1] = end
+		}
+		return spans
+	}
+	return append(spans, [2]int{start, end})
+}
+
+func stripBlockquotePrefix(line string) (int, string) {
+	depth := 0
+	s := line
+	for {
+		i := 0
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i < len(s) && s[i] == '>' {
+			depth++
+			s = s[i+1:]
+			continue
+		}
+		return depth, s
+	}
+}
+
+func stripUpToQuotes(line string, maxDepth int) (int, string) {
+	depth := 0
+	s := line
+	for depth < maxDepth {
+		i := 0
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i < len(s) && s[i] == '>' {
+			depth++
+			s = s[i+1:]
+			continue
+		}
+		break
+	}
+	return depth, s
 }
 
 func stripFrontmatterForSearch(source string) (body, icon string) {
@@ -177,7 +359,7 @@ func stripFrontmatterForSearch(source string) (body, icon string) {
 
 func isExtractOpeningFence(line string) (byte, int, bool) {
 	i := 0
-	for i < len(line) && i < 3 && line[i] == ' ' {
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
 		i++
 	}
 	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
@@ -200,7 +382,7 @@ func isExtractOpeningFence(line string) (byte, int, bool) {
 
 func isExtractClosingFence(line string, ch byte, minLen int) bool {
 	i := 0
-	for i < len(line) && i < 3 && line[i] == ' ' {
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
 		i++
 	}
 	j := i
@@ -211,6 +393,49 @@ func isExtractClosingFence(line string, ch byte, minLen int) bool {
 		return false
 	}
 	return strings.TrimSpace(line[j:]) == ""
+}
+
+func opensExtractPreTag(trimmed string) (idx, afterGT int, ok bool) {
+	for i := 0; i <= len(trimmed)-4; i++ {
+		if trimmed[i] != '<' {
+			continue
+		}
+		if len(trimmed) >= i+4 && strings.EqualFold(trimmed[i+1:i+4], "pre") {
+			if i+4 < len(trimmed) {
+				next := trimmed[i+4]
+				if next != '>' && next != ' ' && next != '\t' {
+					continue
+				}
+			}
+			if gt := strings.IndexByte(trimmed[i+4:], '>'); gt >= 0 {
+				end := i + 4 + gt + 1
+				if trimmed[end-2] == '/' {
+					continue
+				}
+				return i, end, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+func findClosingExtractTag(s, tag string) (start, end int, ok bool) {
+	prefix := "</" + tag
+	for i := 0; i <= len(s)-len(prefix)-1; i++ {
+		if s[i] != '<' || s[i+1] != '/' {
+			continue
+		}
+		if strings.EqualFold(s[i:i+len(prefix)], prefix) {
+			j := i + len(prefix)
+			for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+				j++
+			}
+			if j < len(s) && s[j] == '>' {
+				return i, j + 1, true
+			}
+		}
+	}
+	return 0, 0, false
 }
 
 func stripHTMLCommentsLine(line string, inComment bool) (string, bool) {
@@ -355,7 +580,7 @@ func stripListPrefix(s string) string {
 	return s
 }
 
-func cleanInlineMarkdown(b *strings.Builder, s string) {
+func cleanInlineMarkdown(b *strings.Builder, s string, lineSpans *[][2]int) {
 	emitSpace := func() {
 		if b.Len() == 0 {
 			return
@@ -368,6 +593,8 @@ func cleanInlineMarkdown(b *strings.Builder, s string) {
 
 	hasEntity := strings.IndexByte(s, '&') >= 0
 	n := len(s)
+	codeTagDepth := 0
+	codeTagStart := 0
 	for i := 0; i < n; {
 		ch := s[i]
 		// Backslash escape of ASCII punctuation.
@@ -403,7 +630,7 @@ func cleanInlineMarkdown(b *strings.Builder, s string) {
 					if closePar := findMatchingParen(s, afterBr); closePar > afterBr {
 						label := s[labelStart : labelStart+closeBr]
 						if label != "" {
-							cleanInlineMarkdown(b, label)
+							cleanInlineMarkdown(b, label, lineSpans)
 						}
 						i = closePar + 1
 						continue
@@ -415,7 +642,21 @@ func cleanInlineMarkdown(b *strings.Builder, s string) {
 		if ch == '<' && i+1 < n && isHTMLTagStart(s[i+1]) {
 			if gt := strings.IndexByte(s[i+1:], '>'); gt >= 0 {
 				tagBody := s[i+1 : i+1+gt]
-				if isSpaceSeparatingTag(tagBody) {
+				if kind, isClose, isSelf := parseCodeSpanHTMLTag(tagBody); kind != "" && !isSelf {
+					if isClose {
+						if codeTagDepth > 0 {
+							codeTagDepth--
+							if codeTagDepth == 0 && lineSpans != nil {
+								*lineSpans = appendCodeSpan(*lineSpans, codeTagStart, b.Len())
+							}
+						}
+					} else {
+						if codeTagDepth == 0 {
+							codeTagStart = b.Len()
+						}
+						codeTagDepth++
+					}
+				} else if isSpaceSeparatingTag(tagBody) {
 					emitSpace()
 				}
 				i += gt + 2
@@ -431,10 +672,35 @@ func cleanInlineMarkdown(b *strings.Builder, s string) {
 			i += end
 			continue
 		}
-		// Strip common emphasis/code/strikethrough delimiters.
+		// Inline code spans: require exact matching backtick count and preserve contents verbatim.
 		if ch == '`' {
-			i++
+			ticks := 1
+			for i+ticks < n && s[i+ticks] == '`' {
+				ticks++
+			}
+			if closeRel := findExactBackticks(s[i+ticks:], ticks); closeRel >= 0 {
+				spanStart := b.Len()
+				b.WriteString(s[i+ticks : i+ticks+closeRel])
+				if lineSpans != nil {
+					*lineSpans = appendCodeSpan(*lineSpans, spanStart, b.Len())
+				}
+				i += ticks + closeRel + ticks
+				continue
+			}
+			i += ticks
 			continue
+		}
+		// Inline math $$...$$.
+		if ch == '$' && i+1 < n && s[i+1] == '$' {
+			if closeRel := strings.Index(s[i+2:], "$$"); closeRel >= 0 {
+				spanStart := b.Len()
+				b.WriteString(s[i+2 : i+2+closeRel])
+				if lineSpans != nil {
+					*lineSpans = appendCodeSpan(*lineSpans, spanStart, b.Len())
+				}
+				i += 2 + closeRel + 2
+				continue
+			}
 		}
 		if (ch == '*' || ch == '~') && i+1 < n && s[i+1] == ch {
 			i += 2
@@ -471,6 +737,50 @@ func cleanInlineMarkdown(b *strings.Builder, s string) {
 		b.WriteByte(ch)
 		i++
 	}
+	if codeTagDepth > 0 && lineSpans != nil {
+		*lineSpans = appendCodeSpan(*lineSpans, codeTagStart, b.Len())
+	}
+}
+
+func findExactBackticks(s string, count int) int {
+	for i := 0; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		j := i
+		for j < len(s) && s[j] == '`' {
+			j++
+		}
+		if j-i == count {
+			return i
+		}
+		i = j
+	}
+	return -1
+}
+
+func parseCodeSpanHTMLTag(body string) (kind string, isClose, isSelf bool) {
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" {
+		return "", false, false
+	}
+	if strings.HasSuffix(trimmed, "/") {
+		isSelf = true
+		trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, "/"))
+	}
+	if strings.HasPrefix(trimmed, "/") {
+		isClose = true
+		trimmed = strings.TrimSpace(trimmed[1:])
+	}
+	if idx := strings.IndexAny(trimmed, " \t"); idx >= 0 {
+		trimmed = trimmed[:idx]
+	}
+	switch strings.ToLower(trimmed) {
+	case "kbd", "code", "pre":
+		return strings.ToLower(trimmed), isClose, isSelf
+	}
+	return "", false, false
 }
 
 func isASCIIPunct(c byte) bool {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +45,46 @@ var toolAction = map[string]string{
 	"whiteboard_write":   "whiteboard.write",
 	"database_schema":    "database.schema",
 	"database_records":   "database.records",
+}
+
+// aggregatedToolOps maps domain-aggregated MCP tools to their allowed `op` ->
+// internal control action mappings.
+var aggregatedToolOps = map[string]map[string]string{
+	"doc_daily": {
+		"info":    "daily.info",
+		"read":    "daily.read",
+		"append":  "daily.append",
+		"prepend": "daily.prepend",
+	},
+	"doc_tasks": {
+		"list":   "tasks.list",
+		"update": "tasks.update",
+	},
+	"doc_graph": {
+		"tags":       "tags.list",
+		"links":      "links.outgoing",
+		"backlinks":  "links.backlinks",
+		"unresolved": "links.unresolved",
+		"orphans":    "links.orphans",
+		"deadends":   "links.deadends",
+		"outline":    "doc.outline",
+	},
+	"doc_properties": {
+		"list":    "prop.list",
+		"read":    "prop.read",
+		"set":     "prop.set",
+		"remove":  "prop.remove",
+		"aliases": "aliases.list",
+	},
+	"doc_history_export": {
+		"history_list":    "history.list",
+		"history_read":    "history.read",
+		"history_diff":    "history.diff",
+		"history_restore": "history.restore",
+		"template_list":   "template.list",
+		"template_read":   "template.read",
+		"export":          "export.doc",
+	},
 }
 
 // Tools returns the full list of MCP tools exposed by ArcMD.
@@ -216,6 +257,74 @@ func Tools() []Tool {
 			}),
 		},
 		{
+			Name:        "doc_daily",
+			Description: "Inspect, read, append to, or prepend to today's Daily Note in a Space (automatically creates today's note from the Daily template if missing when appending/prepending).",
+			InputSchema: objSchema(map[string]any{
+				"op":              enumProp("Daily note operation.", "info", "read", "append", "prepend"),
+				"space":           strProp("Space name or ID (defaults to the active Space)."),
+				"content":         strProp("Markdown content to append or prepend when op='append' or op='prepend'."),
+				"heading":         strProp("Optional section heading under which append/prepend inserts content."),
+				"open":            boolProp("Open today's Daily Note in the live ArcMD window (append/prepend)."),
+				"startLine":       intProp("Optional 1-based start line when op='read'."),
+				"endLine":         intProp("Optional 1-based inclusive end line when op='read'."),
+				"withLineNumbers": boolProp("Prefix lines with 'L<n>: ' numbers when op='read'."),
+			}, "op"),
+		},
+		{
+			Name:        "doc_tasks",
+			Description: "List Markdown checklist tasks across a Space, a single document, or today's Daily Note, or update a specific checklist line's checkbox status (live-syncing open editors).",
+			InputSchema: objSchema(map[string]any{
+				"op":     enumProp("Task operation: 'list' or 'update'.", "list", "update"),
+				"space":  strProp("Space name or ID (defaults to the active Space)."),
+				"path":   strProp("Optional document relative path or note title (for 'list', filters to one doc; for 'update', defaults to active doc unless daily=true)."),
+				"daily":  boolProp("Target today's Daily Note instead of a specific path."),
+				"status": strProp("For op='list': filter by 'all', 'todo', 'done', or a single checkbox character. For op='update' with action='set': target checkbox character (e.g. '-', '/', 'x', ' ')."),
+				"query":  strProp("Optional case-insensitive substring filter on task text when op='list'."),
+				"line":   intProp("1-based line number of the task item to modify when op='update'."),
+				"action": enumProp("Checkbox update operation when op='update' (defaults to 'set' if status is provided, else 'toggle').", "toggle", "done", "todo", "set"),
+			}, "op"),
+		},
+		{
+			Name:        "doc_graph",
+			Description: "Inspect a Space's knowledge graph and document structure: #tags, outgoing [[wikilinks]]/embeds, incoming backlinks, unresolved broken links, orphan notes, dead-end notes, and document heading outlines.",
+			InputSchema: objSchema(map[string]any{
+				"op":    enumProp("Graph or structure operation.", "tags", "links", "backlinks", "unresolved", "orphans", "deadends", "outline"),
+				"space": strProp("Space name or ID (defaults to the active Space)."),
+				"path":  strProp("Document relative path or note title (optional filter for 'tags'; defaults to active doc for 'links', 'backlinks', and 'outline')."),
+				"tag":   strProp("Optional specific tag name (with or without #) to filter when op='tags'."),
+				"sort":  enumProp("Sort order when op='tags' (default 'count').", "count", "name"),
+			}, "op"),
+		},
+		{
+			Name:        "doc_properties",
+			Description: "Inspect or modify YAML frontmatter properties and aliases on a single document or across an entire Space (live-syncing open editors).",
+			InputSchema: objSchema(map[string]any{
+				"op":    enumProp("Property or alias operation.", "list", "read", "set", "remove", "aliases"),
+				"space": strProp("Space name or ID (defaults to the active Space)."),
+				"path":  strProp("Document relative path or note title (omit for Space-wide 'list'/'aliases'; defaults to active doc for 'read'/'set'/'remove')."),
+				"name":  strProp("Frontmatter property key name (required for 'read', 'set', and 'remove')."),
+				"value": map[string]any{"description": "Property value for op='set' (string, number, boolean, or string array)."},
+				"type":  enumProp("Optional value type coercion for op='set'.", "text", "number", "boolean", "list"),
+			}, "op"),
+		},
+		{
+			Name:        "doc_history_export",
+			Description: "Manage document version history (list snapshots, read a version, compute unified diffs, restore safely), read Space templates (.arcmd/templates), or export documents to pure-Go vector PDF, MDZip (.mdz), or Markdown.",
+			InputSchema: objSchema(map[string]any{
+				"op":      enumProp("History, template, or export operation.", "history_list", "history_read", "history_diff", "history_restore", "template_list", "template_read", "export"),
+				"space":   strProp("Space name or ID (defaults to the active Space)."),
+				"path":    strProp("Document relative path or note title (defaults to active doc for history_* and export)."),
+				"version": strProp("Snapshot selector for history_read/history_restore: 1-based index ('1' = newest), snapshot ID, or milestone label."),
+				"from":    strProp("Base version selector for history_diff (index, snapshot ID, milestone label, or 'current')."),
+				"to":      strProp("Target version selector for history_diff (defaults to 'current')."),
+				"name":    strProp("Template name from .arcmd/templates when op='template_read'."),
+				"resolve": boolProp("Resolve {{date}}, {{time}}, {{weekday}}, and {{title}} placeholders when op='template_read'."),
+				"title":   strProp("Title substituted for {{title}} when op='template_read' with resolve=true."),
+				"format":  enumProp("Export format when op='export' (inferred from 'out' extension if omitted).", "pdf", "mdz", "md"),
+				"out":     strProp("Destination output file path when op='export'."),
+			}, "op"),
+		},
+		{
 			Name:        "whiteboard_write",
 			Description: "Create or update an amphibious hand-drawn Excalidraw whiteboard (.excalidraw.svg) from a Mermaid diagram or declarative shape/arrow JSON elements, and optionally embed it inline in a Markdown document.",
 			InputSchema: objSchema(map[string]any{
@@ -328,7 +437,7 @@ type rpcError struct {
 // and Content-Length header framing.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, version string, caller ToolCaller) error {
 	if version == "" {
-		version = "0.5.6"
+		version = "0.6.1"
 	}
 	br := bufio.NewReaderSize(in, 64*1024)
 	var writeMu sync.Mutex
@@ -490,10 +599,6 @@ func dispatchMCP(ctx context.Context, msg rpcMessage, version string, caller Too
 		if err := json.Unmarshal(msg.Params, &p); err != nil {
 			return nil, &rpcError{Code: -32602, Message: "invalid tools/call params: " + err.Error()}
 		}
-		action, ok := toolAction[p.Name]
-		if !ok {
-			return nil, &rpcError{Code: -32602, Message: fmt.Sprintf("unknown tool %q", p.Name)}
-		}
 		if p.Name == "arcmd_format_guide" {
 			var args struct {
 				Topic string `json:"topic"`
@@ -505,12 +610,20 @@ func dispatchMCP(ctx context.Context, msg rpcMessage, version string, caller Too
 				},
 			}, nil
 		}
+		action, args, toolErr, rpcErr := resolveMCPToolCall(p.Name, p.Arguments)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		if toolErr != nil {
+			return map[string]any{
+				"isError": true,
+				"content": []map[string]any{
+					{"type": "text", "text": toolErr.Error()},
+				},
+			}, nil
+		}
 		if caller == nil {
 			return nil, &rpcError{Code: -32603, Message: "tool caller is not configured"}
-		}
-		args := p.Arguments
-		if len(bytes.TrimSpace(args)) == 0 {
-			args = json.RawMessage("{}")
 		}
 		res, live, err := caller(ctx, action, args)
 		if err != nil {
@@ -610,4 +723,65 @@ func dispatchMCP(ctx context.Context, msg rpcMessage, version string, caller Too
 	default:
 		return nil, &rpcError{Code: -32601, Message: fmt.Sprintf("method not found: %s", msg.Method)}
 	}
+}
+
+// resolveMCPToolCall maps an MCP tool invocation to an internal ArcMD control
+// action and normalized JSON payload. For domain-aggregated tools (doc_daily,
+// doc_tasks, doc_graph, doc_properties, doc_history_export), it dispatches on
+// the outer `op` field and rewrites `doc_tasks` update's `action` (or `taskOp`)
+// into `tasks.update`'s inner `op` field so the two never collide.
+func resolveMCPToolCall(toolName string, rawArgs json.RawMessage) (action string, params json.RawMessage, toolErr error, rpcErr *rpcError) {
+	trimmed := bytes.TrimSpace(rawArgs)
+	if directAction, ok := toolAction[toolName]; ok {
+		if len(trimmed) == 0 || string(trimmed) == "null" {
+			return directAction, json.RawMessage("{}"), nil, nil
+		}
+		return directAction, rawArgs, nil, nil
+	}
+
+	ops, ok := aggregatedToolOps[toolName]
+	if !ok {
+		return "", nil, nil, &rpcError{Code: -32602, Message: fmt.Sprintf("unknown tool %q", toolName)}
+	}
+
+	obj := map[string]any{}
+	if len(trimmed) > 0 && string(trimmed) != "null" {
+		if err := json.Unmarshal(trimmed, &obj); err != nil {
+			return "", nil, nil, &rpcError{Code: -32602, Message: fmt.Sprintf("invalid arguments for %s: %v", toolName, err)}
+		}
+		if obj == nil {
+			obj = map[string]any{}
+		}
+	}
+
+	opRaw, _ := obj["op"].(string)
+	op := strings.ToLower(strings.TrimSpace(opRaw))
+	mappedAction, ok := ops[op]
+	if !ok {
+		valid := make([]string, 0, len(ops))
+		for k := range ops {
+			valid = append(valid, k)
+		}
+		slices.Sort(valid)
+		return "", nil, fmt.Errorf("%s: invalid or missing op %q (use %s)", toolName, opRaw, strings.Join(valid, ", ")), nil
+	}
+	delete(obj, "op")
+
+	if toolName == "doc_tasks" && op == "update" {
+		innerOp, _ := obj["action"].(string)
+		if strings.TrimSpace(innerOp) == "" {
+			innerOp, _ = obj["taskOp"].(string)
+		}
+		delete(obj, "action")
+		delete(obj, "taskOp")
+		if trimmedOp := strings.TrimSpace(innerOp); trimmedOp != "" {
+			obj["op"] = trimmedOp
+		}
+	}
+
+	encoded, err := json.Marshal(obj)
+	if err != nil {
+		return "", nil, nil, &rpcError{Code: -32603, Message: fmt.Sprintf("encode arguments for %s: %v", toolName, err)}
+	}
+	return mappedAction, encoded, nil, nil
 }

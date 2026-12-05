@@ -1,10 +1,12 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
@@ -341,5 +343,130 @@ func TestWhiteboardUserLibraryPersistenceAndImport(t *testing.T) {
 	reloaded := a.userWhiteboardLibrary()
 	if len(reloaded) != 1 || len(reloaded[0].Elements) != 1 || reloaded[0].Elements[0].Kind != whiteboard.KindHexagon {
 		t.Fatalf("expected library item persisted on disk and reloaded cleanly, got %+v", reloaded)
+	}
+}
+
+// A standalone board can be reached from a Markdown embed or restored directly
+// at startup. Neither path needs the workspace index to draw its toolbar.
+func TestOpenEmbeddedWhiteboardAndRestoreWithoutBacklinkLookup(t *testing.T) {
+	a, tt := newTestApp(t)
+	const ref = "assets/diagram.excalidraw.svg"
+	raw, err := encodeWhiteboardFile(ref, whiteboard.StarterScene())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(root(a), ref, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(root(a), "Plan.md", "# Plan\n\n![Diagram]("+ref+")\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("Plan.md")
+	tt.Frame()
+	preview, ok := tt.Find("手绘白板: diagram.excalidraw.svg")
+	if !ok {
+		t.Fatal("missing whiteboard embed")
+	}
+	tt.Move(preview.X+preview.W/2, preview.Y+preview.H/2)
+	if err := tt.Click("打开白板"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(a *App, tt *ui.Tester) {
+		t.Helper()
+		if !a.doc.isWhiteboard() || a.doc.rel != ref {
+			t.Fatal("embedded board did not open")
+		}
+		tt.Frame()
+		tt.Move(650, 310)
+		pan := a.doc.board.PanY
+		tt.Scroll(650, 310, 0, 24)
+		if a.doc.board.PanY == pan {
+			t.Fatal("scroll did not pan the open board")
+		}
+		if a.doc.boardMentions.location != (place{}) {
+			t.Fatal("drawing the board eagerly queried workspace backlinks")
+		}
+	}
+	check(a, tt)
+	restored, err := New(a.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restored.closePlugins)
+	check(restored, ui.NewTester(restored.View, 1200, 760))
+}
+
+func TestWhiteboardMentionLookupInBackground(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.newWhiteboard("")
+	ref := a.doc.rel
+	writeNote := func(rel, body string) {
+		t.Helper()
+		if err := vault.Write(root(a), rel, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeNote("Source.md", "![Diagram]("+ref+")")
+	updates := make(chan func(), 4)
+	a.runAsync = func(fn func()) { updates <- fn }
+	a.search.async = true
+	defer func() {
+		a.runAsync = nil
+		a.search.async = false
+	}()
+	tt.Frame()
+	if err := tt.Click("关联文档"); err != nil {
+		t.Fatal(err)
+	}
+	applyResult := func() {
+		t.Helper()
+		if !tt.HasText("正在查找…") {
+			t.Fatal("popover did not show the pending lookup")
+		}
+		select {
+		case apply := <-updates:
+			apply()
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for backlinks")
+		}
+		tt.Frame()
+	}
+	applyResult()
+	if !tt.HasText("引用了当前白板的文档") || !tt.HasText("Source") {
+		t.Fatal("missing Markdown embed in cold-index results")
+	}
+	tt.Move(800, 400)
+	tt.Frame()
+	if a.doc.boardMentions.loading {
+		t.Fatal("unchanged popover restarted its scan")
+	}
+
+	// Replace the search snapshot while the popover is visible.
+	writeNote("Review.md", "[["+a.doc.title()+"]]")
+	a.search.async = false
+	a.refreshSearch()
+	a.search.async = true
+	tt.Frame()
+	applyResult()
+	if !tt.HasText("Review") {
+		t.Fatal("missing backlink from the refreshed index")
+	}
+}
+
+func BenchmarkWhiteboardFrameBeforeIndexReady(b *testing.B) {
+	a, tt := newTestApp(b)
+	const files = 300
+	body := strings.Repeat("ordinary note content\n", 512)
+	for i := range files {
+		if err := vault.Write(root(a), fmt.Sprintf("Notes/note-%03d.md", i), body); err != nil {
+			b.Fatal(err)
+		}
+	}
+	a.newWhiteboard("")
+	settle(tt)
+	b.ReportAllocs()
+	for b.Loop() {
+		tt.Frame()
 	}
 }

@@ -237,7 +237,7 @@ func (a *App) favoriteTile(c *ui.Context, i int, f space.Favorite, g favoriteGri
 	if sp != nil && sp != a.state.ActiveSpace() {
 		tip = title + " · " + sp.Name
 	}
-	open := a.doc != nil && a.doc.space == sp && a.doc.rel == f.Path
+	open := !a.updates.whatsNewOpen && a.doc != nil && a.doc.space == sp && a.doc.rel == f.Path
 	x, y := g.frame(slot)
 	tile := ui.Box(c.Key("favorite:"+f.Space+"/"+f.Path)).Absolute().Left(x).Top(y).Size(g.tileW, favoriteTileH).
 		Radius(favoriteCorner).Center().Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
@@ -285,6 +285,7 @@ func (a *App) favoriteTile(c *ui.Context, i int, f space.Favorite, g favoriteGri
 			a.toggleFavorite(sp, f.Path)
 		}
 		m.Separator()
+		a.copyPathMenuItems(c, m, sp, []string{f.Path})
 		if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Disabled(sp == nil).Chosen() {
 			a.revealIn(sp, f.Path)
 		}

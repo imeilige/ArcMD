@@ -3,6 +3,7 @@ package editor
 import (
 	"net/url"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -199,6 +200,87 @@ func htmlHasNonImageContent(source string) bool {
 	}
 	walk(root, false)
 	return hasText || (tableCells >= 1 && !hasMedia)
+}
+
+func isASCIIAlphaByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func fileURLToLocalPath(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(strings.ToLower(raw), "file://") {
+		return "", false
+	}
+	norm := strings.ReplaceAll(raw, `\`, "/")
+	u, err := url.Parse(norm)
+	if err != nil || !strings.EqualFold(u.Scheme, "file") {
+		return "", false
+	}
+	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+		if len(u.Host) == 2 && isASCIIAlphaByte(u.Host[0]) && u.Host[1] == ':' {
+			return filepath.FromSlash(u.Host + u.Path), true
+		}
+		return "", false
+	}
+	p := u.Path
+	if p == "" {
+		return "", false
+	}
+	if len(p) >= 3 && p[0] == '/' && isASCIIAlphaByte(p[1]) && p[2] == ':' {
+		p = p[1:]
+	}
+	return filepath.FromSlash(p), true
+}
+
+// htmlSingleGIFRef inspects image-only clipboard HTML (such as browser or chat
+// app "Copy Image" of an animated GIF, where the clipboard also carries a
+// static single-frame PNG snapshot) and reports whether it points to a single
+// local .gif file or remote http(s) .gif URL so paste can preserve animation.
+func htmlSingleGIFRef(source string) (localPath string, isLocal, isRemote bool) {
+	root, err := html.Parse(strings.NewReader(normalizeHTMLFragment(source)))
+	if err != nil {
+		return "", false, false
+	}
+	var imgNode *html.Node
+	imgCount := 0
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if imgCount > 1 {
+			return
+		}
+		if n.Type == html.ElementNode {
+			switch n.DataAtom {
+			case atom.Head, atom.Script, atom.Style, atom.Title, atom.Meta, atom.Link, atom.Noscript, atom.Template:
+				return
+			case atom.Img:
+				if !isTinyTrackingPixel(n) {
+					imgCount++
+					imgNode = n
+				}
+				return
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+			if imgCount > 1 {
+				return
+			}
+		}
+	}
+	walk(root)
+	if imgCount != 1 || imgNode == nil {
+		return "", false, false
+	}
+	src := strings.TrimSpace(attr(imgNode, "src"))
+	if p, ok := fileURLToLocalPath(src); ok && strings.EqualFold(filepath.Ext(p), ".gif") {
+		return p, true, false
+	}
+	if remote := htmlImgRemoteSrc(imgNode); remote != "" {
+		if u, err := url.Parse(remote); err == nil && strings.EqualFold(path.Ext(u.Path), ".gif") {
+			return "", false, true
+		}
+	}
+	return "", false, false
 }
 
 // extractStyleClasses parses simple class selectors (.cls and tag.cls) from

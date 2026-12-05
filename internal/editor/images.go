@@ -190,6 +190,7 @@ func (e *Editor) EvictBitmaps() {
 		}
 	}
 	e.header.coverImage = nil
+	e.header.coverRes = ImageResource{}
 	for _, v := range e.pdfs {
 		if v != nil {
 			v.ClearBitmaps()
@@ -293,6 +294,9 @@ func (r ImageResource) frameAt(now time.Time) (*ui.Bitmap, time.Duration) {
 		return r.Bitmap, 0
 	}
 	at := time.Duration(now.UnixNano()) % total
+	if at < 0 {
+		at += total
+	}
 	for i, d := range r.Delays {
 		if at < d {
 			return r.Frames[i], d - at
@@ -333,6 +337,10 @@ type imageViewer struct {
 	origin       ui.Rect
 	name         string
 	bitmap       *ui.Bitmap
+	frames       []*ui.Bitmap
+	delays       []time.Duration
+	width        int
+	height       int
 	svg          *ui.SVG
 	svgDark      *ui.SVG
 	scroll       ui.ScrollState
@@ -361,6 +369,9 @@ func (v *imageViewer) svgFor(dark bool) *ui.SVG {
 
 func (v *imageViewer) intrinsicSize() (float32, float32) {
 	if v.bitmap != nil {
+		if v.width > 0 && v.height > 0 {
+			return float32(v.width), float32(v.height)
+		}
 		w, h := v.bitmap.Size()
 		return float32(w), float32(h)
 	}
@@ -546,6 +557,7 @@ func (e *Editor) syncViewportImages(c *ui.Context, o Options) {
 			res := e.imageResource(cover, o)
 			if res.Bitmap != nil {
 				e.header.coverImage = res.Bitmap
+				e.header.coverRes = res
 			}
 		}
 	}
@@ -623,6 +635,7 @@ func (e *Editor) syncViewportImages(c *ui.Context, o Options) {
 			}
 			if cover := e.Doc.Cover; evictSet[cover] {
 				e.header.coverImage = nil
+				e.header.coverRes = ImageResource{}
 			}
 			for i := range e.rows {
 				r := &e.rows[i]
@@ -996,18 +1009,40 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 				e.RequestFocus = true
 			}
 			status.PopoverMenu(func(m *ui.Menu) {
+				isRemote := !f.resource.Local && isRemoteHTTPImageURL(src)
+				hasTop := false
+				if isRemote && o.ReloadImage != nil {
+					hasTop = true
+					if GlassMenuItem(m, iconRefreshCW, i18n.T("重新加载")).Chosen() {
+						o.ReloadImage(src)
+					}
+				}
 				if !e.ReadOnly && o.ReplaceImage != nil {
+					hasTop = true
 					if GlassMenuItem(m, iconImage, i18n.T("重新选择图片…")).Chosen() {
 						o.ReplaceImage(id, src)
 					}
 				}
+				if src != "" {
+					hasTop = true
+					if GlassMenuItem(m, iconCopy, imageCopyLinkLabel(src)).Chosen() {
+						c.Services().WriteClipboard(src)
+					}
+				}
+				if isRemote && o.OpenImageExternal != nil {
+					hasTop = true
+					if GlassMenuItem(m, iconGlobe, i18n.T("在浏览器中打开")).Chosen() {
+						o.OpenImageExternal(src)
+					}
+				}
 				if o.RevealImage != nil && f.resource.Local {
+					hasTop = true
 					if GlassMenuItem(m, iconExternalLink, i18n.T("在文件夹中显示")).Chosen() {
 						o.RevealImage(src)
 					}
 				}
 				if !e.ReadOnly {
-					if o.ReplaceImage != nil || (o.RevealImage != nil && f.resource.Local) {
+					if hasTop {
 						m.Separator()
 					}
 					if GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).Chosen() {
@@ -1070,24 +1105,7 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 			return true
 		})
 		open := func() {
-			bmp := f.resource.Bitmap
-			if o.LoadRawImage != nil && f.resource.Local && bmp != nil && len(f.resource.Frames) == 0 {
-				bw, bh := bmp.Size()
-				if (f.resource.Width > bw || f.resource.Height > bh) && f.resource.Width > 0 && f.resource.Height > 0 {
-					if raw := o.LoadRawImage(src); raw != nil {
-						bmp = ui.NewBitmap(raw)
-					}
-				}
-			}
-			e.imageViewer = imageViewer{
-				open:     true,
-				name:     f.name,
-				bitmap:   bmp,
-				svg:      f.resource.SVGFor(false),
-				svgDark:  f.resource.SVGFor(true),
-				origin:   picture.Bounds(),
-				openedAt: c.Now(),
-			}
+			e.openImageLightbox(c, f.name, f.resource, picture.Bounds(), src, o)
 		}
 		if picture.DoubleClicked() || picture.Focused() && (picture.Shortcut(0, ui.KeyEnter) || picture.Shortcut(0, ui.KeySpace)) {
 			open()
@@ -1096,6 +1114,9 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 			picture.Border(2, c.Theme().Accent).Radius(8)
 		}
 		picture.PopoverMenu(func(m *ui.Menu) {
+			blk := row.leaf.Block
+			isRemote := !f.resource.Local && isRemoteHTTPImageURL(src)
+			// 1. View & layout.
 			if GlassMenuItem(m, iconMaximize, i18n.T("放大查看")).Chosen() {
 				open()
 			}
@@ -1109,24 +1130,172 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 				}
 			}
 			if !e.ReadOnly {
+				GlassSubmenuItem(m, iconAlignCenter, i18n.T("大小与对齐"), func(sub *ui.Menu) {
+					if GlassChoiceItem(sub, i18n.T("左对齐"), blk.Align == "left").Chosen() {
+						e.SetBlockAlign(id, "left")
+					}
+					if GlassChoiceItem(sub, i18n.T("居中"), blk.Align == "" || blk.Align == "center").Chosen() {
+						e.SetBlockAlign(id, "")
+					}
+					if GlassChoiceItem(sub, i18n.T("右对齐"), blk.Align == "right").Chosen() {
+						e.SetBlockAlign(id, "right")
+					}
+					sub.Separator()
+					colW := max(float32(120), row.rect.W/e.zoomFactor())
+					widthChoices := []struct {
+						label string
+						width float32
+					}{
+						{"25%", float32(math.Round(float64(colW * 0.25)))},
+						{"50%", float32(math.Round(float64(colW * 0.50)))},
+						{"75%", float32(math.Round(float64(colW * 0.75)))},
+						{i18n.T("适应栏宽"), float32(math.Round(float64(colW)))},
+						{i18n.T("原始尺寸"), 0},
+					}
+					for _, wc := range widthChoices {
+						checked := false
+						if wc.width == 0 {
+							checked = blk.ImageWidth == 0 && blk.ImageHeight == 0
+						} else if blk.ImageWidth > 0 && math.Abs(float64(blk.ImageWidth-wc.width)) <= 2 {
+							checked = true
+						}
+						if GlassChoiceItem(sub, wc.label, checked).Chosen() {
+							e.SetImageWidth(id, wc.width)
+						}
+					}
+				})
+			}
+
+			// 2. Copy & export.
+			absPath := ""
+			if f.resource.Local && o.ResolveImagePath != nil {
+				absPath = o.ResolveImagePath(src)
+			}
+			mdText := imageBlockMarkdown(blk)
+			if o.CopyImage != nil || src != "" || absPath != "" || mdText != "" || o.SaveImageAs != nil {
+				m.Separator()
+				if o.CopyImage != nil {
+					if GlassMenuItem(m, iconCopy, i18n.T("复制图片")).Chosen() {
+						o.CopyImage(src)
+					}
+				}
+				if src != "" || absPath != "" || mdText != "" {
+					GlassSubmenuItem(m, iconLink, i18n.T("复制更多"), func(sub *ui.Menu) {
+						if src != "" {
+							if GlassMenuItem(sub, iconLink, imageCopyLinkLabel(src)).Chosen() {
+								c.Services().WriteClipboard(src)
+							}
+						}
+						if absPath != "" {
+							if GlassMenuItem(sub, iconFolderOpen, i18n.T("复制绝对路径")).Chosen() {
+								c.Services().WriteClipboard(absPath)
+							}
+						}
+						if mdText != "" {
+							if GlassMenuItem(sub, iconFileCode, i18n.T("复制 Markdown")).Chosen() {
+								c.Services().WriteClipboard(mdText)
+							}
+						}
+					})
+				}
+				if o.SaveImageAs != nil {
+					if GlassMenuItem(m, iconDownload, i18n.T("另存为…")).Chosen() {
+						o.SaveImageAs(src)
+					}
+				}
+			}
+
+			// 3. Edit & replace.
+			canCrop := o.CropImage != nil && f.resource.Local && f.resource.Bitmap != nil && len(f.resource.Frames) == 0
+			canTransform := o.TransformImage != nil && f.resource.Local && f.resource.Bitmap != nil && len(f.resource.Frames) == 0
+			if !e.ReadOnly {
+				m.Separator()
 				if GlassMenuItem(m, iconPencil, i18n.T("编辑图片说明…")).Chosen() {
 					e.FocusBlock(id)
 					e.imageCaptionID, e.ready, e.RequestFocus = id, false, true
 				}
-			}
-			if o.ReplaceImage != nil {
-				if GlassMenuItem(m, iconImage, i18n.T("重新选择图片…")).Chosen() {
-					o.ReplaceImage(id, src)
+				if canCrop {
+					if GlassMenuItem(m, iconFrame, i18n.T("裁剪图片…")).Chosen() {
+						e.openCropper(id, src, f.resource.Bitmap)
+					}
+				}
+				if canTransform {
+					GlassSubmenuItem(m, iconRotateCw, i18n.T("旋转与翻转"), func(sub *ui.Menu) {
+						if GlassMenuItem(sub, iconRotateCw, i18n.T("顺时针旋转 90°")).Chosen() {
+							o.TransformImage(id, -1, src, ImageRotateCW)
+						}
+						if GlassMenuItem(sub, iconRotateCcw, i18n.T("逆时针旋转 90°")).Chosen() {
+							o.TransformImage(id, -1, src, ImageRotateCCW)
+						}
+						if GlassMenuItem(sub, iconRefreshCW, i18n.T("旋转 180°")).Chosen() {
+							o.TransformImage(id, -1, src, ImageRotate180)
+						}
+						sub.Separator()
+						if GlassMenuItem(sub, iconFlipHorizontal, i18n.T("水平翻转")).Chosen() {
+							o.TransformImage(id, -1, src, ImageFlipH)
+						}
+						if GlassMenuItem(sub, iconFlipVertical, i18n.T("垂直翻转")).Chosen() {
+							o.TransformImage(id, -1, src, ImageFlipV)
+						}
+					})
+				}
+				if o.ReplaceImage != nil {
+					if GlassMenuItem(m, iconImage, i18n.T("重新选择图片…")).Chosen() {
+						o.ReplaceImage(id, src)
+					}
 				}
 			}
-			if o.CropImage != nil && f.resource.Local && f.resource.Bitmap != nil && len(f.resource.Frames) == 0 {
-				if GlassMenuItem(m, iconFrame, i18n.T("裁剪图片…")).Chosen() {
-					e.openCropper(id, src, f.resource.Bitmap)
+
+			// 4. File & cloud actions.
+			canUpload := !e.ReadOnly && o.UploadImageToHost != nil && f.resource.Local && !isAbsoluteImageURL(src)
+			canDownload := !e.ReadOnly && o.DownloadImageLocal != nil && isRemote
+			hasFileGroup := (f.resource.Local && (o.RevealImage != nil || o.OpenImageExternal != nil || canUpload)) ||
+				(isRemote && (o.OpenImageExternal != nil || canDownload))
+			if hasFileGroup {
+				m.Separator()
+				if f.resource.Local {
+					if o.RevealImage != nil {
+						if GlassMenuItem(m, iconExternalLink, i18n.T("在文件夹中显示")).Chosen() {
+							o.RevealImage(src)
+						}
+					}
+					if o.OpenImageExternal != nil {
+						if GlassMenuItem(m, iconFolderOpen, i18n.T("用默认应用打开")).Chosen() {
+							o.OpenImageExternal(src)
+						}
+					}
+					if canUpload {
+						if GlassMenuItem(m, iconUploadCloud, i18n.T("上传到图床")).Chosen() {
+							o.UploadImageToHost(id, -1, src)
+						}
+					}
+				} else if isRemote {
+					if o.OpenImageExternal != nil {
+						if GlassMenuItem(m, iconGlobe, i18n.T("在浏览器中打开")).Chosen() {
+							o.OpenImageExternal(src)
+						}
+					}
+					if canDownload {
+						if GlassMenuItem(m, iconDownload, i18n.T("下载到本地附件")).Chosen() {
+							o.DownloadImageLocal(id, -1, src)
+						}
+					}
 				}
 			}
-			if o.RevealImage != nil && f.resource.Local {
-				if GlassMenuItem(m, iconExternalLink, i18n.T("在文件夹中显示")).Chosen() {
-					o.RevealImage(src)
+
+			// 5. Delete.
+			if !e.ReadOnly {
+				m.Separator()
+				if GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).Chosen() {
+					e.deleteAtomicBlock(id, true)
+					e.RequestFocus = true
+				}
+				if f.resource.Local && o.CanTrashImage != nil && o.TrashImageFile != nil && o.CanTrashImage(src) {
+					if GlassDangerMenuItem(m, iconTrash, i18n.T("删除并移至废纸篓")).Chosen() {
+						e.deleteAtomicBlock(id, true)
+						o.TrashImageFile(src)
+						e.RequestFocus = true
+					}
 				}
 			}
 		}, GlassPopoverMenuOptions(c.Theme(), e.page))
@@ -1185,6 +1354,10 @@ func (e *Editor) imagePreview(c *ui.Context) {
 	v := &e.imageViewer
 	if !v.open || !v.hasVisual() {
 		v.bitmap = nil
+		v.frames = nil
+		v.delays = nil
+		v.width = 0
+		v.height = 0
 		v.svg = nil
 		v.svgDark = nil
 		return
@@ -1226,4 +1399,73 @@ func (e *Editor) imagePreview(c *ui.Context) {
 		})
 		e.imageCanvas(c, w-24, h-66)
 	})
+}
+
+func (e *Editor) openImageLightbox(c *ui.Context, name string, res ImageResource, origin ui.Rect, src string, o Options) {
+	bmp := res.Bitmap
+	if o.LoadRawImage != nil && res.Local && bmp != nil && len(res.Frames) == 0 {
+		bw, bh := bmp.Size()
+		if (res.Width > bw || res.Height > bh) && res.Width > 0 && res.Height > 0 {
+			if raw := o.LoadRawImage(src); raw != nil {
+				bmp = ui.NewBitmap(raw)
+			}
+		}
+	}
+	e.imageViewer = imageViewer{
+		open:     true,
+		name:     name,
+		bitmap:   bmp,
+		frames:   res.Frames,
+		delays:   res.Delays,
+		width:    res.Width,
+		height:   res.Height,
+		svg:      res.SVGFor(false),
+		svgDark:  res.SVGFor(true),
+		origin:   origin,
+		openedAt: c.Now(),
+	}
+}
+
+func imageBlockMarkdown(b *document.Block) string {
+	if b == nil {
+		return ""
+	}
+	align := b.Align
+	if align == "center" {
+		align = ""
+	}
+	return exportImageMarkdown(b, align)
+}
+
+func inlineImageMarkdown(img document.InlineImage, link string) string {
+	var body string
+	if img.Width > 0 || img.Height > 0 {
+		body = formatMarkdownHTMLImgTag(img)
+	}
+	if body == "" {
+		alt := strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`).Replace(img.Alt)
+		body = "![" + alt + "](" + formatMarkdownDest(img.URL) + ")"
+	}
+	if link != "" {
+		return "[" + body + "](" + formatMarkdownDest(link) + ")"
+	}
+	return body
+}
+
+func imageCopyLinkLabel(src string) string {
+	if isRemoteHTTPImageURL(src) {
+		return i18n.T("复制图片链接")
+	}
+	return i18n.T("复制相对路径")
+}
+
+func isAbsoluteImageURL(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if strings.HasPrefix(strings.ToLower(s), "file://") || path.IsAbs(s) || strings.HasPrefix(s, `\\`) {
+		return true
+	}
+	return len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' && (s[2] == '/' || s[2] == '\\')
 }

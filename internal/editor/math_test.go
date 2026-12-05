@@ -49,11 +49,17 @@ func TestMathReadingAndEditing(t *testing.T) {
 		t.Fatal("formula is boxed while reading")
 	}
 	bounds, _ := tt.Find("文档")
-	tt.ClickAt(bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8)
-	tt.Frame()
+	x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8
+	nextY, rev := e.rows[2].rect.Y, e.Revision()
+	tt.ClickAt(x, y)
+	if r = e.rows[1]; !r.mathHidden || r.mathPanel != 0 || e.mathPreviewID != r.leaf.Block.ID || e.rows[2].rect.Y != nextY || e.Revision() != rev {
+		t.Fatal("first click should select the formula without expanding, reflowing, or editing it")
+	}
+	tt.Advance(time.Second)
+	tt.ClickAt(x, y)
 	r = e.rows[1]
-	if r.mathHidden || r.mathPanel == 0 || r.y <= r.rect.Y+r.mathTop {
-		t.Fatal("click did not reveal the unified preview and source card")
+	if r.mathHidden || r.mathPanel == 0 || r.y <= r.rect.Y+r.mathTop || e.Revision() != rev {
+		t.Fatal("second click did not reveal the unified preview and source card without editing")
 	}
 	e.SetSelection(r.leaf.End, r.leaf.End)
 	tt.Frame()
@@ -68,14 +74,14 @@ func TestMathReadingAndEditing(t *testing.T) {
 	}
 }
 
-func TestDisplayMathOpensOnFirstFocus(t *testing.T) {
+func TestDisplayMathOpensOnActivation(t *testing.T) {
 	const source = `\begin{array}{c|c|c}
 a & b & c\\
 \hline
 1 & 2 & 3\\
 4 & 5 & 6
 \end{array}`
-	for _, method := range []string{"click", "request focus"} {
+	for _, method := range []string{"double click", "enter", "request focus"} {
 		t.Run(method, func(t *testing.T) {
 			e := New("Before\n\n$$\n" + source + "\n$$\n\nAfter")
 			tt := ui.NewTesterWith(func(c *ui.Context) {
@@ -86,13 +92,20 @@ a & b & c\\
 			if e.Focused() || !r.mathHidden || r.math == nil || r.mathErr != "" {
 				t.Fatal("expected an unfocused, collapsed array")
 			}
+			rev := e.Revision()
 			switch method {
-			case "click":
+			case "double click", "enter":
 				bounds, ok := tt.Find("文档")
 				if !ok {
 					t.Fatal("no writing surface")
 				}
-				tt.Press(bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8)
+				x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8
+				tt.ClickAt(x, y)
+				if method == "double click" {
+					tt.ClickAt(x, y)
+				} else {
+					tt.Key(0, ui.KeyEnter)
+				}
 			case "request focus":
 				e.SetSelection(r.leaf.Start, r.leaf.Start)
 				e.RequestFocus = true
@@ -101,10 +114,61 @@ a & b & c\\
 			// Advance only scheduled frames; a forced Frame masks a missed request.
 			tt.Advance(32 * time.Millisecond)
 			r = e.rows[1]
-			if !e.Focused() || r.mathHidden || r.mathPanel == 0 || e.Caret < r.leaf.Start || e.Caret > r.leaf.End {
-				t.Fatalf("array did not open on first focus: focused=%v hidden=%v panel=%g caret=%d", e.Focused(), r.mathHidden, r.mathPanel, e.Caret)
+			if !e.Focused() || r.mathHidden || r.mathPanel == 0 || e.Caret < r.leaf.Start || e.Caret > r.leaf.End || e.Revision() != rev {
+				t.Fatalf("array activation failed: focused=%v hidden=%v panel=%g caret=%d revision=%d want=%d", e.Focused(), r.mathHidden, r.mathPanel, e.Caret, e.Revision(), rev)
 			}
 		})
+	}
+}
+
+func TestDisplayMathPreviewUsesReadOnlySelectionHighlight(t *testing.T) {
+	e, tt := newTester("Before\n\n" + integralMarkdown + "\n\nAfter")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	bounds, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("no writing surface")
+	}
+	r := e.rows[1]
+	x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop
+	leftX, ruleY := int(bounds.X+r.rect.X+10), int(y-1)
+	before := tt.Image()
+	tt.ClickAt(x, y+8)
+	selected := tt.Image()
+	color := selected.RGBAAt(int(x), ruleY)
+	if color == before.RGBAAt(int(x), ruleY) || selected.RGBAAt(leftX, ruleY) != before.RGBAAt(leftX, ruleY) || len(e.BlockSelection()) != 0 {
+		t.Fatal("selection should highlight just the formula without selecting the whole block")
+	}
+	e.SetReadOnly(true)
+	e.SetSelection(r.leaf.Start, r.leaf.End)
+	tt.Frame()
+	if locked := tt.Image().RGBAAt(int(x), ruleY); locked != color {
+		t.Fatalf("preview highlight %v differs from read-only selection %v", color, locked)
+	}
+}
+
+func TestDisplayMathClickSelectionIsLimitedToTheTarget(t *testing.T) {
+	e, tt := newTester(integralMarkdown + "\n\n$$\nx^2\n$$")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	click := func(i int) {
+		t.Helper()
+		bounds, ok := tt.Find("文档")
+		if !ok {
+			t.Fatal("no writing surface")
+		}
+		r := e.rows[i]
+		tt.ClickAt(bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8)
+	}
+	click(0)
+	click(1)
+	if !e.rows[0].mathHidden || !e.rows[1].mathHidden || e.mathPreviewID != e.rows[1].leaf.Block.ID {
+		t.Fatal("clicking a different formula should move the selection without opening either formula")
+	}
+	e.SetReadOnly(true)
+	tt.Frame()
+	click(1)
+	click(1)
+	if !e.rows[1].mathHidden || e.rows[1].mathPanel != 0 {
+		t.Fatal("double click opened a read-only formula")
 	}
 }
 
@@ -113,7 +177,9 @@ func TestDisplayMathSourceDragSelection(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	bounds, _ := tt.Find("文档")
 	r := e.rows[1]
-	tt.ClickAt(bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8)
+	x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
 	r = e.rows[1]
 	if r.mathHidden || r.mathPanel == 0 {
 		t.Fatal("source did not open")
@@ -122,7 +188,7 @@ func TestDisplayMathSourceDragSelection(t *testing.T) {
 	start := strings.Index(integralSource, selected)
 	end := start + len(selected)
 	a, z := r.layout.Caret(start), r.layout.Caret(end)
-	x, y := bounds.X+r.x, bounds.Y+r.y
+	x, y = bounds.X+r.x, bounds.Y+r.y
 	sampleX, sampleY := int(x+(a.X+z.X)/2), int(y+a.Y+a.H-2)
 	before := tt.Image().RGBAAt(sampleX, sampleY)
 	tt.Press(x+a.X, y+a.Y+a.H/2)

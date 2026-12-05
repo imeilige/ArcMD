@@ -118,6 +118,7 @@ func (a *App) forgetExternal(sp *space.Space, rel string) {
 	}
 	a.forgetCopied(sp.ID, rel)
 	a.state.Forget(sp.ID, rel)
+	a.forgetReadingPositions(sp.ID, rel)
 	delete(sp.ExternalFiles, rel)
 	_ = history.Forget(sp.Root, rel)
 	a.saveState()
@@ -183,6 +184,7 @@ func (a *App) clearAndHideExternal() {
 		a.forgetPicks(sp.ID, rel)
 		a.forgetCopied(sp.ID, rel)
 		a.state.Forget(sp.ID, rel)
+		a.forgetReadingPositions(sp.ID, rel)
 		delete(sp.ExternalFiles, rel)
 		_ = history.Forget(sp.Root, rel)
 	}
@@ -404,6 +406,7 @@ func (a *App) cleanMissingExternal(sp *space.Space) (removed, skipped int) {
 		a.forgetPicks(sp.ID, rel)
 		a.forgetCopied(sp.ID, rel)
 		a.state.Forget(sp.ID, rel)
+		a.forgetReadingPositions(sp.ID, rel)
 		delete(sp.ExternalFiles, rel)
 		_ = history.Forget(sp.Root, rel)
 		removed++

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/Ciao1019/ArcMD/internal/vault"
 )
@@ -75,6 +76,9 @@ func TestRefreshAndSearch(t *testing.T) {
 	// More matches first.
 	if hits[0].Path != "Plan.arcmd" || hits[0].Space != "b" || hits[0].Count != 3 {
 		t.Errorf("first hit = %+v", hits[0])
+	}
+	if top := ix.Search("calm", nil, 1); len(top) != 1 || top[0] != hits[0] || cap(top) != 1 {
+		t.Errorf("limited results retain extra hits or lost their ranking: %+v (cap %d)", top, cap(top))
 	}
 	h := hits[1]
 	if h.Path != "Notes.arcmd" || h.Snippet != "A calm place to write." || h.Snippet[h.Match[0]:h.Match[1]] != "calm" {
@@ -316,6 +320,48 @@ func TestSearchUTF8ZeroCopyAndLiveOverlay(t *testing.T) {
 	}
 }
 
+// An extractor may return a frontmatter icon or a short searchable caption
+// sliced from a much larger Markdown file. Check ownership directly so the
+// regression does not depend on GC timing or platform memory counters.
+func TestIndexReleasesExtractionBuffers(t *testing.T) {
+	const icon = "📄"
+	const caption = "caption"
+	dir := t.TempDir()
+	write(t, dir, "Note.md", "icon: "+icon+" "+caption+strings.Repeat(" ", 64<<10))
+	roots := []Root{{Space: "sp", Path: dir}}
+	for _, mode := range []string{"memory", "inline", "spilled"} {
+		t.Run(mode, func(t *testing.T) {
+			var srcIcon, srcText string
+			extract := func(_, source string) (Extracted, error) {
+				srcIcon = source[len("icon: ") : len("icon: ")+len(icon)]
+				srcText = source[len("icon: ")+len(icon)+1:][:len(caption)]
+				return Extracted{Icon: srcIcon, Text: srcText}, nil
+			}
+			if mode == "spilled" {
+				budget := inlineTextBudget
+				inlineTextBudget = 1
+				t.Cleanup(func() { inlineTextBudget = budget })
+			}
+			var path string
+			if mode != "memory" {
+				path = filepath.Join(t.TempDir(), "search-cache.bin")
+			}
+			ix, _ := RefreshToCache(nil, roots, path, extract, nil)
+			gotIcon := ix.Icon("sp", "Note.md")
+			gotText, ok := ix.TextOf("sp", "Note.md")
+			if !ok || gotText != caption || gotIcon != icon {
+				t.Fatalf("indexed icon %q and text %q, found %t", gotIcon, gotText, ok)
+			}
+			if unsafe.StringData(gotIcon) == unsafe.StringData(srcIcon) {
+				t.Error("indexed icon retains its source buffer")
+			}
+			if unsafe.StringData(gotText) == unsafe.StringData(srcText) {
+				t.Error("indexed text retains its source buffer")
+			}
+		})
+	}
+}
+
 func TestDiskBackedCacheSearchBacklinksTagsAndIncrementalRefresh(t *testing.T) {
 	prevBudget := inlineTextBudget
 	inlineTextBudget = 2048
@@ -449,5 +495,99 @@ func TestDiskBackedCacheSearchBacklinksTagsAndIncrementalRefresh(t *testing.T) {
 	}
 	if hits := healed.Search("UpdatedNeedle", nil, 10); len(hits) != 1 {
 		t.Fatalf("healed Search = %+v", hits)
+	}
+}
+
+func TestCodeSpansExcludeCodeTagsAndLinksButKeepFullTextSearch(t *testing.T) {
+	dir := t.TempDir()
+	codeOnly := "#include \"simdjson/jsonparser.h\"\n[[NotALink]]\n正文 #性能优化"
+	bothCodeAndProse := "#include \"foo.h\"\n正文讨论 #include 和 #性能优化"
+	write(t, dir, "CodeOnly.md", codeOnly)
+	write(t, dir, "Both.md", bothCodeAndProse)
+	write(t, dir, "NotALink.md", "target doc")
+
+	extract := func(_, content string) (Extracted, error) {
+		var spans [][2]int
+		if idx := strings.Index(content, "\n"); idx >= 0 && strings.HasPrefix(content, "#include") {
+			line1End := idx
+			spans = append(spans, [2]int{0, line1End})
+		}
+		if idx := strings.Index(content, "[[NotALink]]"); idx >= 0 {
+			spans = append(spans, [2]int{idx, idx + len("[[NotALink]]")})
+		}
+		return Extracted{Text: content, CodeSpans: spans}, nil
+	}
+	roots := []Root{{Space: "sp", Path: dir}}
+
+	checkIndex := func(label string, idx *Index) {
+		t.Helper()
+		// Full-text search still finds simdjson inside code.
+		if hits := idx.Search("simdjson", nil, 10); len(hits) != 1 || hits[0].Path != "CodeOnly.md" {
+			t.Fatalf("%s: Search(simdjson) = %+v", label, hits)
+		}
+		// Tag listing ignores #include in CodeOnly.md, keeps #include in Both.md prose, and keeps #性能优化 in both.
+		tags := idx.Tags(nil)
+		tagCounts := map[string]int{}
+		for _, tc := range tags {
+			tagCounts[tc.Name] = tc.Count
+		}
+		if tagCounts["性能优化"] != 2 || tagCounts["include"] != 1 {
+			t.Fatalf("%s: Tags = %+v, want 性能优化=2 include=1", label, tags)
+		}
+		// Tagged("include") hits only Both.md with Count==1 and snippet pointing to prose, not code.
+		hits := idx.Tagged("include", nil)
+		if len(hits) != 1 || hits[0].Path != "Both.md" || hits[0].Count != 1 || !strings.Contains(hits[0].Snippet, "正文讨论") {
+			t.Fatalf("%s: Tagged(include) = %+v", label, hits)
+		}
+		// TagsOf excludes code tags.
+		docTags, ok := idx.TagsOf("sp", "CodeOnly.md")
+		if !ok || len(docTags) != 1 || docTags[0] != "性能优化" {
+			t.Fatalf("%s: TagsOf(CodeOnly.md) = %v, %v", label, docTags, ok)
+		}
+		// Backlinks ignores [[NotALink]] inside CodeSpans.
+		if bl := idx.Backlinks("NotALink", Live{Space: "sp", Path: "NotALink.md"}, nil); len(bl) != 0 {
+			t.Fatalf("%s: Backlinks(NotALink) = %+v, want 0", label, bl)
+		}
+	}
+
+	// 1. Inline cache mode.
+	cachePath := filepath.Join(t.TempDir(), "inline-cache.bin")
+	ix, _ := RefreshToCache(nil, roots, cachePath, extract, nil)
+	checkIndex("inline-refresh", ix)
+	loadedInline, err := LoadCache(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkIndex("inline-loaded", loadedInline)
+
+	// 2. Disk-backed spilled cache mode.
+	prevBudget := inlineTextBudget
+	inlineTextBudget = 1
+	t.Cleanup(func() { inlineTextBudget = prevBudget })
+	spilledPath := filepath.Join(t.TempDir(), "spilled-cache.bin")
+	ixSpilled, _ := RefreshToCache(nil, roots, spilledPath, extract, nil)
+	checkIndex("spilled-refresh", ixSpilled)
+	loadedSpilled, err := LoadCache(spilledPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkIndex("spilled-loaded", loadedSpilled)
+
+	// 3. WithLive overlay respects CodeSpans.
+	liveText := "#define BAR\n[[NotALink]]\n#live-tag"
+	over := loadedSpilled.WithLive([]Live{{
+		Space:     "sp",
+		Path:      "CodeOnly.md",
+		Text:      liveText,
+		CodeSpans: [][2]int{{0, len("#define BAR\n[[NotALink]]")}},
+	}})
+	if dt, ok := over.TagsOf("sp", "CodeOnly.md"); !ok || len(dt) != 1 || dt[0] != "live-tag" {
+		t.Fatalf("WithLive TagsOf = %v, %v", dt, ok)
+	}
+	if hits := over.Tagged("define", nil); len(hits) != 0 {
+		t.Fatalf("WithLive Tagged(define) = %+v, want 0", hits)
+	}
+	if bl := over.Backlinks("NotALink", Live{Space: "sp", Path: "NotALink.md"}, nil); len(bl) != 0 {
+		t.Fatalf("WithLive Backlinks = %+v, want 0", bl)
 	}
 }

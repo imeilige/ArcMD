@@ -385,7 +385,7 @@ func (e *Editor) codeExpandRect(d decoration) ui.Rect {
 	if compact {
 		label = fmt.Sprintf(i18n.T("展开全部 (%d 行)"), lines)
 	}
-	tw, _ := measureCodeUILabel(label, 11.5*z, 500)
+	tw := codeLabelWidth(label, 11.5*z)
 	w := min(d.rect.W-24*z, max(96*z, tw+12.5*z+4*z+24*z))
 	if w < 64*z {
 		return ui.Rect{}

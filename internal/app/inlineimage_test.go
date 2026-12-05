@@ -17,6 +17,40 @@ import (
 
 const testBadgeSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="112" height="20" viewBox="0 0 112 20"><rect width="58" height="20" rx="3" fill="#555"/><rect x="58" width="54" height="20" rx="3" fill="#2563eb"/><text x="29" y="14" text-anchor="middle" fill="#fff" font-size="11" font-family="sans-serif">version</text><text x="85" y="14" text-anchor="middle" fill="#fff" font-size="11" font-family="sans-serif">0.5.1</text></svg>`
 
+func TestTypedImageAutosaveAndReopen(t *testing.T) {
+	a, tt := newTestApp(t)
+	writeElsewhere(t, a, "Image.md", "")
+	writeElsewhere(t, a, "Other.md", "")
+	writeElsewhere(t, a, "badge.svg", testBadgeSVG)
+	a.refreshTree()
+	a.open("Image.md")
+	e := a.doc.ed
+	e.RequestFocus = true
+	tt.Frame()
+	for _, ch := range "![示意图](badge" {
+		tt.Type(string(ch))
+	}
+	checkSaved := func(want string) {
+		t.Helper()
+		tt.Frame()
+		tt.Advance(autosaveDelay + time.Millisecond)
+		got, err := os.ReadFile(filepath.Join(root(a), "Image.md"))
+		if err != nil || strings.TrimSuffix(string(got), "\n") != want {
+			t.Fatalf("saved %q, want %q: %v", got, want, err)
+		}
+	}
+	checkSaved("![示意图](badge)")
+	tt.Type(".svg")
+	tt.Type(")")
+	checkSaved("![示意图](badge.svg)")
+	a.open("Other.md")
+	a.open("Image.md")
+	b := a.doc.ed.Doc.Blocks[0]
+	if b.Kind != "image" || b.Text() != "示意图" || a.imageResourceFor(a.doc, b.URL).SVG == nil {
+		t.Fatalf("reopened image: %+v", b)
+	}
+}
+
 func TestInlineImageLocalRemoteSVGAndMDZRoundTrip(t *testing.T) {
 	// 1. Local & remote SVG decoding (including extensionless shields.io-style URLs).
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

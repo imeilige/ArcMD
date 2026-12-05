@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"weak"
 
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -110,13 +112,14 @@ func (a *App) newWhiteboard(dir string) {
 }
 
 func (a *App) boardOptionsFor(c *ui.Context, d *document) editor.BoardOptions {
+	services := c.Services()
 	return editor.BoardOptions{
 		Theme:             c.Theme(),
 		Page:              a.pageStyle(a.paperDark),
 		ReadOnly:          d.boardReadOnly,
 		WikiSuggest:       func(q string) []string { return a.boardWikiNames(d, q) },
 		OpenWiki:          func(name string, split bool) { a.openWikiFromBoard(d, name, split) },
-		LinkedMentions:    func() []string { return a.linkedMentionsFor(d) },
+		LinkedMentions:    func() ([]string, bool) { return a.linkedMentionsFor(d, services) },
 		UserLibrary:       a.userWhiteboardLibrary,
 		SaveUserLibrary:   a.saveWhiteboardLibrary,
 		ImportLibraryFile: a.importWhiteboardLibrary,
@@ -158,7 +161,7 @@ func (a *App) openWikiFromBoard(d *document, name string, split bool) {
 	title := model.NewBlock("heading", strings.TrimSpace(name))
 	title.Level = 1
 	doc.Blocks = []*model.Block{title, model.NewBlock("paragraph", "")}
-	rel, err := vault.CreateFile(d.space.Root, dir, strings.TrimSpace(name), ".md", editor.ExportMarkdown(doc))
+	rel, err := vault.CreateFile(d.space.Root, dir, strings.TrimSpace(name), ".md", a.exportNewMarkdown(doc))
 	if err != nil {
 		a.notify("新建「%s」失败。%v", name, err)
 		return
@@ -171,47 +174,90 @@ func (a *App) openWikiFromBoard(d *document, name string, split bool) {
 	}
 }
 
-func (a *App) linkedMentionsFor(d *document) []string {
-	if d == nil {
-		return nil
+type boardMentionCache struct {
+	location place
+	index    weak.Pointer[search.Index]
+	names    []string
+	loading  bool
+}
+
+// linkedMentionsFor is called only while the links popover is visible. Query
+// each live index once and let its immutable snapshot go when the scan ends.
+func (a *App) linkedMentionsFor(d *document, services ui.Services) ([]string, bool) {
+	cache := &d.boardMentions
+	if cache.loading {
+		return nil, true
 	}
 	ix := a.liveIndex()
-	hits := ix.Backlinks(d.title(), search.Live{Space: d.space.ID, Path: d.rel}, nil)
+	location := place{d.space.ID, d.rel}
+	key := weak.Make(ix)
+	if cache.location == location && cache.index == key {
+		return cache.names, false
+	}
+	// The scan can outlive a space change. Copy just the data needed to
+	// enumerate its documents and resolve external file registrations.
+	sources := make([]space.Space, 0, len(a.state.Spaces))
+	for _, sp := range a.spacesActiveFirst() {
+		order := maps.Clone(sp.Order)
+		for dir, names := range order {
+			order[dir] = slices.Clone(names)
+		}
+		sources = append(sources, space.Space{
+			ID: sp.ID, Root: sp.Root, AttachmentsDir: sp.AttachmentsDir,
+			ExternalFiles: maps.Clone(sp.ExternalFiles), Sort: maps.Clone(sp.Sort), Order: order,
+		})
+	}
+	*cache = boardMentionCache{location: location, index: key, loading: true}
+	scan := func() []string { return scanBoardMentions(ix, location, sources) }
+	if post := a.asyncPost(); post != nil {
+		go func() {
+			names := scan()
+			post(func() {
+				cache.names, cache.loading = names, false
+				services.Invalidate()
+			})
+		}()
+		return nil, true
+	}
+	cache.names, cache.loading = scan(), false
+	return cache.names, false
+}
+
+func scanBoardMentions(ix *search.Index, board place, sources []space.Space) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, h := range hits {
-		name := vault.Title(h.Path)
+	add := func(name string) {
 		if !seen[name] {
 			seen[name] = true
 			out = append(out, name)
 		}
 	}
-	// Also scan markdown documents embedding ![[title.excalidraw]] or ![](...).
-	base := path.Base(d.rel)
-	a.eachDoc(func(sp *space.Space, n *vault.Node) bool {
-		if n.Path == d.rel && sp.ID == d.space.ID {
-			return true
-		}
-		if vault.IsWhiteboard(n.Path) || vault.IsPDF(n.Path) || vault.IsBook(n.Path) || vault.IsMDZ(n.Path) || vault.IsDatabase(n.Path) {
-			return true
-		}
-		text, ok := ix.TextOf(sp.ID, n.Path)
-		if !ok {
-			raw, err := readFile(sp, n.Path)
-			if err != nil {
+	title, base := vault.Title(board.rel), path.Base(board.rel)
+	for _, h := range ix.Backlinks(title, search.Live{Space: board.space, Path: board.rel}, nil) {
+		add(vault.Title(h.Path))
+	}
+	// Include Markdown embeds, even on a cold start before indexing finishes.
+	for i := range sources {
+		sp := &sources[i]
+		nodes, _ := readTree(sp)
+		visitDocNodes(nodes, func(n *vault.Node) bool {
+			if !vault.IsMarkdown(n.Path) && !strings.EqualFold(path.Ext(n.Path), ".arcmd") {
 				return true
 			}
-			text = raw
-		}
-		if strings.Contains(text, base) || strings.Contains(text, "[["+d.title()) {
-			name := n.Title()
-			if !seen[name] {
-				seen[name] = true
-				out = append(out, name)
+			text, ok := ix.TextOf(sp.ID, n.Path)
+			if !ok {
+				var err error
+				text, err = readFile(sp, n.Path)
+				if err != nil {
+					return true
+				}
 			}
-		}
-		return true
-	})
+			if strings.Contains(text, base) || strings.Contains(text, "[["+title) {
+				add(n.Title())
+			}
+			return true
+		})
+	}
 	return out
 }
 

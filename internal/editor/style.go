@@ -4,8 +4,18 @@ import (
 	"maps"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo/ui"
 )
+
+// TagPaletteSize is the number of harmonious badge slots derived from a space's theme.
+const TagPaletteSize = 6
+
+// TagBadge holds the three @uiarc/badge layers (soft surface tint, deepened/pastel
+// foreground label, and leading dot mark) plus its hover fill.
+type TagBadge struct {
+	Fill, HoverFill, Text, Dot ui.Color
+}
 
 // Page holds the colors of the page beyond ui.Theme. The page's look and
 // metrics follow a Feishu-style theme. ArcMD's app passes them from internal/app/theme.go; a zero Page is derived from the
@@ -39,6 +49,10 @@ type Page struct {
 	OnMarker ui.Color
 	// Popover is the fill of menus and floating bars.
 	Popover ui.Color
+	// MenuAccent fills the highlighted row of every menu, so menus on the
+	// page match the host's menus; zero is Marker. White text must read
+	// on it. It does not change the layout, so samePage leaves it out.
+	MenuAccent ui.Color
 	// Tints color the slash menu's row icons by block family: blue,
 	// indigo, green, orange, teal, yellow, wathet.
 	Tints map[string]ui.Color
@@ -47,8 +61,9 @@ type Page struct {
 	TextColors, Highlights map[string]ui.Color
 	// CellFills show the names of a cell's Background.
 	CellFills map[string]ui.Color
-	// TagFill is the fill behind a #tag.
+	// TagFill is the fill behind a #tag; Tags holds the space-harmonized badge slots.
 	TagFill ui.Color
+	Tags    [TagPaletteSize]TagBadge
 	// Scrim is the fill behind words over a picture, as the cover's hint
 	// while it is repositioned, and OnScrim their color.
 	Scrim, OnScrim ui.Color
@@ -175,6 +190,12 @@ func pageOf(p Page, t *ui.Theme) Page {
 	set(&p.FindMatch, t.Warning.Alpha(.25))
 	set(&p.FindCurrent, t.Warning.Alpha(.6))
 	set(&p.TagFill, t.Accent.Alpha(.1))
+	if p.Tags == ([TagPaletteSize]TagBadge{}) {
+		fb := TagBadge{Fill: p.TagFill, HoverFill: t.Accent.Alpha(.16), Text: t.Accent, Dot: t.Accent}
+		for i := range p.Tags {
+			p.Tags[i] = fb
+		}
+	}
 	set(&p.Scrim, ui.RGBA(0, 0, 0, .45))
 	set(&p.OnScrim, ui.RGBA(255, 255, 255, 1))
 	if p.Covers == nil {
@@ -338,6 +359,7 @@ func samePage(a, b Page) bool {
 		a.OnMarker == b.OnMarker &&
 		a.Popover == b.Popover &&
 		a.TagFill == b.TagFill &&
+		a.Tags == b.Tags &&
 		a.Scrim == b.Scrim &&
 		a.OnScrim == b.OnScrim &&
 		a.ImageShadow == b.ImageShadow &&
@@ -385,6 +407,24 @@ func sameWhiteboardStyle(a, b WhiteboardStyle) bool {
 		maps.Equal(a.Fills, b.Fills)
 }
 
+// TagBadge returns the badge palette entry for tag name, falling back to the
+// theme accent when Tags was left unset.
+func (p Page) TagBadge(name string, t *ui.Theme) TagBadge {
+	b := p.Tags[wiki.TagSlot(name, TagPaletteSize)]
+	if b != (TagBadge{}) {
+		return b
+	}
+	fill := p.TagFill
+	if fill == (ui.Color{}) && t != nil {
+		fill = t.Accent.Alpha(.1)
+	}
+	var acc ui.Color
+	if t != nil {
+		acc = t.Accent
+	}
+	return TagBadge{Fill: fill, HoverFill: acc.Alpha(.16), Text: acc, Dot: acc}
+}
+
 func clonePage(p Page) Page {
 	p.Tints = maps.Clone(p.Tints)
 	p.TextColors = maps.Clone(p.TextColors)
@@ -404,11 +444,13 @@ func (e *Editor) boldWeight() int {
 	return 600
 }
 
-func (e *Editor) headingWeight() int {
-	if e.page.HeadingWeight > 0 {
-		return e.page.HeadingWeight
+// HeadingFontWeight defaults to the regular face across scripts. A medium weight
+// can resolve to semibold for Latin and regular for the CJK fallback font.
+func (p *Page) HeadingFontWeight() int {
+	if p.HeadingWeight > 0 {
+		return p.HeadingWeight
 	}
-	return 500
+	return 400
 }
 
 func (e *Editor) tableHeaderWeight() int {

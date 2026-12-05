@@ -11,10 +11,27 @@ import (
 
 const dbSubMenuOffset float32 = 11
 
+// menuAccent, when set, fills the highlighted row of every database menu,
+// so they match the host's menus; zero is the theme's accent.
+var menuAccent ui.Color
+
+// SetMenuAccent sets the fill of the highlighted row of database menus to
+// the host's menu accent (zero for the theme's accent). The host calls it
+// on the UI thread as its accent changes.
+func SetMenuAccent(c ui.Color) { menuAccent = c }
+
+func menuAccentOf(t *ui.Theme) ui.Color {
+	if menuAccent.A != 0 {
+		return menuAccent
+	}
+	return t.Accent
+}
+
+// dbGlassTransition fades and grows a menu's panel in, as the editor's
+// glass menus: it neither slides nor resizes, since MyGo shows every
+// submenu of a level in one panel.
 var dbGlassTransition = ui.ElementTransition{
 	Duration: 110 * time.Millisecond,
-	Position: true,
-	Size:     true,
 	Colors:   true,
 	Enter:    &ui.Motion{Opacity: 0.9, Scale: 0.96, Y: 3},
 }
@@ -180,7 +197,7 @@ func dbGlassMenuOptionsWithDir(c *ui.Context, preferLeftSubmenus bool) ui.Popove
 			pillSt := ui.Local(panel, dbMenuPillKey{}, func() dbMenuPillState { return dbMenuPillState{} })
 			stylePanel(panel, func(pt *ui.Painter, r ui.Rect) {
 				childHi := level+1 < len(levels) && levels[level+1].hasHi
-				tgt := frame.resolveTarget(r, childHi, t.Accent, dangerFill, t.SurfaceHover)
+				tgt := frame.resolveTarget(r, childHi, menuAccentOf(t), dangerFill, t.SurfaceHover)
 				paintDBMenuPill(pt, r, 14, pillSt, tgt)
 			})
 			if panelLevel > 0 {
@@ -309,7 +326,7 @@ func dbGlassInputWithMenu(c *ui.Context, el ui.Element) (ui.Element, bool) {
 			frame = f
 			pillSt := ui.Local(panel, dbMenuPillKey{}, func() dbMenuPillState { return dbMenuPillState{} })
 			stylePanel(panel, func(pt *ui.Painter, r ui.Rect) {
-				tgt := f.resolveTarget(r, false, t.Accent, ui.RGB(220, 38, 38), t.SurfaceHover)
+				tgt := f.resolveTarget(r, false, menuAccentOf(t), ui.RGB(220, 38, 38), t.SurfaceHover)
 				paintDBMenuPill(pt, r, 14, pillSt, tgt)
 			})
 		},

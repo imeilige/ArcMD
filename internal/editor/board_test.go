@@ -1674,3 +1674,63 @@ func TestBoardArrowBindingExcalidrawParity(t *testing.T) {
 		_ = f.Close()
 	}
 }
+
+func TestBoardGridModePersistence(t *testing.T) {
+	board := NewBoard(whiteboard.NewScene())
+	if !board.ShowGrid {
+		t.Fatal("expected new board to show dotted grid by default")
+	}
+	if board.Scene.AppState.GridModeEnabled != nil {
+		t.Fatalf("expected untouched new board GridModeEnabled to stay nil, got %v", *board.Scene.AppState.GridModeEnabled)
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		BoardView(c, board, BoardOptions{Theme: c.Theme()})
+	}, 960, 640)
+	tt.Frame()
+
+	initialVersion := board.Version()
+	gridNode, ok := tt.Access("切换点阵网格")
+	if !ok {
+		t.Fatal("expected grid button access node")
+	}
+	tt.ClickAt(gridNode.Bounds.X+gridNode.Bounds.W/2, gridNode.Bounds.Y+gridNode.Bounds.H/2)
+	tt.Frame()
+	if board.ShowGrid {
+		t.Fatal("expected clicking tool-grid to hide the dotted grid")
+	}
+	if board.Version() <= initialVersion {
+		t.Fatalf("expected toggling grid to bump committed version (%d -> %d)", initialVersion, board.Version())
+	}
+	snap := board.SceneSnapshot()
+	if snap.AppState.GridModeEnabled == nil || *snap.AppState.GridModeEnabled {
+		t.Fatalf("expected SceneSnapshot to persist GridModeEnabled=false, got %v", snap.AppState.GridModeEnabled)
+	}
+
+	raw, err := whiteboard.ExportEmbeddedSVG(snap, whiteboard.DefaultLightPalette())
+	if err != nil {
+		t.Fatalf("ExportEmbeddedSVG failed: %v", err)
+	}
+	reloaded, err := whiteboard.Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode failed: %v", err)
+	}
+	reopened := NewBoard(reloaded)
+	if reopened.ShowGrid {
+		t.Fatal("expected reopened board to keep grid hidden")
+	}
+
+	// ReplaceScene should synchronize ShowGrid from the replacement scene.
+	hidden := whiteboard.NewScene()
+	hidden.AppState.GridModeEnabled = new(false)
+	board2 := NewBoard(whiteboard.NewScene())
+	board2.ReplaceScene(hidden, false)
+	if board2.ShowGrid {
+		t.Fatal("expected ReplaceScene to sync ShowGrid=false")
+	}
+	shown := whiteboard.NewScene()
+	shown.AppState.GridModeEnabled = new(true)
+	board2.ReplaceScene(shown, false)
+	if !board2.ShowGrid {
+		t.Fatal("expected ReplaceScene to sync ShowGrid=true")
+	}
+}

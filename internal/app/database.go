@@ -938,7 +938,7 @@ func (a *App) openRecordPeek(dbDoc *document, store *database.Store, sp *space.S
 				a.closeRecordPeek()
 				return
 			}
-			doc := openDocument(sp, rec.Path, text, false)
+			doc := a.openDoc(sp, rec.Path, text, false)
 			a.dbPeek.doc = doc
 		}
 	}
@@ -1098,7 +1098,8 @@ func (a *App) databasePeekModal(c *ui.Context) {
 	dt := documentTheme(a.paperDark)
 	modalSpring := ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.04}}
 	ui.DialogBase(c.Key("db-center-peek"), &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(black.Alpha(0.38)).Padding(28, 32)
+		styleModalBackdrop(backdrop, c.Theme(), a.look)
+		backdrop.Padding(28, 32)
 		panel.Width(760).MaxWidthPercent(90).HeightPercent(86).MinHeight(360).
 			Background(dt.Background).Radius(14).
 			Border(1, dt.Border).
@@ -1191,6 +1192,7 @@ func (a *App) databasePeekContent(c *ui.Context, dbDoc *document, width float32)
 		edOpts := a.editorOptionsFor(c, max(float32(220), width-24), false, pd)
 		edOpts.Outline = false
 		edOpts.SetOutline = nil
+		edOpts.Minimap = false
 		edOpts.FullWidth = true
 		edOpts.HideFrontmatter = true
 		edOpts.Column = max(float32(220), width-36)

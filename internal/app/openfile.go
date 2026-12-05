@@ -22,7 +22,17 @@ func (a *App) openSystemFile(file string) bool {
 		return false
 	}
 	info, err := os.Stat(full)
-	if err != nil || !info.Mode().IsRegular() || !vault.IsDocument(full) {
+	if err != nil {
+		a.notify("不支持打开此文件类型：%s", filepath.Base(full))
+		return false
+	}
+	if info.IsDir() {
+		if !a.flush() {
+			return false
+		}
+		return a.openFolderPathAsSpace(full)
+	}
+	if !info.Mode().IsRegular() || !vault.IsDocument(full) {
 		a.notify("不支持打开此文件类型：%s", filepath.Base(full))
 		return false
 	}
@@ -75,13 +85,18 @@ func (a *App) openSystemFile(file string) bool {
 func documentArguments(args []string, workingDir string) []string {
 	var files []string
 	for _, file := range args {
-		if !vault.IsDocument(file) {
+		cand := file
+		if !filepath.IsAbs(cand) {
+			cand = filepath.Join(workingDir, cand)
+		}
+		isDir := false
+		if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			isDir = true
+		}
+		if !vault.IsDocument(file) && !isDir {
 			continue
 		}
-		if !filepath.IsAbs(file) {
-			file = filepath.Join(workingDir, file)
-		}
-		files = append(files, file)
+		files = append(files, cand)
 	}
 	return files
 }

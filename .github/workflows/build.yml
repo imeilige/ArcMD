@@ -58,7 +58,7 @@ jobs:
         run: |
           {
             echo '### Platform support'
-            echo 'Windows 32-bit is not packaged: MyGo v0.10.0 selects its unsupported backend for windows/386. A successful cross-compile does not produce a working GUI.'
+            echo 'Windows 32-bit is not packaged: MyGo v0.11.1 selects its unsupported backend for windows/386. A successful cross-compile does not produce a working GUI.'
           } >> "$GITHUB_STEP_SUMMARY"
 
   package:

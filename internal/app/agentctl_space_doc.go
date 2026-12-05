@@ -161,7 +161,7 @@ func (a *App) ctlSpaceCreate(raw []byte) (any, error) {
 	sp.SetTheme(th)
 	if p.Starter {
 		if docs, err := vault.List(root); err == nil && len(docs) == 0 {
-			if sf := starterFile(); writeStarter(root, sf) == nil {
+			if sf := starterFile(); a.writeStarter(root, sf) == nil {
 				sp.LastOpen = sf
 			}
 		}
@@ -323,6 +323,7 @@ func applyThemePatch(th *space.Theme, colors []string, appearance string, intens
 			cleaned[i] = strings.ToUpper(c)
 		}
 		th.Colors = cleaned
+		th.TimeGradient = false
 	}
 	if appearance != "" {
 		app := strings.ToLower(strings.TrimSpace(appearance))
@@ -330,6 +331,7 @@ func applyThemePatch(th *space.Theme, colors []string, appearance string, intens
 			return fmt.Errorf("invalid appearance %q (use auto, light, or dark)", appearance)
 		}
 		th.Appearance = app
+		th.TimeGradient = false
 	}
 	if intensity != nil {
 		th.Intensity = min(1, max(0, *intensity))
@@ -414,6 +416,7 @@ func (a *App) ctlSpaceRemove(raw []byte) (any, error) {
 		return nil, err
 	}
 	a.forgetCopiedSpace(removedID)
+	a.forgetSpaceReadingPositions(removedID)
 	delete(a.sessions, removedID)
 	delete(a.pageTrees, removedID)
 	a.invalidateConflictsCache()
@@ -866,7 +869,7 @@ func (a *App) ctlDocCreate(raw []byte) (any, error) {
 			if strings.TrimSpace(p.Content) != "" {
 				initial = strings.TrimRight(initial, "\n") + "\n\n" + strings.TrimSpace(p.Content) + "\n"
 			}
-			initial = applyMetadataPatch(initial, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), p.CoverY, p.Goal, p.Frontmatter)
+			initial = a.formatNewMarkdown(applyMetadataPatch(initial, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), p.CoverY, p.Goal, p.Frontmatter))
 			full, rErr := vault.Resolve(sp.Root, rel)
 			if rErr != nil {
 				return nil, rErr
@@ -877,7 +880,7 @@ func (a *App) ctlDocCreate(raw []byte) (any, error) {
 				}
 				existed = true
 			} else {
-				_ = history.Record(sp.Root, rel, initial, now, false)
+				_ = history.Record(a.historyRoot(sp), rel, initial, now, false)
 				a.noteExternalWrite(sp, rel)
 			}
 		}
@@ -932,7 +935,7 @@ func (a *App) ctlDocCreate(raw []byte) (any, error) {
 		body = "# " + title + "\n\n"
 	}
 
-	body = applyMetadataPatch(body, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), p.CoverY, p.Goal, p.Frontmatter)
+	body = a.formatNewMarkdown(applyMetadataPatch(body, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), p.CoverY, p.Goal, p.Frontmatter))
 
 	var finalRel string
 	if relPath != "" {
@@ -1386,8 +1389,12 @@ func (a *App) commitMarkdownForControl(sp *space.Space, rel, nextText string) er
 	}
 
 	prevDisk, _ := readFile(sp, rel)
+	if !strings.EqualFold(path.Ext(rel), ".arcmd") {
+		targetLE := editor.ResolveLineEnding(a.lineEndingPref(), prevDisk)
+		nextText = editor.NormalizeLineEndings(nextText, targetLE)
+	}
 	if !sp.IsExternal() && prevDisk != "" {
-		_ = history.Record(sp.Root, rel, prevDisk, time.Now().Add(-time.Second), true)
+		_ = history.Record(a.historyRoot(sp), rel, prevDisk, time.Now().Add(-time.Second), true)
 	}
 	root, name, err := fileLocation(sp, rel)
 	if err != nil {
@@ -1397,7 +1404,7 @@ func (a *App) commitMarkdownForControl(sp *space.Space, rel, nextText string) er
 		return err
 	}
 	if !sp.IsExternal() {
-		_ = history.Record(sp.Root, rel, nextText, time.Now(), false)
+		_ = history.Record(a.historyRoot(sp), rel, nextText, time.Now(), false)
 	}
 	a.noteExternalWrite(sp, rel)
 	return nil
@@ -1581,7 +1588,7 @@ func (a *App) ctlDocOrganize(raw []byte) (any, error) {
 			}
 			a.movedAfterRelocate(sp, rel, to)
 		} else {
-			_ = history.Forget(sp.Root, rel)
+			_ = history.Forget(a.historyRoot(sp), rel)
 			a.state.MovedAcross(sp.ID, rel, dst.ID, to)
 			a.followCopied(sp.ID, rel, dst.ID, to)
 			a.followOpen(sp.ID, rel, dst.ID, to)
@@ -1797,6 +1804,7 @@ func (a *App) safeTrashInSpace(sp *space.Space, rel string) (map[string]any, err
 	a.forgetPicks(sp.ID, rel)
 	a.forgetCopied(sp.ID, rel)
 	a.state.Forget(sp.ID, rel)
+	a.forgetReadingPositions(sp.ID, rel)
 	_ = a.saveStateStrict()
 	a.noteExternalWrite(sp, rel)
 	if a.library.open {

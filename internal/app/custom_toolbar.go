@@ -369,7 +369,7 @@ func (a *App) customToolbarCorner(c *ui.Context, d *document, cardWidth float32)
 					if id == "source" && d.source {
 						label = i18n.T("返回富文本编辑")
 					}
-					item := menuItem(m, def.icon, label).Disabled(disabled).Checked(!disabled && a.toolbarItemActive(d, id))
+					item := menuCheckItem(m, def.icon, label, !disabled && a.toolbarItemActive(d, id)).Disabled(disabled)
 					if def.shortcut != "" {
 						item = a.menuKey(item, def.shortcut)
 					}
@@ -393,12 +393,11 @@ func (a *App) customToolbarView(c *ui.Context) {
 	if !a.toolbarModal.open {
 		return
 	}
-	t := c.Theme()
 	winW, winH := c.Size()
-	modalW := min(float32(576), winW-t.Space(20))
+	modalW := min(float32(576), winW-c.Theme().Space(20))
 	modalH := min(float32(592), winH-96)
 
-	ui.Modal(c.Key("custom-toolbar"), &a.toolbarModal.open, func() {
+	a.spaceModal(c, "custom-toolbar", &a.toolbarModal.open, func(t *ui.Theme) {
 		items := a.activeToolbarItems()
 		ui.Column(c.Key("custom-toolbar-body")).Size(modalW, modalH).Gap(12).Children(func() {
 			// Header
@@ -407,10 +406,10 @@ func (a *App) customToolbarView(c *ui.Context) {
 					ui.Text(c, i18n.T("自定义工具栏")).FontSize(17).FontWeight(600)
 					ui.Text(c, i18n.T("将常用操作放在文档右上角，修改实时生效。")).FontSize(12).TextColor(t.TextMuted)
 				})
-				if ui.Button(c.Key("toolbar-preset-common"), i18n.T("常用写作工具")).Clicked() {
+				if a.button(c, "toolbar-preset-common", i18n.T("常用写作工具"), sbtnSecondary, false).Clicked() {
 					a.applyToolbarPreset(toolbarCommonPreset)
 				}
-				if ui.Button(c.Key("toolbar-clear"), i18n.T("清空")).Disabled(len(items) == 0).Clicked() {
+				if a.button(c, "toolbar-clear", i18n.T("清空"), sbtnSecondary, len(items) == 0).Clicked() {
 					a.clearToolbarItems()
 				}
 			})
@@ -523,7 +522,7 @@ func (a *App) customToolbarView(c *ui.Context) {
 			// Footer
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
-				if ui.PrimaryButton(c.Key("toolbar-done"), i18n.T("完成")).Clicked() {
+				if a.button(c, "toolbar-done", i18n.T("完成"), sbtnPrimary, false).Clicked() {
 					a.toolbarModal.open = false
 				}
 			})

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -147,9 +148,9 @@ func (a *App) insertImages(paths []string, at int) {
 }
 
 // pasteImage saves a picture pasted from the clipboard beside the document
-// as a PNG and inserts it at the caret, or uploads it to the configured
-// image-host plugin when enabled.
-func (a *App) pasteImage(png []byte) {
+// (preserving GIF bytes as .gif and otherwise saving as .png) and inserts it
+// at the caret, or uploads it to the configured image-host plugin when enabled.
+func (a *App) pasteImage(data []byte) {
 	if a.doc == nil || a.doc.ed.ReadOnly {
 		return
 	}
@@ -157,16 +158,22 @@ func (a *App) pasteImage(png []byte) {
 	if d == nil || d.loadErr != nil || d.activeRichEditor() == nil {
 		return
 	}
+	fileName := i18n.T("粘贴的图片.png")
+	contentType := "image/png"
+	if bytes.HasPrefix(data, []byte("GIF8")) {
+		fileName = i18n.T("粘贴的图片.gif")
+		contentType = "image/gif"
+	}
 	if a.imageHostAutoUploadEnabled() {
 		a.uploadImagesViaHost(d, []pendingImage{{
-			name:        i18n.T("粘贴的图片.png"),
+			name:        fileName,
 			alt:         i18n.T("粘贴的图片"),
-			contentType: "image/png",
-			data:        png,
+			contentType: contentType,
+			data:        data,
 		}}, -1)
 		return
 	}
-	rel, err := a.writeAsset(path.Dir(d.rel), i18n.T("粘贴的图片.png"), png)
+	rel, err := a.writeAsset(path.Dir(d.rel), fileName, data)
 	if err != nil {
 		a.notify("粘贴图片失败。%v", err)
 		return

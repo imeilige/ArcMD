@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net"
 	"net/url"
@@ -47,6 +49,23 @@ func PresetOf(id string) Preset {
 type Settings struct {
 	BaseURL, Model, APIKey string
 	Protocol               string
+	// Session is the conversation's ID for services that route by it
+	// (OpenCode); empty gives each provider made its own.
+	Session string
+}
+
+// NewSessionID is a new conversation ID, in OpenCode's "ses_" form.
+func NewSessionID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	return "ses_" + hex.EncodeToString(b[:])
+}
+
+// isOpenCode reports OpenCode's gateway, which requires a session ID on
+// every conversation request.
+func isOpenCode(u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	return host == "opencode.ai" || strings.HasSuffix(host, ".opencode.ai")
 }
 
 // Errors of settings that cannot be used.
@@ -131,6 +150,12 @@ func (s Settings) Provider() ModelService {
 	u, _ := url.Parse(strings.TrimSpace(s.BaseURL))
 	replay := u != nil && (u.Hostname() == "api.deepseek.com" || strings.HasSuffix(u.Hostname(), ".deepseek.com"))
 	chat := ChatCompletions{BaseURL: strings.TrimSpace(s.BaseURL), Model: strings.TrimSpace(s.Model), APIKey: strings.TrimSpace(s.APIKey), ReplayReasoning: replay}
+	if u != nil && isOpenCode(u) {
+		chat.Session = s.Session
+		if chat.Session == "" {
+			chat.Session = NewSessionID()
+		}
+	}
 	if s.EffectiveProtocol() == ProtocolResponses {
 		return &Responses{chat}
 	}

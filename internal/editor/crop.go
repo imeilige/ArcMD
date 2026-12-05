@@ -17,11 +17,13 @@ import (
 // imageCropper is the open crop dialog: the picture, and the frame in its
 // pixels.
 type imageCropper struct {
-	open    bool
-	id, url string
-	bitmap  *ui.Bitmap
-	x0, y0  float32
-	x1, y1  float32
+	open         bool
+	id, url      string
+	bitmap       *ui.Bitmap
+	x0, y0       float32
+	x1, y1       float32
+	canOverwrite bool
+	overwrite    bool
 }
 
 // cropMin is the smallest frame, in the picture's pixels.
@@ -40,7 +42,17 @@ func (e *Editor) openCropper(id, url string, b *ui.Bitmap) {
 		}
 	}
 	w, h := b.Size()
-	e.cropper = imageCropper{open: true, id: id, url: url, bitmap: b, x1: float32(w), y1: float32(h)}
+	canOver := e.canOverwriteImage != nil && e.canOverwriteImage(url)
+	e.cropper = imageCropper{
+		open:         true,
+		id:           id,
+		url:          url,
+		bitmap:       b,
+		x1:           float32(w),
+		y1:           float32(h),
+		canOverwrite: canOver,
+		overwrite:    canOver,
+	}
 }
 
 // cropRect is the frame as whole pixels.
@@ -87,6 +99,7 @@ func (e *Editor) cropView(c *ui.Context) {
 	scale := min(float32(1), areaW/float32(max(1, iw)), areaH/float32(max(1, ih)))
 	pw, ph := float32(iw)*scale, float32(ih)*scale
 	ui.DialogBase(c.Key("image-crop"), &k.open, func(backdrop, panel ui.Element) {
+		// Dimmed behind, without full-window realtime backdrop blur.
 		backdrop.Background(e.page.Scrim)
 		panel.Padding(16).Gap(12).Radius(12).Background(t.Background).Label(i18n.T("裁剪图片"))
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -148,21 +161,34 @@ func (e *Editor) cropView(c *ui.Context) {
 				}
 			}
 		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c.Key("crop-reset"), i18n.T("重置")).Clicked() {
-				k.x0, k.y0, k.x1, k.y1 = 0, 0, float32(iw), float32(ih)
-			}
-			ui.Box(c).Grow(1)
-			if ui.Button(c.Key("crop-cancel"), i18n.T("取消")).Tooltip(i18n.T("取消 (Esc)")).Clicked() {
-				k.open = false
-			}
-			whole := k.cropRect() == image.Rect(0, 0, iw, ih)
-			if ui.PrimaryButton(c.Key("crop-apply"), i18n.T("裁剪")).Disabled(whole).Clicked() {
-				k.open = false
-				if e.cropImage != nil {
-					e.cropImage(k.id, k.url, k.cropRect())
+		// The main button in the menus' accent, as the host's dialogs.
+		bt := *t
+		if acc := e.page.MenuAccent; acc.A != 0 {
+			bt.Accent, bt.AccentHover, bt.AccentPressed = acc, acc.Mix(cropWhite, 0.12), acc.Mix(ui.RGB(0, 0, 0), 0.15)
+		}
+		ui.Themed(c.Key("crop-buttons"), &bt).Background(ui.Transparent).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if ui.Button(c.Key("crop-reset"), i18n.T("重置")).Clicked() {
+					k.x0, k.y0, k.x1, k.y1 = 0, 0, float32(iw), float32(ih)
 				}
-			}
+				if k.canOverwrite {
+					ui.Checkbox(c.Key("crop-overwrite"), &k.overwrite, i18n.T("覆盖原图")).
+						Tooltip(i18n.T("原图将保留在「最近删除」和系统废纸篓中"))
+				} else if e.canOverwriteImage != nil {
+					ui.Text(c, i18n.T("多处引用或外部图片，将另存为副本")).FontSize(12).TextColor(t.TextMuted)
+				}
+				ui.Box(c).Grow(1)
+				if ui.Button(c.Key("crop-cancel"), i18n.T("取消")).Tooltip(i18n.T("取消 (Esc)")).Clicked() {
+					k.open = false
+				}
+				whole := k.cropRect() == image.Rect(0, 0, iw, ih)
+				if ui.PrimaryButton(c.Key("crop-apply"), i18n.T("裁剪")).Disabled(whole).Clicked() {
+					k.open = false
+					if e.cropImage != nil {
+						e.cropImage(k.id, k.url, k.cropRect(), k.overwrite && k.canOverwrite)
+					}
+				}
+			})
 		})
 	})
 }

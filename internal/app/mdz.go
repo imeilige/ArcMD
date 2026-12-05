@@ -742,7 +742,7 @@ func (a *App) mdzView(c *ui.Context, d *document, width float32, focus bool) {
 			ui.Text(c, i18n.T("无法打开 MDZip 文档")).FontSize(16).FontWeight(600).TextColor(dt.Text)
 			ui.Text(c, mdzErrorMessage(m.loadErr)).FontSize(13).TextColor(dt.TextMuted).MaxWidth(440).TextAlign(ui.Center)
 			if d.space != nil && d.rel != "" {
-				if ui.Button(c.Key("mdz-err-reveal"), i18n.RevealInFileManager()).Clicked() {
+				if a.button(c, "mdz-err-reveal", i18n.RevealInFileManager(), sbtnSecondary, false).Clicked() {
 					a.revealIn(d.space, d.rel)
 				}
 			}
@@ -758,7 +758,7 @@ func (a *App) mdzView(c *ui.Context, d *document, width float32, focus bool) {
 				ui.Text(c, i18n.T("压缩包内没有 Markdown 文档")).FontSize(16).FontWeight(600).TextColor(dt.Text)
 				ui.Text(c, i18n.T("该 .mdz 归档中未找到可阅读的 .md 或 .markdown 文件。")).FontSize(13).TextColor(dt.TextMuted).MaxWidth(420).TextAlign(ui.Center)
 				if d.space != nil && d.rel != "" {
-					if ui.Button(c.Key("mdz-empty-reveal"), i18n.RevealInFileManager()).Clicked() {
+					if a.button(c, "mdz-empty-reveal", i18n.RevealInFileManager(), sbtnSecondary, false).Clicked() {
 						a.revealIn(d.space, d.rel)
 					}
 				}
@@ -1409,7 +1409,7 @@ func (a *App) unpackMDZAsDocument(d *document) {
 	if anyRewritten || (pagePath == m.archive.EntryPoint() && doc.Cover != "") {
 		doc.ImportSource = ""
 	}
-	outMD := editor.ExportMarkdown(doc)
+	outMD := a.exportNewMarkdown(doc)
 
 	if err := vault.Write(targetSp.Root, newRel, outMD); err != nil {
 		if full, rErr := vault.Resolve(targetSp.Root, newRel); rErr == nil {

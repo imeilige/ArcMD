@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
@@ -29,17 +30,27 @@ type watchFunc func(root string, changed func([]mygo.FileEvent)) (stop func())
 
 // folderWatch is a running watch of a space's folder.
 type folderWatch struct {
-	root string
-	stop func()
+	root  string
+	alive *atomic.Bool
+	stop  func()
 }
 
 // watchFolder is the watchFunc of the running app. The watch starts on a
 // goroutine, since WatchFiles returns only once the whole tree is enrolled.
-// A watch that ends (its folder removed, or too many files) is not started
-// again until the space is entered anew: the tree shows its own error.
+// If the watch ends unexpectedly (e.g. disconnected network share or removed
+// folder), it marks itself dead so the next syncWatches can re-enroll it.
 func (a *App) watchFolder(root string, changed func([]mygo.FileEvent)) func() {
 	ctx, cancel := context.WithCancel(context.Background())
+	alive := &atomic.Bool{}
+	alive.Store(true)
+	a.pendingWatchAlive = alive
 	go func() {
+		markDead := func() {
+			alive.Store(false)
+			if ctx.Err() == nil && a.win != nil {
+				a.win.Update(func() { a.pruneDeadWatches() })
+			}
+		}
 		w, err := mygo.WatchFiles(ctx, root, mygo.FileWatchOptions{
 			Recursive: true,
 			// The same folders vault.List leaves out, so that a busy .git
@@ -50,17 +61,27 @@ func (a *App) watchFolder(root string, changed func([]mygo.FileEvent)) func() {
 			},
 		})
 		if err != nil {
+			markDead()
 			return
 		}
 		for {
 			events, err := w.Next(ctx)
 			if err != nil {
+				markDead()
 				return
 			}
 			a.win.Update(func() { changed(events) })
 		}
 	}()
 	return cancel
+}
+
+func (a *App) pruneDeadWatches() {
+	for id, w := range a.watches {
+		if w.alive != nil && !w.alive.Load() {
+			delete(a.watches, id)
+		}
+	}
 }
 
 // syncWatches keeps a watch on the active space's folder and on the folder
@@ -102,6 +123,7 @@ func (a *App) syncWatches() {
 			targets[id] = target{sp: sp, root: sp.Root}
 		}
 	}
+	a.pruneDeadWatches()
 	for id, w := range a.watches {
 		if target, ok := targets[id]; !ok || target.root != w.root {
 			w.stop()
@@ -115,13 +137,17 @@ func (a *App) syncWatches() {
 		if a.watches == nil {
 			a.watches = map[string]folderWatch{}
 		}
-		a.watches[id] = folderWatch{target.root, a.watchFiles(target.root, func(events []mygo.FileEvent) {
+		a.pendingWatchAlive = nil
+		stop := a.watchFiles(target.root, func(events []mygo.FileEvent) {
 			if target.sp.IsExternal() {
 				a.externalChanged(target.sp, target.rel, target.root, events)
 			} else {
 				a.filesChanged(target.sp.ID, events)
 			}
-		})}
+		})
+		alive := a.pendingWatchAlive
+		a.pendingWatchAlive = nil
+		a.watches[id] = folderWatch{target.root, alive, stop}
 	}
 }
 
@@ -170,6 +196,9 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 	var treeNodes []*vault.Node
 	treeLoaded := false
 	for _, e := range events {
+		if e.Path == "." || vault.IsDocument(e.Path) || vault.IsDocument(e.OldPath) || e.Op != mygo.FileWrite {
+			a.home.indexDirty = true
+		}
 		if e.Op != mygo.FileWrite {
 			if !treeLoaded {
 				treeNodes, _ = a.treeOf(sp)
@@ -284,15 +313,17 @@ func (a *App) checkDisk() {
 // scrolled to.
 func (a *App) replaceDoc(text string) {
 	old := a.doc
-	d := openDocument(old.space, old.rel, text, old.source)
+	d := a.openDoc(old.space, old.rel, text, old.source)
 	if old.isWhiteboard() && d.isWhiteboard() {
 		d.board.PreserveViewport(old.board)
 		d.boardReadOnly = old.boardReadOnly
 	} else if old.isPDF() && d.isPDF() {
-		d.pdf.GoToPage(old.pdf.CurrentPage, true)
+		page, frac := old.pdf.Position()
+		d.pdf.RestorePosition(page, frac)
 		d.pdf.SidebarOpen = old.pdf.SidebarOpen
 	} else if old.isBook() && d.isBook() {
-		d.book.GoToChapter(old.book.CurrentChapter, true)
+		ch, sy := old.book.Position()
+		d.book.RestorePosition(ch, sy)
 		d.book.SidebarOpen = old.book.SidebarOpen
 		d.book.ShowSource = old.book.ShowSource
 	} else if old.isMDZ() && d.isMDZ() {
@@ -319,6 +350,7 @@ func (a *App) closeMissing() {
 	a.replaceReferences(d, nil)
 	a.forgetCopied(d.space.ID, d.rel)
 	a.state.Forget(d.space.ID, d.rel)
+	a.forgetReadingPositions(d.space.ID, d.rel)
 	a.saveState()
 	a.notify("「%s」已被移动或删除。", d.title())
 }
@@ -379,16 +411,16 @@ func (a *App) conflictBarFor(c *ui.Context, d *document) {
 		ui.Icon(c, iconAlert).FontSize(15).TextColor(t.Warning)
 		ui.Text(c, msg).Grow(1).MinWidth(0)
 		if d.conflict && !d.missing && !d.isWhiteboard() && !d.isDatabase() {
-			if ui.Button(c.Key("merge3"), i18n.T("三栏合并…")).Clicked() {
+			if a.button(c, "merge3", i18n.T("三栏合并…"), sbtnSecondary, false).Clicked() {
 				a.activateDocument(d)
 				a.openMergeForDiskConflict(d)
 			}
 		}
-		if ui.Button(c.Key("theirs"), theirs).Clicked() {
+		if a.button(c, "theirs", theirs, sbtnSecondary, false).Clicked() {
 			a.activateDocument(d)
 			a.useDisk()
 		}
-		if ui.PrimaryButton(c.Key("mine"), mine).Clicked() {
+		if a.button(c, "mine", mine, sbtnPrimary, false).Clicked() {
 			a.activateDocument(d)
 			a.keepMine()
 		}

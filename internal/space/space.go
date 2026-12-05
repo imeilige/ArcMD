@@ -90,6 +90,10 @@ type Space struct {
 	// PerDocAssets keeps new attachments in <document>.assets/ beside each
 	// document instead of a shared assets/ folder (version 11).
 	PerDocAssets bool `json:"perDocAssets,omitempty"`
+	// ExternalHistory keeps version snapshots under ArcMD's config directory
+	// instead of <Root>/.arcmd/history, leaving shared folders and Git
+	// repositories untouched (version 13).
+	ExternalHistory bool `json:"externalHistory,omitempty"`
 }
 
 // Sorts are the ways a folder may sort, beside its own order ("").
@@ -524,7 +528,10 @@ type State struct {
 // Space.AttachmentsDir, the folder new attachments go in; empty means an
 // assets folder beside each document, as before. Version 11 added
 // Space.PerDocAssets for <document>.assets/ folders beside each document.
-const CurrentVersion = 11
+// Version 12 adds the opt-in time gradient; absent in older themes means off.
+// Version 13 adds Space.ExternalHistory for keeping version snapshots outside
+// the space folder.
+const CurrentVersion = 13
 
 // ErrNotFound reports a space ID the state does not have.
 var ErrNotFound = errors.New("space: not found")

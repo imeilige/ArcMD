@@ -76,8 +76,9 @@ type Edit struct {
 
 // SpaceInfo describes a space exposed to plugins with space:read.
 type SpaceInfo struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	AttachmentsDir string `json:"attachmentsDir,omitempty"`
 }
 
 // SpaceFileEntry describes a syncable file in a space.
@@ -140,6 +141,7 @@ type HostRequest struct {
 	URL               string            `json:"url,omitempty"`
 	Headers           map[string]string `json:"headers,omitempty"`
 	AllowInsecureHTTP bool              `json:"allowInsecureHttp,omitempty"`
+	NoRedirect        bool              `json:"noRedirect,omitempty"`
 }
 
 // HostReply is the JSON header of a host-to-guest ABI response.

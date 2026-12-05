@@ -551,21 +551,27 @@ func (h *WASMHost) doHTTP(ctx context.Context, req HostRequest, body []byte) (Ho
 	// Shallow copy so CheckRedirect guards every hop without mutating a shared client.
 	guarded := *client
 	origOrigin := originKey(httpReq.URL)
-	guarded.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		if err := checkPluginHTTPURL(next.URL, req.AllowInsecureHTTP); err != nil {
-			return err
+	if req.NoRedirect {
+		guarded.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
 		}
-		if originKey(next.URL) != origOrigin {
-			next.Header.Del("Authorization")
-			next.Header.Del("Cookie")
+	} else {
+		guarded.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if err := checkPluginHTTPURL(next.URL, req.AllowInsecureHTTP); err != nil {
+				return err
+			}
+			if originKey(next.URL) != origOrigin {
+				next.Header.Del("Authorization")
+				next.Header.Del("Cookie")
+			}
+			if client.CheckRedirect != nil {
+				return client.CheckRedirect(next, via)
+			}
+			if len(via) >= 10 {
+				return errors.New("plugin: stopped after 10 redirects")
+			}
+			return nil
 		}
-		if client.CheckRedirect != nil {
-			return client.CheckRedirect(next, via)
-		}
-		if len(via) >= 10 {
-			return errors.New("plugin: stopped after 10 redirects")
-		}
-		return nil
 	}
 
 	resp, err := guarded.Do(httpReq)

@@ -107,6 +107,39 @@ func TestNoteSectionRenderingRefreshAndOpen(t *testing.T) {
 	}
 }
 
+func TestNoteSectionControlsLeaveOrdinaryRowsUntouched(t *testing.T) {
+	ed := New("before\n\n![[Source#Details]]\n\nafter")
+	options := Options{Width: 800, Theme: ui.LightTheme()}
+	ed.layout(options)
+	if len(ed.rows) != 3 || ed.rows[1].noteSection == nil {
+		t.Fatal("fixture did not produce one section between two paragraphs")
+	}
+	opened := ""
+	ed.openNoteSection = func(ref string) { opened = ref }
+	stale := ed.Revision() + 1
+	ed.rows[0].leafRevision = stale
+	ed.rows[2].leafRevision = stale
+	tester := ui.NewTester(func(c *ui.Context) {
+		ed.noteSectionControls(c, options)
+	}, 800, 700)
+	tester.Frame()
+	if ed.rows[0].leafRevision != stale || ed.rows[2].leafRevision != stale {
+		t.Fatal("chapter controls refreshed ordinary rows")
+	}
+	if err := tester.Click("打开引用章节 Source#Details"); err != nil || opened != "Source#Details" {
+		t.Fatalf("open indexed section: %q %v", opened, err)
+	}
+
+	ed.Engine.ReplaceDocument(ImportMarkdown("plain text"))
+	ed.layout(options)
+	ed.rows[0].leafRevision = ed.Revision() + 1
+	stale = ed.rows[0].leafRevision
+	tester.Frame()
+	if ed.rows[0].leafRevision != stale || tester.HasText("打开引用章节 Source#Details") {
+		t.Fatal("chapter controls accessed rows after the section was removed")
+	}
+}
+
 func TestNoteSectionTypingAndComposition(t *testing.T) {
 	for _, mode := range []string{"typing", "composition"} {
 		t.Run(mode, func(t *testing.T) {

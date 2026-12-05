@@ -71,7 +71,7 @@ func (d *document) reopenPDF() {
 	if !d.isPDF() || d.space == nil || d.rel == "" {
 		return
 	}
-	oldPage := d.pdf.CurrentPage
+	oldPage, oldFrac := d.pdf.Position()
 	oldSidebar := d.pdf.SidebarOpen
 	d.pdf.Close()
 	full, err := resolveFile(d.space, d.rel)
@@ -89,8 +89,8 @@ func (d *document) reopenPDF() {
 	pdfDoc, openErr := pdfdoc.Open(full)
 	d.pdf = editor.NewPDFViewer(pdfDoc, openErr)
 	d.pdf.SidebarOpen = oldSidebar
-	if openErr == nil && oldPage > 0 {
-		d.pdf.GoToPage(oldPage, true)
+	if openErr == nil && (oldPage > 0 || oldFrac > 0) {
+		d.pdf.RestorePosition(oldPage, oldFrac)
 	}
 }
 
@@ -219,7 +219,7 @@ func (a *App) pdfOptionsFor(c *ui.Context, d *document) editor.PDFOptions {
 	}
 	return editor.PDFOptions{
 		Theme:      c.Theme(),
-		Page:       pageStyle(a.paperDark),
+		Page:       a.withMenuAccent(pageStyle(a.paperDark)),
 		Title:      d.title(),
 		Async:      a.win != nil,
 		RevealFile: revealFn,

@@ -5,11 +5,13 @@ import (
 	"image"
 	"math"
 	"math/rand/v2"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -37,7 +39,6 @@ func splitDropColors(t *ui.Theme) (ui.Color, ui.Color) {
 // QuickAsk-style floating creation bar (translucent frosted glass over
 // backdrop blur, luminous rim, soft active pill, inline tags, and <kbd> footer).
 type quickModalPalette struct {
-	backdrop     ui.Color
 	surfaceTop   ui.Color
 	surfaceBot   ui.Color
 	sheenTop     ui.Color
@@ -73,7 +74,6 @@ type quickModalPalette struct {
 func quickModalColors(dark bool) quickModalPalette {
 	if dark {
 		return quickModalPalette{
-			backdrop:     black.Alpha(0.28),
 			surfaceTop:   ui.RGBA(34, 36, 42, 0.78),
 			surfaceBot:   ui.RGBA(24, 26, 31, 0.72),
 			sheenTop:     white.Alpha(0.10),
@@ -107,7 +107,6 @@ func quickModalColors(dark bool) quickModalPalette {
 		}
 	}
 	return quickModalPalette{
-		backdrop:     ui.RGBA(15, 23, 42, 0.06),
 		surfaceTop:   white.Alpha(0.76),
 		surfaceBot:   white.Alpha(0.66),
 		sheenTop:     white.Alpha(0.42),
@@ -222,6 +221,13 @@ func materialGrey(systemDark bool) ui.Color {
 var materialScrim = ui.RGB(66, 66, 66).Alpha(0.3)
 
 func lookOf(t space.Theme, systemDark bool) spaceLook {
+	return lookOfAt(t, systemDark, today())
+}
+
+func lookOfAt(t space.Theme, systemDark bool, at time.Time) spaceLook {
+	if t.IsTimeGradient() {
+		return sunLookOf(t, systemDark, at)
+	}
 	l := spaceLook{Look: t.Look(systemDark), systemDark: systemDark}
 	// Light opaque gradients: intensity 1 is the colors as they are, lower
 	// pulls them toward white. Dark looks already apply intensity in
@@ -245,6 +251,51 @@ func lookOf(t space.Theme, systemDark bool) spaceLook {
 	} else {
 		l.text, l.muted = ui.Hex(space.InkHex(l.Accent)), black.Alpha(0.5)
 		l.accent = ui.Hex(space.ToolbarHex(l.Accent, false))
+	}
+	return l
+}
+
+// sunLookOf builds a 4-stop 180° sky gradient look from the 24-hour Sun Cycle
+// at clock time at, preserving the exact sky stops at default intensity.
+func sunLookOf(t space.Theme, systemDark bool, at time.Time) spaceLook {
+	snap := space.SunAt(at)
+	intensity := max(0, min(1, t.Intensity))
+	noise := max(0, min(1, t.Noise))
+	l := spaceLook{
+		Look: space.Look{
+			Colors:    snap.Stops[:],
+			Accent:    snap.Accent,
+			Dark:      snap.Dark,
+			Intensity: intensity,
+			Noise:     noise,
+		},
+		systemDark: systemDark,
+		stops:      make([]ui.Color, 4),
+	}
+	soften := float32(0)
+	if intensity < 0.78 {
+		soften = float32((0.78 - intensity) / 0.78 * 0.45)
+	}
+	neutral := white
+	if snap.Dark {
+		neutral = ui.Hex("#22232A")
+	}
+	for i, hex := range snap.Stops {
+		col := ui.Hex(hex)
+		if soften > 0 {
+			col = col.Mix(neutral, soften)
+		}
+		l.stops[i] = col
+	}
+	if snap.Dark {
+		l.darkness = 1
+		l.text, l.muted = white.Alpha(0.94), white.Alpha(0.64)
+		l.accent = ui.Hex(space.MidToneHex(snap.Accent)).Mix(white, 0.16)
+	} else {
+		l.darkness = 0
+		l.text = ui.Hex(space.InkHex(snap.Accent))
+		l.muted = l.text.Alpha(0.64)
+		l.accent = ui.Hex(space.ToolbarHex(snap.Accent, false))
 	}
 	return l
 }
@@ -348,6 +399,22 @@ func spaceTheme(base *ui.Theme, l spaceLook) *ui.Theme {
 	return &t
 }
 
+// spaceBarTheme switches the bottom space switcher to dark ink when a dark sky
+// gradient brightens toward a warm peach/gold horizon at the bottom edge.
+func (a *App) spaceBarTheme(t *ui.Theme) *ui.Theme {
+	if a.look.Solid || !t.Dark || len(a.look.stops) < 2 || relLuminance(a.look.stops[len(a.look.stops)-1]) < 0.30 {
+		return t
+	}
+	lt := *ui.LightTheme()
+	lt.Dark = false
+	lt.Font, lt.FontSize, lt.Spacing, lt.ScrollbarWidth, lt.Radius = t.Font, t.FontSize, t.Spacing, t.ScrollbarWidth, t.Radius
+	ink := ui.Hex(space.InkHex(a.look.Accent))
+	lt.Text = ink
+	lt.TextMuted = ink.Alpha(0.64)
+	lt.Accent = ui.Hex(space.ToolbarHex(a.look.Accent, false))
+	return &lt
+}
+
 // mixThemes is the theme f of the way from x to y, color by color.
 func mixThemes(x, y *ui.Theme, f float32) ui.Theme {
 	if f <= 0 {
@@ -396,6 +463,34 @@ func glass(t *ui.Theme) ui.Color {
 
 func tabTrackColor(paper *ui.Theme, look spaceLook) ui.Color {
 	return paper.Surface.Mix(look.opaqueTop(), 0.14)
+}
+
+// accentFill is the one accent of menus, primary buttons, switches and
+// badges: the space's accent, darkened until white text on it reads at
+// WCAG's 4.5:1 (the mid-tone accent of a dark look is too light for it),
+// so every menu highlight and primary button in a space is one color.
+func accentFill(l spaceLook) ui.Color {
+	c := l.accent
+	if c.A == 0 {
+		return ui.Hex("#3B6EC8")
+	}
+	c.A = 255
+	for i := 0; i < 16 && 1.05/(relLuminance(c)+0.05) < 4.5; i++ {
+		c = c.Mix(black, 0.06)
+	}
+	return c
+}
+
+// relLuminance is WCAG's relative luminance of an opaque color, 0 to 1.
+func relLuminance(c ui.Color) float64 {
+	ch := func(v uint8) float64 {
+		s := float64(v) / 255
+		if s <= 0.04045 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*ch(c.R) + 0.7152*ch(c.G) + 0.0722*ch(c.B)
 }
 
 // glassHover is the brighter chrome button fill under the pointer.
@@ -1538,23 +1633,13 @@ func ideaMergeColors(t *ui.Theme, l spaceLook) mergeLook {
 
 // moreMenuLook holds the color tokens for the top-right "More" quick-control
 // popover (quick view tiles, inline page width & zoom controls, and compact
-// document actions). Its frosted surface stays opaque enough over dense page
-// text to avoid bleed-through while keeping Liquid Glass depth.
+// document actions). Its surface, rows and highlight are those of every glass
+// menu (editor.GlassMenuLook); the rest colors its inline controls.
 type moreMenuLook struct {
+	editor.GlassMenuLook
 	dark bool
 
-	glassTint            ui.Color
-	clarity              float32
-	surfaceTop           ui.Color
-	surfaceBot           ui.Color
-	sheenTop, sheenBot   ui.Color
-	rimGrad              ui.LinearGradient
-	shadow               ui.Color
-	text, muted          ui.Color
-	icon, disabled       ui.Color
-	sep, sectionInk      ui.Color
-	accent, onAccent     ui.Color
-	onAccentMuted        ui.Color
+	sectionInk           ui.Color
 	tileBg, tileHover    ui.Color
 	tileBorder           ui.Color
 	tileActiveBg         ui.Color
@@ -1571,46 +1656,15 @@ type moreMenuLook struct {
 	badgeBg, badgeInk    ui.Color
 }
 
-func moreMenuColors(t *ui.Theme, l spaceLook, pg editor.Page) moreMenuLook {
-	face := l.opaqueTop()
-	accent := pg.Marker
-	if accent.A == 0 {
-		accent = t.Accent
-	}
-	onAccent := pg.OnMarker
-	if onAccent.A == 0 {
-		onAccent = white
-	}
+func moreMenuColors(t *ui.Theme, pg editor.Page) moreMenuLook {
+	g := editor.GlassMenuLookOf(t, pg)
+	accent := g.Accent
 	if t.Dark {
-		base := ui.Hex("#20222A").Mix(face.Over(ui.Hex("#23252E")), 0.18)
-		text := ui.Hex("#ECEDF2")
 		activeInk := accent.Mix(white, 0.40)
 		return moreMenuLook{
-			dark:       true,
-			glassTint:  base.Alpha(0.92),
-			clarity:    0.16,
-			surfaceTop: base.Mix(white, 0.04).Alpha(0.94),
-			surfaceBot: base.Mix(black, 0.08).Alpha(0.96),
-			sheenTop:   white.Alpha(0.08),
-			sheenBot:   white.Alpha(0.015),
-			rimGrad: ui.LinearGradient{
-				Angle: 145,
-				Stops: []ui.GradientStop{
-					{Color: white.Alpha(0.28), At: 0},
-					{Color: white.Alpha(0.10), At: 0.48},
-					{Color: white.Alpha(0.18), At: 1},
-				},
-			},
-			shadow:          black.Alpha(0.56),
-			text:            text,
-			muted:           text.Alpha(0.56),
-			icon:            text.Alpha(0.84),
-			disabled:        text.Alpha(0.32),
-			sep:             white.Alpha(0.10),
-			sectionInk:      text.Alpha(0.48),
-			accent:          accent,
-			onAccent:        onAccent,
-			onAccentMuted:   onAccent.Alpha(0.84),
+			GlassMenuLook:   g,
+			dark:            true,
+			sectionInk:      g.Text.Alpha(0.48),
 			tileBg:          white.Alpha(0.065),
 			tileHover:       white.Alpha(0.125),
 			tileBorder:      white.Alpha(0.085),
@@ -1630,35 +1684,10 @@ func moreMenuColors(t *ui.Theme, l spaceLook, pg editor.Page) moreMenuLook {
 			badgeInk:        activeInk,
 		}
 	}
-
-	tintWhite := white.Mix(face, 0.045)
-	ink := ui.Hex("#1A1D24")
 	return moreMenuLook{
-		dark:       false,
-		glassTint:  tintWhite.Alpha(0.92),
-		clarity:    0.12,
-		surfaceTop: white.Alpha(0.96),
-		surfaceBot: tintWhite.Alpha(0.94),
-		sheenTop:   white.Alpha(0.45),
-		sheenBot:   white.Alpha(0.06),
-		rimGrad: ui.LinearGradient{
-			Angle: 145,
-			Stops: []ui.GradientStop{
-				{Color: white.Alpha(0.96), At: 0},
-				{Color: black.Alpha(0.10), At: 0.48},
-				{Color: white.Alpha(0.80), At: 1},
-			},
-		},
-		shadow:          ui.RGBA(15, 23, 42, 0.20),
-		text:            ink,
-		muted:           ink.Alpha(0.54),
-		icon:            ink.Alpha(0.78),
-		disabled:        ink.Alpha(0.32),
-		sep:             black.Alpha(0.08),
-		sectionInk:      ink.Alpha(0.48),
-		accent:          accent,
-		onAccent:        onAccent,
-		onAccentMuted:   onAccent.Alpha(0.86),
+		GlassMenuLook:   g,
+		dark:            false,
+		sectionInk:      g.Text.Alpha(0.48),
 		tileBg:          black.Alpha(0.038),
 		tileHover:       black.Alpha(0.075),
 		tileBorder:      black.Alpha(0.065),
@@ -1670,7 +1699,7 @@ func moreMenuColors(t *ui.Theme, l spaceLook, pg editor.Page) moreMenuLook {
 		trackBorder:     black.Alpha(0.055),
 		segActiveBg:     white.Alpha(0.98),
 		segActiveRim:    black.Alpha(0.08),
-		segActiveInk:    ink,
+		segActiveInk:    g.Text,
 		segActiveShadow: black.Alpha(0.09),
 		segHoverBg:      black.Alpha(0.04),
 		stepperBtnHover: black.Alpha(0.07),
@@ -1679,31 +1708,12 @@ func moreMenuColors(t *ui.Theme, l spaceLook, pg editor.Page) moreMenuLook {
 	}
 }
 
-func paintMoreMenuPanel(p *ui.Painter, r ui.Rect, radius float32, pal moreMenuLook) {
-	p.FillGradient(r, ui.LinearGradient{
-		Angle: 170,
-		Stops: []ui.GradientStop{
-			{Color: pal.surfaceTop, At: 0},
-			{Color: pal.surfaceBot, At: 1},
-		},
-	}, radius)
-	p.FillGradient(r, ui.LinearGradient{
-		Angle: 135,
-		Stops: []ui.GradientStop{
-			{Color: pal.sheenTop, At: 0},
-			{Color: ui.Transparent, At: 0.48},
-			{Color: pal.sheenBot, At: 1},
-		},
-	}, radius)
-}
-
 // settingsLook holds the neutral studio color tokens for the Settings modal,
 // modeled after Skylight's inset white sheet inside a soft gray shell and
 // Brainwave 2.0's borderless hairline rows and tactile icon-tile sidebar.
 type settingsLook struct {
 	dark bool
 
-	backdrop    ui.Color
 	shellBg     ui.Color
 	shellBorder ui.Color
 	shadow      ui.Color
@@ -1779,16 +1789,25 @@ type settingsLook struct {
 	aboutQuote, aboutSign        ui.Color
 }
 
+// modalScrim dims the window behind every dialog (styleModalBackdrop).
+func modalScrim(dark bool) ui.Color {
+	if dark {
+		return black.Alpha(0.56)
+	}
+	return ui.RGBA(20, 19, 17, 0.28)
+}
+
+// settingsColors are the settings' colors; their buttons, switches and
+// accents are every dialog's (App.button), in the space's accent.
 func settingsColors(t *ui.Theme, l spaceLook) settingsLook {
 	navInk := l.text
 	if navInk.A == 0 {
 		navInk = t.Text
 	}
+	accent := accentFill(l)
 	if l.Dark || t.Dark {
-		accent := ui.Hex("#5B8DEF")
 		return settingsLook{
 			dark:              true,
-			backdrop:          black.Alpha(0.56),
 			shellBg:           ui.Hex("#141317"),
 			shellBorder:       white.Alpha(0.12),
 			shadow:            black.Alpha(0.64),
@@ -1821,12 +1840,12 @@ func settingsColors(t *ui.Theme, l spaceLook) settingsLook {
 			linkInk:           ui.Hex("#7CA8FA"),
 			accentSoftBg:      accent.Alpha(0.16),
 			accentSoftRim:     accent.Alpha(0.44),
-			primaryTop:        ui.Hex("#6092F3"),
-			primaryBot:        ui.Hex("#497BE2"),
-			primaryHoverTop:   ui.Hex("#6E9DF6"),
-			primaryHoverBot:   ui.Hex("#5485E8"),
+			primaryTop:        accent.Mix(white, 0.10),
+			primaryBot:        accent,
+			primaryHoverTop:   accent.Mix(white, 0.18),
+			primaryHoverBot:   accent.Mix(white, 0.07),
 			primaryRim:        white.Alpha(0.20),
-			primaryShadow:     ui.RGBA(47, 96, 183, 0.42),
+			primaryShadow:     accent.Mix(black, 0.30).Alpha(0.42),
 			primaryText:       white,
 			btnTop:            ui.Hex("#2B2A32"),
 			btnBot:            ui.Hex("#24232A"),
@@ -1887,10 +1906,8 @@ func settingsColors(t *ui.Theme, l spaceLook) settingsLook {
 		}
 	}
 
-	accent := ui.Hex("#3B6EC8")
 	return settingsLook{
 		dark:              false,
-		backdrop:          ui.RGBA(20, 19, 17, 0.28),
 		shellBg:           ui.Hex("#F5F2EC"),
 		shellBorder:       black.Alpha(0.13),
 		shadow:            ui.RGBA(20, 19, 17, 0.22),
@@ -1923,12 +1940,12 @@ func settingsColors(t *ui.Theme, l spaceLook) settingsLook {
 		linkInk:           ui.Hex("#2E5EB3"),
 		accentSoftBg:      accent.Alpha(0.085),
 		accentSoftRim:     accent.Alpha(0.34),
-		primaryTop:        ui.Hex("#4377D1"),
-		primaryBot:        ui.Hex("#3263BA"),
-		primaryHoverTop:   ui.Hex("#3A6EC7"),
-		primaryHoverBot:   ui.Hex("#2A58AD"),
+		primaryTop:        accent.Mix(white, 0.10),
+		primaryBot:        accent,
+		primaryHoverTop:   accent,
+		primaryHoverBot:   accent.Mix(black, 0.10),
 		primaryRim:        white.Alpha(0.22),
-		primaryShadow:     ui.RGBA(47, 96, 183, 0.30),
+		primaryShadow:     accent.Alpha(0.30),
 		primaryText:       white,
 		btnTop:            white,
 		btnBot:            ui.Hex("#F9F7F3"),
@@ -2013,4 +2030,604 @@ func settingsContentTheme(base *ui.Theme, pal settingsLook) *ui.Theme {
 	cp.Focus = pal.accent.Alpha(0.55)
 	cp.Selection = pal.accent.Alpha(0.22)
 	return &cp
+}
+
+// spaceDeskPalette holds all surface, ink, heatmap, and ActionMorph tokens for
+// the Space Desk home view, derived from the paper theme and the active Space's
+// accent so every Space tints its desk, badges, and ink calendar harmoniously.
+type spaceDeskPalette struct {
+	dark             bool
+	deskBg           ui.Color
+	glassTop         ui.Color
+	glassBot         ui.Color
+	glassSheenTop    ui.Color
+	glassSheenBot    ui.Color
+	cardRimTop       ui.Color
+	cardRimMid       ui.Color
+	cardRimBot       ui.Color
+	cardShadow       ui.Color
+	sheetBg          ui.Color
+	sheetGlassTop    ui.Color
+	sheetGlassBot    ui.Color
+	sheetHoverTop    ui.Color
+	sheetHoverBot    ui.Color
+	sheetBorder      ui.Color
+	sheetBorderHover ui.Color
+	sheetSheen       ui.Color
+	subtleBg         ui.Color
+	subtleBorder     ui.Color
+	ink              ui.Color
+	muted            ui.Color
+	faint            ui.Color
+	line             ui.Color
+	lineStrong       ui.Color
+	accent           ui.Color
+	accentFill       ui.Color
+	accentSoft       ui.Color
+	focusRing        ui.Color
+	successInk       ui.Color
+	barRest          ui.Color
+	barZero          ui.Color
+	heat             [5]ui.Color
+	tipBg            ui.Color
+	tipInk           ui.Color
+	sheetShadow      ui.Color
+	sheetShadowHover ui.Color
+	wbDot            ui.Color
+
+	morphSubmitBg     ui.Color
+	morphSubmitInk    ui.Color
+	morphCardBg       ui.Color
+	morphGlassTop     ui.Color
+	morphGlassBot     ui.Color
+	morphSheenTop     ui.Color
+	morphCardBorder   ui.Color
+	morphCardShadow   ui.Color
+	morphCardAmbient  ui.Color
+	morphFieldBg      ui.Color
+	morphFieldFocusBg ui.Color
+	morphFieldBorder  ui.Color
+	morphTrackBg      ui.Color
+	morphPillBg       ui.Color
+	morphPillShadow   ui.Color
+}
+
+func spaceDeskColors(dark bool, l spaceLook) spaceDeskPalette {
+	rawHex := l.Accent
+	if rawHex == "" {
+		rawHex = "#9E2669"
+	}
+	if dark {
+		acc := ui.Hex(space.MidToneHex(rawHex)).Mix(white, 0.22)
+		accFill := ui.Hex(space.MidToneHex(rawHex)).Mix(white, 0.10)
+		return spaceDeskPalette{
+			dark:          true,
+			deskBg:        ui.Transparent,
+			glassTop:      ui.RGBA(20, 20, 26, 0.30),
+			glassBot:      ui.RGBA(14, 15, 20, 0.42),
+			glassSheenTop: white.Alpha(0.08),
+			glassSheenBot: white.Alpha(0.02),
+			cardRimTop:    white.Alpha(0.18),
+			cardRimMid:    white.Alpha(0.06),
+			cardRimBot:    white.Alpha(0.11),
+			cardShadow:    black.Alpha(0.34),
+
+			sheetBg:          white.Alpha(0.065),
+			sheetGlassTop:    white.Alpha(0.085),
+			sheetGlassBot:    white.Alpha(0.045),
+			sheetHoverTop:    white.Alpha(0.13),
+			sheetHoverBot:    white.Alpha(0.075),
+			sheetBorder:      white.Alpha(0.11),
+			sheetBorderHover: white.Alpha(0.22),
+			sheetSheen:       white.Alpha(0.055),
+			subtleBg:         white.Alpha(0.065),
+			subtleBorder:     white.Alpha(0.10),
+
+			ink:        ui.Hex("#ECEEF2"),
+			muted:      white.Alpha(0.72),
+			faint:      white.Alpha(0.54),
+			line:       white.Alpha(0.09),
+			lineStrong: white.Alpha(0.18),
+			accent:     acc,
+			accentFill: accFill,
+			accentSoft: acc.Alpha(0.18),
+			focusRing:  acc.Alpha(0.22),
+			successInk: ui.Hex("#15181E"),
+			barRest:    white.Alpha(0.76),
+			barZero:    white.Alpha(0.10),
+			heat: [5]ui.Color{
+				white.Alpha(0.07),
+				acc.Alpha(0.24),
+				acc.Alpha(0.48),
+				acc.Alpha(0.74),
+				acc,
+			},
+			tipBg:            ui.RGBA(38, 41, 50, 0.94),
+			tipInk:           ui.Hex("#F3F4F6"),
+			sheetShadow:      black.Alpha(0.24),
+			sheetShadowHover: black.Alpha(0.38),
+			wbDot:            white.Alpha(0.10),
+
+			morphSubmitBg:     ui.Hex("#F1F3F8"),
+			morphSubmitInk:    ui.Hex("#171920"),
+			morphCardBg:       ui.RGBA(34, 36, 44, 0.78),
+			morphGlassTop:     ui.RGBA(38, 41, 50, 0.80),
+			morphGlassBot:     ui.RGBA(26, 28, 35, 0.72),
+			morphSheenTop:     white.Alpha(0.09),
+			morphCardBorder:   white.Alpha(0.16),
+			morphCardShadow:   black.Alpha(0.52),
+			morphCardAmbient:  black.Alpha(0.32),
+			morphFieldBg:      black.Alpha(0.26),
+			morphFieldFocusBg: black.Alpha(0.38),
+			morphFieldBorder:  white.Alpha(0.13),
+			morphTrackBg:      black.Alpha(0.28),
+			morphPillBg:       white.Alpha(0.14),
+			morphPillShadow:   black.Alpha(0.32),
+		}
+	}
+
+	acc := ui.Hex(space.ToolbarHex(rawHex, false))
+	accFill := acc.Mix(ui.Hex(rawHex), 0.35)
+	ink := ui.Hex(space.InkHex(rawHex))
+	if l.text.A > 0 && !l.Dark && l.darkness == 0 {
+		ink = l.text
+	}
+	return spaceDeskPalette{
+		dark:          false,
+		deskBg:        ui.Transparent,
+		glassTop:      white.Alpha(0.48),
+		glassBot:      white.Alpha(0.34),
+		glassSheenTop: white.Alpha(0.30),
+		glassSheenBot: white.Alpha(0.08),
+		cardRimTop:    white.Alpha(0.84),
+		cardRimMid:    white.Alpha(0.36),
+		cardRimBot:    white.Alpha(0.62),
+		cardShadow:    ui.RGBA(20, 16, 30, 0.08),
+
+		sheetBg:          white.Alpha(0.62),
+		sheetGlassTop:    white.Alpha(0.68),
+		sheetGlassBot:    white.Alpha(0.52),
+		sheetHoverTop:    white.Alpha(0.82),
+		sheetHoverBot:    white.Alpha(0.68),
+		sheetBorder:      white.Alpha(0.82),
+		sheetBorderHover: white.Alpha(0.95),
+		sheetSheen:       white.Alpha(0.36),
+		subtleBg:         white.Alpha(0.46),
+		subtleBorder:     white.Alpha(0.64),
+
+		ink:        ink,
+		muted:      ink.Alpha(0.72),
+		faint:      ink.Alpha(0.55),
+		line:       ink.Alpha(0.10),
+		lineStrong: ink.Alpha(0.20),
+		accent:     acc,
+		accentFill: accFill,
+		accentSoft: acc.Alpha(0.12),
+		focusRing:  acc.Alpha(0.16),
+		successInk: white,
+		barRest:    ink.Alpha(0.82),
+		barZero:    ink.Alpha(0.11),
+		heat: [5]ui.Color{
+			white.Alpha(0.46),
+			acc.Alpha(0.20),
+			acc.Alpha(0.42),
+			acc.Alpha(0.68),
+			acc,
+		},
+		tipBg:            ink.Mix(black, 0.25),
+		tipInk:           ui.Hex("#F7F8FA"),
+		sheetShadow:      ui.RGBA(20, 16, 30, 0.06),
+		sheetShadowHover: ui.RGBA(20, 16, 30, 0.11),
+		wbDot:            ink.Alpha(0.13),
+
+		morphSubmitBg:     ink.Mix(black, 0.18),
+		morphSubmitInk:    white,
+		morphCardBg:       white.Alpha(0.78),
+		morphGlassTop:     white.Alpha(0.82),
+		morphGlassBot:     white.Alpha(0.70),
+		morphSheenTop:     white.Alpha(0.42),
+		morphCardBorder:   white.Alpha(0.88),
+		morphCardShadow:   ui.RGBA(20, 16, 30, 0.18),
+		morphCardAmbient:  ui.RGBA(20, 16, 30, 0.07),
+		morphFieldBg:      white.Alpha(0.56),
+		morphFieldFocusBg: white.Alpha(0.78),
+		morphFieldBorder:  ink.Alpha(0.12),
+		morphTrackBg:      ink.Alpha(0.07),
+		morphPillBg:       white.Alpha(0.86),
+		morphPillShadow:   ui.RGBA(18, 16, 26, 0.10),
+	}
+}
+
+func spaceDeskCardRim(pal spaceDeskPalette) ui.LinearGradient {
+	return ui.LinearGradient{
+		Angle: 140,
+		Stops: []ui.GradientStop{
+			{Color: pal.cardRimTop, At: 0},
+			{Color: pal.cardRimMid, At: 0.5},
+			{Color: pal.cardRimBot, At: 1},
+		},
+	}
+}
+
+func paintSpaceDeskGlass(p *ui.Painter, r ui.Rect, radius float32, pal spaceDeskPalette) {
+	p.FillGradient(r, ui.LinearGradient{
+		Angle: 162,
+		Stops: []ui.GradientStop{
+			{Color: pal.glassTop, At: 0},
+			{Color: pal.glassBot, At: 1},
+		},
+	}, radius)
+	p.FillGradient(r, ui.LinearGradient{
+		Angle: 132,
+		Stops: []ui.GradientStop{
+			{Color: pal.glassSheenTop, At: 0},
+			{Color: ui.Transparent, At: 0.46},
+			{Color: pal.glassSheenBot, At: 1},
+		},
+	}, radius)
+}
+
+func paintSpaceDeskSheet(p *ui.Painter, r ui.Rect, radius float32, pal spaceDeskPalette, hovered bool) {
+	top, bot := pal.sheetGlassTop, pal.sheetGlassBot
+	if hovered {
+		top, bot = pal.sheetHoverTop, pal.sheetHoverBot
+	}
+	p.FillGradient(r, ui.LinearGradient{
+		Angle: 165,
+		Stops: []ui.GradientStop{
+			{Color: top, At: 0},
+			{Color: bot, At: 1},
+		},
+	}, radius)
+	if pal.sheetSheen.A > 0 {
+		p.FillGradient(r, ui.LinearGradient{
+			Angle: 135,
+			Stops: []ui.GradientStop{
+				{Color: pal.sheetSheen, At: 0},
+				{Color: ui.Transparent, At: 0.52},
+			},
+		}, radius)
+	}
+}
+
+func paintSpaceDeskPopoverGlass(p *ui.Painter, r ui.Rect, radius float32, pal spaceDeskPalette) {
+	p.FillGradient(r, ui.LinearGradient{
+		Angle: 165,
+		Stops: []ui.GradientStop{
+			{Color: pal.morphGlassTop, At: 0},
+			{Color: pal.morphGlassBot, At: 1},
+		},
+	}, radius)
+	if pal.morphSheenTop.A > 0 {
+		p.FillGradient(r, ui.LinearGradient{
+			Angle: 135,
+			Stops: []ui.GradientStop{
+				{Color: pal.morphSheenTop, At: 0},
+				{Color: ui.Transparent, At: 0.50},
+			},
+		}, radius)
+	}
+}
+
+// --- Space-harmonized @uiarc/badge palette (OKLab / OKLCH) ---
+
+type tagBadgeCacheKey struct {
+	stopCount int
+	stops     [4]ui.Color
+	accent    ui.Color
+	paperBg   ui.Color
+	paperInk  ui.Color
+	dark      bool
+}
+
+type tagBadgeCacheState struct {
+	valid   bool
+	key     tagBadgeCacheKey
+	palette [editor.TagPaletteSize]editor.TagBadge
+}
+
+func makeTagBadgeCacheKey(l spaceLook, paperBg, paperInk ui.Color, dark bool) tagBadgeCacheKey {
+	k := tagBadgeCacheKey{
+		stopCount: min(len(l.stops), 4),
+		accent:    ui.RGB(l.accent.R, l.accent.G, l.accent.B),
+		paperBg:   paperBg,
+		paperInk:  paperInk,
+		dark:      dark,
+	}
+	for i := 0; i < k.stopCount; i++ {
+		s := l.stops[i]
+		k.stops[i] = ui.RGB(s.R, s.G, s.B)
+	}
+	return k
+}
+
+func (a *App) activeLookForBadges(dark bool) spaceLook {
+	if len(a.look.stops) > 0 {
+		return a.look
+	}
+	if a.state != nil {
+		if sp := a.state.ActiveSpace(); sp != nil {
+			return lookOf(space.ThemeOf(sp), dark)
+		}
+	}
+	return lookOf(space.NewTheme(0), dark)
+}
+
+func (a *App) tagBadges(dark bool) [editor.TagPaletteSize]editor.TagBadge {
+	docTh := a.documentTheme(dark)
+	look := a.activeLookForBadges(dark)
+	key := makeTagBadgeCacheKey(look, docTh.Background, docTh.Text, dark)
+	if a.tagBadgeCache.valid && a.tagBadgeCache.key == key {
+		return a.tagBadgeCache.palette
+	}
+	pal := spaceTagBadges(look, docTh.Background, docTh.Text, dark)
+	a.tagBadgeCache = tagBadgeCacheState{valid: true, key: key, palette: pal}
+	return pal
+}
+
+func (a *App) tagBadgeFor(d *document, name string, dark bool) editor.TagBadge {
+	if d != nil && d.space != nil && a.inWindow(d) {
+		docTh := a.documentTheme(dark)
+		pal := spaceTagBadges(lookOf(space.ThemeOf(d.space), dark), docTh.Background, docTh.Text, dark)
+		return pal[wiki.TagSlot(name, editor.TagPaletteSize)]
+	}
+	pal := a.tagBadges(dark)
+	return pal[wiki.TagSlot(name, editor.TagPaletteSize)]
+}
+
+func (a *App) tagBadge(name string, dark bool) editor.TagBadge {
+	pal := a.tagBadges(dark)
+	return pal[wiki.TagSlot(name, editor.TagPaletteSize)]
+}
+
+// spaceTagBadges derives 6 harmonious @uiarc/badge tones anchored to look's
+// color family within a narrow ±40° OKLCH analogous arc (including one soft
+// space-tinted neutral slot), keeping perceptual lightness and chroma close
+// so adjacent badges feel calm and unified while adapting to every space.
+func spaceTagBadges(look spaceLook, paperBg, paperInk ui.Color, dark bool) [editor.TagPaletteSize]editor.TagBadge {
+	anchorRad, maxChroma := spaceAnchorOKLCH(look)
+	// Smoothly scale tone chroma from subtle stone/slate on greyscale spaces
+	// (maxChroma == 0 -> 0.022) up to a refined pastel-mid band (0.108) on
+	// chromatic spaces without discontinuities on the theme wheel.
+	t := min(1.0, max(0.0, maxChroma/0.09))
+	smooth := t * (2 - t)
+	baseChroma := 0.022 + 0.086*smooth
+
+	slots := [editor.TagPaletteSize]struct {
+		degOffset   float64
+		chromaScale float64
+	}{
+		{0, 1.00},
+		{-18, 0.93},
+		{+18, 0.93},
+		{-9, 0.66},
+		{-35, 0.86},
+		{+35, 0.86},
+	}
+
+	var out [editor.TagPaletteSize]editor.TagBadge
+	for i, sl := range slots {
+		hRad := anchorRad + sl.degOffset*(math.Pi/180)
+		c := baseChroma * sl.chromaScale
+		out[i] = buildOKLabBadge(c, hRad, paperBg, paperInk, dark)
+	}
+	return out
+}
+
+func spaceAnchorOKLCH(look spaceLook) (hueRad, maxChroma float64) {
+	var sumCos, sumSin, sumWeight float64
+	var primaryH float64
+	hasPrimary := false
+
+	addSample := func(col ui.Color, weight float64, isPrimary bool) {
+		_, a, b := colorToOKLab(col)
+		c := math.Hypot(a, b)
+		if c > maxChroma {
+			maxChroma = c
+		}
+		if c < 1e-4 {
+			return
+		}
+		h := math.Atan2(b, a)
+		if isPrimary || !hasPrimary {
+			primaryH = h
+			hasPrimary = true
+		}
+		w := weight * c
+		sumCos += w * math.Cos(h)
+		sumSin += w * math.Sin(h)
+		sumWeight += w
+	}
+
+	if look.accent != (ui.Color{}) {
+		addSample(look.accent, 1.25, true)
+	}
+	for i, st := range look.stops {
+		addSample(st, 1.0, i == 0 && !hasPrimary)
+	}
+
+	if !hasPrimary || maxChroma < 0.008 {
+		return 255 * (math.Pi / 180), maxChroma
+	}
+	if sumWeight > 0 && math.Hypot(sumCos, sumSin) >= 0.35*sumWeight {
+		return math.Atan2(sumSin, sumCos), maxChroma
+	}
+	return primaryH, maxChroma
+}
+
+func buildOKLabBadge(chroma, hueRad float64, paperBg, paperInk ui.Color, dark bool) editor.TagBadge {
+	if dark {
+		toneBg := oklchToColor(0.68, chroma*0.96, hueRad)
+		toneText := oklchToColor(0.82, chroma*0.86, hueRad)
+		toneDot := oklchToColor(0.75, chroma*1.08, hueRad)
+		return editor.TagBadge{
+			Fill:      oklabMixColor(paperBg, toneBg, 0.15),
+			HoverFill: oklabMixColor(paperBg, toneBg, 0.23),
+			Text:      oklabMixColor(paperInk, toneText, 0.92),
+			Dot:       toneDot,
+		}
+	}
+	// Light paper: deepen yellow/amber hues slightly (around 90° in OKLCH),
+	// matching @uiarc/badge's amber ink adjustment so every hue passes WCAG AA.
+	deg := math.Mod(hueRad*(180/math.Pi)+360, 360)
+	yellowWeight := 0.0
+	if d := math.Abs(deg - 90); d < 35 {
+		yellowWeight = math.Cos(d * (math.Pi / 70))
+	}
+	toneBg := oklchToColor(0.62, chroma, hueRad)
+	toneText := oklchToColor(0.41-0.035*yellowWeight, chroma*0.95, hueRad)
+	toneDot := oklchToColor(0.51-0.03*yellowWeight, chroma*1.12, hueRad)
+	return editor.TagBadge{
+		Fill:      oklabMixColor(paperBg, toneBg, 0.125),
+		HoverFill: oklabMixColor(paperBg, toneBg, 0.19),
+		Text:      oklabMixColor(paperInk, toneText, 0.85),
+		Dot:       oklabMixColor(paperInk, toneDot, 0.90),
+	}
+}
+
+func srgbChanToLinear(v uint8) float64 {
+	x := float64(v) / 255.0
+	if x <= 0.04045 {
+		return x / 12.92
+	}
+	return math.Pow((x+0.055)/1.055, 2.4)
+}
+
+func linearChanToSRGB(x float64) uint8 {
+	x = min(1, max(0, x))
+	var s float64
+	if x <= 0.0031308 {
+		s = 12.92 * x
+	} else {
+		s = 1.055*math.Pow(x, 1.0/2.4) - 0.055
+	}
+	return uint8(math.Round(min(1, max(0, s)) * 255))
+}
+
+func colorToOKLab(c ui.Color) (L, a, b float64) {
+	r := srgbChanToLinear(c.R)
+	g := srgbChanToLinear(c.G)
+	bl := srgbChanToLinear(c.B)
+	l := math.Cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*bl)
+	m := math.Cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*bl)
+	s := math.Cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*bl)
+	return 0.2104542553*l + 0.7936177850*m - 0.0040720468*s,
+		1.9779984951*l - 2.4285922050*m + 0.4505937099*s,
+		0.0259040371*l + 0.7827717662*m - 0.8086757660*s
+}
+
+func oklabToLinearRGB(L, a, b float64) (r, g, bl float64) {
+	l_ := L + 0.3963377774*a + 0.2158037573*b
+	m_ := L - 0.1055613458*a - 0.0638541728*b
+	s_ := L - 0.0894841775*a - 1.2914855480*b
+	l, m, s := l_*l_*l_, m_*m_*m_, s_*s_*s_
+	return +4.0767416621*l - 3.3077115913*m + 0.2309699292*s,
+		-1.2684380046*l + 2.6097574011*m - 0.3413193965*s,
+		-0.0041960863*l - 0.7034186147*m + 1.7076147010*s
+}
+
+func oklchToColor(L, C, hRad float64) ui.Color {
+	L = min(1, max(0, L))
+	C = max(0, C)
+	cosH, sinH := math.Cos(hRad), math.Sin(hRad)
+	inGamut := func(ch float64) (float64, float64, float64, bool) {
+		r, g, b := oklabToLinearRGB(L, ch*cosH, ch*sinH)
+		const eps = 1e-5
+		ok := r >= -eps && r <= 1+eps && g >= -eps && g <= 1+eps && b >= -eps && b <= 1+eps
+		return r, g, b, ok
+	}
+	if r, g, b, ok := inGamut(C); ok {
+		return ui.RGB(linearChanToSRGB(r), linearChanToSRGB(g), linearChanToSRGB(b))
+	}
+	lo, hi := 0.0, C
+	for range 14 {
+		mid := (lo + hi) * 0.5
+		if _, _, _, ok := inGamut(mid); ok {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	r, g, b, _ := inGamut(lo)
+	return ui.RGB(linearChanToSRGB(r), linearChanToSRGB(g), linearChanToSRGB(b))
+}
+
+func oklabMixColor(from, to ui.Color, t float64) ui.Color {
+	t = min(1, max(0, t))
+	l1, a1, b1 := colorToOKLab(from)
+	l2, a2, b2 := colorToOKLab(to)
+	L := l1 + (l2-l1)*t
+	a := a1 + (a2-a1)*t
+	b := b1 + (b2-b1)*t
+	return oklchToColor(L, math.Hypot(a, b), math.Atan2(b, a))
+}
+
+// sponsorLook holds the foreground palette for the appreciation card modal
+// rendered over the active Space's background.
+type sponsorLook struct {
+	fallbackBg, border   ui.Color
+	pillBg, pillRim      ui.Color
+	pillInk              ui.Color
+	title, body, wave    ui.Color
+	chipBg, chipRim      ui.Color
+	chipInk              ui.Color
+	wechatBg, wechatInk  ui.Color
+	trayRim, trayShadow  ui.Color
+	bracket, scanHint    ui.Color
+	closeInk, closeHover ui.Color
+}
+
+func sponsorColors(t *ui.Theme, l spaceLook) sponsorLook {
+	dark := l.Dark
+	if len(l.stops) < 2 {
+		dark = t.Dark
+	}
+	ink := l.text
+	if ink.A == 0 {
+		ink = t.Text
+	}
+	if dark {
+		return sponsorLook{
+			fallbackBg: ui.Hex("#1F2023"),
+			border:     white.Alpha(0.14),
+			pillBg:     ui.Hex("#F59F5B").Alpha(0.14),
+			pillRim:    ui.Hex("#F7B581").Alpha(0.30),
+			pillInk:    ui.Hex("#F7B581"),
+			title:      white.Alpha(0.95),
+			body:       white.Alpha(0.72),
+			wave:       ui.Hex("#F59F5B").Alpha(0.88),
+			chipBg:     white.Alpha(0.09),
+			chipRim:    white.Alpha(0.16),
+			chipInk:    white.Alpha(0.86),
+			wechatBg:   ui.Hex("#07C160"),
+			wechatInk:  ui.Hex("#3CE088"),
+			trayRim:    white.Alpha(0.18),
+			trayShadow: black.Alpha(0.36),
+			bracket:    ui.Hex("#E5D4B3"),
+			scanHint:   ui.Hex("#59636E"),
+			closeInk:   white.Alpha(0.68),
+			closeHover: white.Alpha(0.10),
+		}
+	}
+	return sponsorLook{
+		fallbackBg: ui.Hex("#F5F2EC"),
+		border:     black.Alpha(0.12),
+		pillBg:     white.Alpha(0.55),
+		pillRim:    ink.Alpha(0.14),
+		pillInk:    ui.Hex("#9E4C16"),
+		title:      ink,
+		body:       ink.Alpha(0.74),
+		wave:       ui.Hex("#EA853B").Alpha(0.88),
+		chipBg:     white.Alpha(0.62),
+		chipRim:    ink.Alpha(0.12),
+		chipInk:    ink.Alpha(0.86),
+		wechatBg:   ui.Hex("#07C160"),
+		wechatInk:  ui.Hex("#068A45"),
+		trayRim:    black.Alpha(0.10),
+		trayShadow: black.Alpha(0.12),
+		bracket:    ui.Hex("#E5D4B3"),
+		scanHint:   ui.Hex("#59636E"),
+		closeInk:   ink.Alpha(0.65),
+		closeHover: black.Alpha(0.07),
+	}
 }

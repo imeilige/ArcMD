@@ -38,13 +38,20 @@ type Extract func(name, content string) (Extracted, error)
 // falls back to reading content via vault.Read and calling Extract.
 type ExtractFile func(name, fullPath string, size int64) (ex Extracted, handled bool, err error)
 
-// Extracted is what the index keeps of a document: its plain text and its
-// page icon, an emoji or "".
+// Extracted is what the index keeps of a document: its plain text, its
+// page icon (an emoji or ""), and optional [start, end) byte intervals for
+// code/math spans excluded from #tag and [[link]] matching.
 type Extracted struct {
 	Text, Icon string
+	CodeSpans  [][2]int
 }
 
 type key struct{ space, path string }
+
+type liveEntry struct {
+	text      string
+	codeSpans [][2]int
+}
 
 type entry struct {
 	file       string
@@ -52,6 +59,7 @@ type entry struct {
 	icon       string
 	links      []string // deduplicated [[link]] targets for O(1) backlink pre-filtering
 	tags       []string // deduplicated #tag names (first-seen casing) for RAM tag aggregation
+	codeSpans  [][2]int // non-prose byte intervals excluded from tag/link matching
 	diskBacked bool     // when true, text lives at (textOff, textLen) in Index.cachePath
 	metaReady  bool     // when true, links and tags were pre-extracted from text
 	textOff    int64
@@ -65,17 +73,24 @@ type entry struct {
 // Index is a snapshot of the documents' text. The zero value is empty.
 type Index struct {
 	entries   map[key]*entry
-	order     []key          // spaces in the order given, then by path
-	overlay   map[key]string // optional live text overrides sharing immutable entries
-	extra     []key          // live keys not present in entries
-	cachePath string         // disk cache file backing entries with diskBacked==true
-	cacheGen  uint64         // header generation matching cachePath
-	totalText int64          // total plain-text bytes across entries
+	order     []key             // spaces in the order given, then by path
+	overlay   map[key]liveEntry // optional live text overrides sharing immutable entries
+	extra     []key             // live keys not present in entries
+	cachePath string            // disk cache file backing entries with diskBacked==true
+	cacheGen  uint64            // header generation matching cachePath
+	totalText int64             // total plain-text bytes across entries
 }
 
-func extractEntryMeta(text string) (links, tags []string) {
+func relevantCodeSpans(text string, spans [][2]int) [][2]int {
+	if len(spans) == 0 || (!strings.Contains(text, "#") && !strings.Contains(text, "[[")) {
+		return nil
+	}
+	return slices.Clone(spans)
+}
+
+func extractEntryMeta(text string, codeSpans [][2]int) (links, tags []string) {
 	if strings.Contains(text, "[[") {
-		raw := wiki.Links(text)
+		raw := wiki.LinksExcluding(text, codeSpans)
 		if len(raw) > 0 {
 			seen := make(map[string]struct{}, len(raw))
 			for _, l := range raw {
@@ -93,7 +108,7 @@ func extractEntryMeta(text string) (links, tags []string) {
 		}
 	}
 	if strings.Contains(text, "#") {
-		tags = wiki.TagNames(text)
+		tags = wiki.TagNamesExcluding(text, codeSpans)
 		for i, tag := range tags {
 			tags[i] = strings.Clone(tag)
 		}
@@ -127,6 +142,26 @@ type rootDoc struct {
 	fullFile string
 	size     int64
 	mod      time.Time
+}
+
+// entryMetadata owns its small strings: an icon sliced from Markdown
+// frontmatter must not keep the entire source file alive after indexing.
+func (d rootDoc) entryMetadata(ex Extracted) *entry {
+	spans := relevantCodeSpans(ex.Text, ex.CodeSpans)
+	links, tags := extractEntryMeta(ex.Text, spans)
+	return &entry{
+		file:      d.fullFile,
+		icon:      strings.Clone(ex.Icon),
+		links:     links,
+		tags:      tags,
+		codeSpans: spans,
+		metaReady: true,
+		textLen:   uint32(len(ex.Text)),
+		size:      d.size,
+		mod:       d.mod,
+		space:     d.k.space,
+		path:      d.k.path,
+	}
 }
 
 func collectRootDocs(roots []Root) []rootDoc {
@@ -276,20 +311,9 @@ func RefreshChangedWithFile(prev *Index, roots []Root, extract Extract, extractF
 			continue
 		}
 		changed = true
-		links, tags := extractEntryMeta(ex.Text)
-		next.entries[d.k] = &entry{
-			file:      d.fullFile,
-			text:      ex.Text,
-			icon:      ex.Icon,
-			links:     links,
-			tags:      tags,
-			metaReady: true,
-			textLen:   uint32(len(ex.Text)),
-			size:      d.size,
-			mod:       d.mod,
-			space:     d.k.space,
-			path:      d.k.path,
-		}
+		e := d.entryMetadata(ex)
+		e.text = strings.Clone(ex.Text)
+		next.entries[d.k] = e
 		next.order = append(next.order, d.k)
 		next.totalText += int64(len(ex.Text))
 	}
@@ -358,9 +382,9 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 	for _, d := range docs {
 		if prev != nil {
 			if old, ok := prev.entries[d.k]; ok && old != nil && old.file == d.fullFile && old.size == d.size && old.mod.Equal(d.mod) && (!old.diskBacked || prevReader != nil) {
-				links, tags := old.links, old.tags
+				links, tags, codeSpans := old.links, old.tags, old.codeSpans
 				if !old.metaReady && !old.diskBacked {
-					links, tags = extractEntryMeta(old.text)
+					links, tags = extractEntryMeta(old.text, codeSpans)
 				}
 				off, n, wErr := cw.writeEntry(old, old.text, prevReader)
 				if wErr != nil {
@@ -373,6 +397,7 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 					icon:      old.icon,
 					links:     links,
 					tags:      tags,
+					codeSpans: codeSpans,
 					metaReady: true,
 					textOff:   off,
 					textLen:   n,
@@ -408,18 +433,7 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 		if !ok {
 			continue
 		}
-		links, tags := extractEntryMeta(ex.Text)
-		e := &entry{
-			file:      d.fullFile,
-			icon:      ex.Icon,
-			links:     links,
-			tags:      tags,
-			metaReady: true,
-			size:      d.size,
-			mod:       d.mod,
-			space:     d.k.space,
-			path:      d.k.path,
-		}
+		e := d.entryMetadata(ex)
 		off, n, wErr := cw.writeEntry(e, ex.Text, nil)
 		if wErr != nil {
 			prevReader.close()
@@ -435,7 +449,9 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 		if spilled {
 			e.diskBacked = true
 		} else {
-			e.text = ex.Text
+			// The budget counts string lengths. A short excerpt can share a
+			// much larger source or builder allocation.
+			e.text = strings.Clone(ex.Text)
 		}
 		next.entries[d.k] = e
 		next.order = append(next.order, d.k)
@@ -501,6 +517,7 @@ type Hit struct {
 // unsaved edits, for a search.
 type Live struct {
 	Space, Path, Text string
+	CodeSpans         [][2]int
 }
 
 // Worth reports whether a query is long enough to search text for: two
@@ -552,7 +569,12 @@ func (ix *Index) Search(query string, live *Live, limit int) []Hit {
 		},
 	)
 	slices.SortStableFunc(hits, func(a, b Hit) int { return b.Count - a.Count })
-	return hits[:min(len(hits), limit)]
+	if len(hits) > limit {
+		// The command bar keeps these results between queries. A subslice
+		// would also retain every discarded document's snippet.
+		return slices.Clone(hits[:limit])
+	}
+	return hits
 }
 
 // SearchMulti finds documents containing all whitespace-separated query terms
@@ -910,7 +932,7 @@ func (ix *Index) eachScan(live *Live, fnStr func(space, path, text string), fnBy
 				continue
 			}
 			if over, ok := ix.overlay[k]; ok {
-				fnStr(e.space, e.path, over)
+				fnStr(e.space, e.path, over.text)
 				continue
 			}
 			if e.diskBacked {
@@ -930,7 +952,7 @@ func (ix *Index) eachScan(live *Live, fnStr func(space, path, text string), fnBy
 				fnStr(k.space, k.path, live.Text)
 				continue
 			}
-			fnStr(k.space, k.path, ix.overlay[k])
+			fnStr(k.space, k.path, ix.overlay[k].text)
 		}
 	}
 	if live != nil && !seenLive {
@@ -950,6 +972,20 @@ func (ix *Index) Icon(space, path string) string {
 	return ""
 }
 
+// Paths visits indexed documents, including documents present only in the live overlay.
+func (ix *Index) Paths(yield func(spaceID, rel string) bool) {
+	if ix == nil {
+		return
+	}
+	for _, keys := range [][]key{ix.order, ix.extra} {
+		for _, k := range keys {
+			if !yield(k.space, k.path) {
+				return
+			}
+		}
+	}
+}
+
 // TextOf returns the indexed plain text of the document at path in space, if present.
 func (ix *Index) TextOf(space, path string) (string, bool) {
 	if ix == nil {
@@ -957,7 +993,7 @@ func (ix *Index) TextOf(space, path string) (string, bool) {
 	}
 	k := key{space, path}
 	if over, ok := ix.overlay[k]; ok {
-		return over, true
+		return over.text, true
 	}
 	e, ok := ix.entries[k]
 	if !ok || e == nil {
@@ -977,17 +1013,53 @@ func (ix *Index) TextOf(space, path string) (string, bool) {
 	return cr.readString(e.textOff, e.textLen)
 }
 
+// TagsOf returns the distinct #tags of the document at path in space, excluding
+// code/math spans, if the document is present in the index or live overlay.
+func (ix *Index) TagsOf(space, path string) ([]string, bool) {
+	if ix == nil {
+		return nil, false
+	}
+	k := key{space, path}
+	if over, ok := ix.overlay[k]; ok {
+		return wiki.TagNamesExcluding(over.text, over.codeSpans), true
+	}
+	e, ok := ix.entries[k]
+	if !ok || e == nil {
+		return nil, false
+	}
+	if e.metaReady {
+		return slices.Clone(e.tags), true
+	}
+	return wiki.TagNamesExcluding(e.text, e.codeSpans), true
+}
+
+// CodeSpansOf returns the non-prose byte intervals for the document at path in
+// space, if tracked.
+func (ix *Index) CodeSpansOf(space, path string) [][2]int {
+	if ix == nil {
+		return nil
+	}
+	k := key{space, path}
+	if over, ok := ix.overlay[k]; ok {
+		return over.codeSpans
+	}
+	if e, ok := ix.entries[k]; ok && e != nil {
+		return e.codeSpans
+	}
+	return nil
+}
+
 // Backlinks are the documents linking to the document named name with a
 // [[name]], but for the one at self (its own space and path). Each hit's
 // snippet is the line of the first link, Match the link in it.
 func (ix *Index) Backlinks(name string, self Live, live *Live) []Hit {
 	var hits []Hit
-	scanText := func(space, path, text string) {
+	scanText := func(space, path, text string, codeSpans [][2]int) {
 		if space == self.Space && path == self.Path || !strings.Contains(text, "[[") {
 			return
 		}
 		count, first, n := 0, -1, 0
-		for _, l := range wiki.Links(text) {
+		for _, l := range wiki.LinksExcluding(text, codeSpans) {
 			if wiki.Same(l.Target, name) {
 				if first < 0 {
 					first, n = utf8.RuneCountInString(text[:l.Start]), utf8.RuneCountInString(text[l.Start:l.End])
@@ -1013,11 +1085,11 @@ func (ix *Index) Backlinks(name string, self Live, live *Live) []Hit {
 			}
 			if live != nil && live.Space == e.space && live.Path == e.path {
 				seenLive = true
-				scanText(e.space, e.path, live.Text)
+				scanText(e.space, e.path, live.Text, live.CodeSpans)
 				continue
 			}
 			if over, ok := ix.overlay[k]; ok {
-				scanText(e.space, e.path, over)
+				scanText(e.space, e.path, over.text, over.codeSpans)
 				continue
 			}
 			if e.space == self.Space && e.path == self.Path {
@@ -1033,23 +1105,24 @@ func (ix *Index) Backlinks(name string, self Live, live *Live) []Hit {
 					cr = openCacheReader(ix.cachePath, ix.cacheGen)
 				}
 				if txt, ok := cr.readString(e.textOff, e.textLen); ok {
-					scanText(e.space, e.path, txt)
+					scanText(e.space, e.path, txt, e.codeSpans)
 				}
 				continue
 			}
-			scanText(e.space, e.path, e.text)
+			scanText(e.space, e.path, e.text, e.codeSpans)
 		}
 		for _, k := range ix.extra {
 			if live != nil && live.Space == k.space && live.Path == k.path {
 				seenLive = true
-				scanText(k.space, k.path, live.Text)
+				scanText(k.space, k.path, live.Text, live.CodeSpans)
 				continue
 			}
-			scanText(k.space, k.path, ix.overlay[k])
+			over := ix.overlay[k]
+			scanText(k.space, k.path, over.text, over.codeSpans)
 		}
 	}
 	if live != nil && !seenLive {
-		scanText(live.Space, live.Path, live.Text)
+		scanText(live.Space, live.Path, live.Text, live.CodeSpans)
 	}
 	return hits
 }
@@ -1063,12 +1136,12 @@ func (ix *Index) Tagged(tag string, live *Live) []Hit {
 		return nil
 	}
 	var hits []Hit
-	scanText := func(space, path, text string) {
+	scanText := func(space, path, text string, codeSpans [][2]int) {
 		if !strings.Contains(text, "#") {
 			return
 		}
 		count, first, n := 0, -1, 0
-		for _, t := range wiki.Tags(text) {
+		for _, t := range wiki.TagsExcluding(text, codeSpans) {
 			name := strings.ToLower(t.Name)
 			if name != tag && !strings.HasPrefix(name, tag+"/") {
 				continue
@@ -1096,11 +1169,11 @@ func (ix *Index) Tagged(tag string, live *Live) []Hit {
 			}
 			if live != nil && live.Space == e.space && live.Path == e.path {
 				seenLive = true
-				scanText(e.space, e.path, live.Text)
+				scanText(e.space, e.path, live.Text, live.CodeSpans)
 				continue
 			}
 			if over, ok := ix.overlay[k]; ok {
-				scanText(e.space, e.path, over)
+				scanText(e.space, e.path, over.text, over.codeSpans)
 				continue
 			}
 			if e.metaReady {
@@ -1113,23 +1186,24 @@ func (ix *Index) Tagged(tag string, live *Live) []Hit {
 					cr = openCacheReader(ix.cachePath, ix.cacheGen)
 				}
 				if txt, ok := cr.readString(e.textOff, e.textLen); ok {
-					scanText(e.space, e.path, txt)
+					scanText(e.space, e.path, txt, e.codeSpans)
 				}
 				continue
 			}
-			scanText(e.space, e.path, e.text)
+			scanText(e.space, e.path, e.text, e.codeSpans)
 		}
 		for _, k := range ix.extra {
 			if live != nil && live.Space == k.space && live.Path == k.path {
 				seenLive = true
-				scanText(k.space, k.path, live.Text)
+				scanText(k.space, k.path, live.Text, live.CodeSpans)
 				continue
 			}
-			scanText(k.space, k.path, ix.overlay[k])
+			over := ix.overlay[k]
+			scanText(k.space, k.path, over.text, over.codeSpans)
 		}
 	}
 	if live != nil && !seenLive {
-		scanText(live.Space, live.Path, live.Text)
+		scanText(live.Space, live.Path, live.Text, live.CodeSpans)
 	}
 	return hits
 }
@@ -1155,11 +1229,11 @@ func (ix *Index) Tags(live *Live) []TagCount {
 			counts[k].Count++
 		}
 	}
-	addText := func(text string) {
+	addText := func(text string, codeSpans [][2]int) {
 		if !strings.Contains(text, "#") {
 			return
 		}
-		addNames(wiki.TagNames(text))
+		addNames(wiki.TagNamesExcluding(text, codeSpans))
 	}
 
 	seenLive := false
@@ -1171,30 +1245,31 @@ func (ix *Index) Tags(live *Live) []TagCount {
 			}
 			if live != nil && live.Space == e.space && live.Path == e.path {
 				seenLive = true
-				addText(live.Text)
+				addText(live.Text, live.CodeSpans)
 				continue
 			}
 			if over, ok := ix.overlay[k]; ok {
-				addText(over)
+				addText(over.text, over.codeSpans)
 				continue
 			}
 			if e.metaReady {
 				addNames(e.tags)
 				continue
 			}
-			addText(e.text)
+			addText(e.text, e.codeSpans)
 		}
 		for _, k := range ix.extra {
 			if live != nil && live.Space == k.space && live.Path == k.path {
 				seenLive = true
-				addText(live.Text)
+				addText(live.Text, live.CodeSpans)
 				continue
 			}
-			addText(ix.overlay[k])
+			over := ix.overlay[k]
+			addText(over.text, over.codeSpans)
 		}
 	}
 	if live != nil && !seenLive {
-		addText(live.Text)
+		addText(live.Text, live.CodeSpans)
 	}
 
 	out := make([]TagCount, 0, len(order))
@@ -1218,7 +1293,7 @@ func (ix *Index) WithLive(live []Live) *Index {
 		return ix
 	}
 	next := &Index{
-		overlay: make(map[key]string, len(live)),
+		overlay: make(map[key]liveEntry, len(live)),
 	}
 	if ix != nil {
 		next.entries = ix.entries
@@ -1240,7 +1315,10 @@ func (ix *Index) WithLive(live []Live) *Index {
 		if !inBase && !inOver {
 			next.extra = append(next.extra, k)
 		}
-		next.overlay[k] = d.Text
+		next.overlay[k] = liveEntry{
+			text:      d.Text,
+			codeSpans: relevantCodeSpans(d.Text, d.CodeSpans),
+		}
 	}
 	return next
 }

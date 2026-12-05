@@ -120,12 +120,27 @@ func TestRandomEditsKeepValidDocument(t *testing.T) {
 		if rng.Intn(3) == 0 {
 			e.SetSelection(a, a)
 		}
-		switch rng.Intn(15) {
+		switch rng.Intn(16) {
+		case 15:
+			leaf := e.LeafAt(a)
+			if leaf.Block.Kind == "paragraph" && leaf.Start < leaf.End {
+				e.SetSelection(leaf.Start, leaf.Start)
+				e.SetKind("heading", 1+rng.Intn(6))
+				e.Enter(false)
+			}
 		case 0, 1, 2:
 			e.Replace(min(e.Anchor, e.Caret), max(e.Anchor, e.Caret), []string{"文", "😀", "a\nb", ""}[rng.Intn(4)])
 		case 3:
 			if rng.Intn(2) == 0 {
 				e.Toggle("bold")
+				if leaf := e.LeafAt(e.Caret); leaf.Block.Kind == "paragraph" && rng.Intn(3) == 0 {
+					e.SetSelection(leaf.End, leaf.End)
+					e.SetKind("heading", 1+rng.Intn(6))
+					e.Enter(false)
+					if e.CurrentStyle().Bold {
+						t.Fatal("new paragraph inherited bold from a heading")
+					}
+				}
 			} else {
 				c, h := TextColors[rng.Intn(len(TextColors))], TextHighlights[rng.Intn(len(TextHighlights))]
 				e.SetTextColor(&c, &h)
@@ -199,6 +214,63 @@ func TestParagraphAutoformatAndSoftBreak(t *testing.T) {
 	e.Replace(e.Caret, e.Caret, "Two")
 	if len(e.Doc.Blocks) != 2 || e.Doc.Blocks[1].Text() != "One\u2028Two" {
 		t.Fatal("soft break")
+	}
+}
+
+func TestEnterAtHeadingStartInFoldedColumnSection(t *testing.T) {
+	cols := Columns()
+	previous := NewBlock("heading", "Previous section")
+	previous.Level, previous.Folded = 4, true
+	heading := NewBlock("heading", "Next section")
+	heading.Level, heading.Folded, heading.Indent = 4, true, 1
+	cols.Children[1].Children = []*Block{previous, heading, NewBlock("paragraph", "Section body")}
+	doc := New()
+	doc.Blocks = []*Block{cols}
+	e := NewEngine(doc)
+	e.FocusBlock(heading.ID)
+	e.Enter(false)
+
+	blocks := e.Doc.Blocks[0].Children[1].Children
+	if len(blocks) != 4 || blocks[1].Kind != "paragraph" || blocks[1].Indent != heading.Indent || !SameBlock(blocks[2], heading) {
+		t.Fatalf("inserting before a nested heading: %+v", blocks)
+	}
+	if e.LeafAt(e.Caret).Block.ID != blocks[1].ID || e.Doc.HiddenBlocks()[blocks[1].ID] != "" {
+		t.Fatal("new paragraph must be visible at the caret")
+	}
+}
+
+func TestEnterFromBoldHeading(t *testing.T) {
+	for _, tc := range []struct {
+		name, tail string
+		tailBold   bool
+	}{
+		{name: "empty paragraph"},
+		{name: "regular suffix", tail: "后半段"},
+		{name: "bold suffix", tail: "后半段", tailBold: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewBlock("heading", "标题")
+			h.Level = 2
+			h.Runs[0].Style.Bold = true
+			if tc.tail != "" {
+				h.Runs = append(h.Runs, Run{Text: tc.tail, Style: Style{Bold: tc.tailBold}})
+			}
+			e := blocks(h)
+			e.SetSelection(2, 2)
+			e.Enter(false)
+			if b := e.Doc.Blocks[1]; b.Kind != "paragraph" || b.Text() != tc.tail || e.CurrentStyle().Bold != tc.tailBold {
+				t.Fatalf("after Enter: block = %+v, typing = %+v", b, e.CurrentStyle())
+			}
+			e.Undo()
+			if len(e.Doc.Blocks) != 1 || e.Caret != 2 || !e.CurrentStyle().Bold {
+				t.Fatal("undo did not restore the bold heading at the split")
+			}
+			e.Redo()
+			e.Replace(e.Caret, e.Caret, "正文")
+			if runs := e.Doc.Blocks[1].Runs; len(runs) != 1 || runs[0].Text != "正文"+tc.tail || runs[0].Style.Bold != tc.tailBold {
+				t.Fatalf("body after redo and typing = %+v", runs)
+			}
+		})
 	}
 }
 

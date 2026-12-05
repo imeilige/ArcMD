@@ -73,6 +73,7 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 		e.UnmarkText()
 		e.clearBlocks()
 		e.pendingLink = linkSpan{}
+		e.pendingToggleID = ""
 		e.markPop = markPopover{}
 		at := e.inlineMathSourceIndex(ev.X)
 		e.startTextSelection(ev, at)
@@ -114,6 +115,9 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 			}
 			if e.Anchor == e.Caret && len(e.blocks.ids) == 0 && !e.inSideMargin(ev.X, ev.Y) {
 				if at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y}); ok {
+					if e.clickDisplayMath(ev, at) {
+						return false // The normal context menu still owns the click.
+					}
 					e.UnmarkText()
 					e.SetSelection(at, at)
 					e.vertical = false
@@ -143,11 +147,15 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 		}
 		e.blurStage = blurIdle
 		e.pendingLink = linkSpan{}
+		e.pendingToggleID = ""
 		e.UnmarkText()
 		e.clearBlocks()
 		at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y})
 		if !ok {
 			return false
+		}
+		if e.clickDisplayMath(ev, at) {
+			return true
 		}
 		if ev.Mods&ui.Cmd != 0 {
 			if span, ok := e.linkAtPoint(ev.X, ev.Y, false); ok && open != nil && safeLinkURL(span.url) {
@@ -176,6 +184,12 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 			if span, ok := e.linkAtPoint(ev.X, ev.Y, !e.directLinks); ok {
 				e.pendingLink = span
 				e.pendingLinkDown = ui.Point{X: ev.X, Y: ev.Y}
+			}
+		}
+		if e.ReadOnly && e.pendingLink.url == "" && ev.Mods == 0 && ev.Clicks < 2 {
+			if r := e.rowAt(at); r != nil && r.leaf.Block != nil && r.leaf.Block.Kind == "toggle" && e.Doc.CanFold(r.leaf.Block.ID) {
+				e.pendingToggleID = r.leaf.Block.ID
+				e.pendingToggleDown = ui.Point{X: ev.X, Y: ev.Y}
 			}
 		}
 		e.markPop = markPopover{}
@@ -220,9 +234,16 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 		if dx*dx+dy*dy > 9 {
 			e.pendingLink = linkSpan{}
 		}
+		if e.pendingToggleID != "" {
+			tdx, tdy := ev.X-e.pendingToggleDown.X, ev.Y-e.pendingToggleDown.Y
+			if tdx*tdx+tdy*tdy > 9 {
+				e.pendingToggleID = ""
+			}
+		}
 		e.extendSelection(ev.X, min(max(ev.Y, e.Scroll.Y), e.Scroll.Y+e.viewport))
 		if e.Anchor != e.Caret {
 			e.pendingLink = linkSpan{}
+			e.pendingToggleID = ""
 		}
 		return true
 	case ui.InputPointerUp:
@@ -240,6 +261,12 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 						e.openLinkSpan(span)
 					}
 				}
+			}
+		}
+		if id := e.pendingToggleID; id != "" {
+			e.pendingToggleID = ""
+			if e.Anchor == e.Caret {
+				e.toggleFold(id)
 			}
 		}
 		return true
@@ -441,20 +468,21 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 		// Escape with nothing open selects the caret's block, as Notion's.
 		return true
 	}
-	// TextInput supplies the space (or an IME commit). Consume its key here
-	// so MyGo does not also interpret Space/Shift+Space as page scrolling;
-	// in read-only mode, page the viewport instead of refusing a space edit.
+	// The focused text client already prevents Space from scrolling. Leave
+	// the key to native text input so it can type a space or commit an IME
+	// candidate. A read-only page handles the key itself to scroll.
 	if key == ui.KeySpace && mods & ^ui.Shift == 0 {
-		if e.ReadOnly {
-			dy := max(e.viewport-40, e.viewport/2)
-			if mods == ui.Shift {
-				dy = -dy
-			}
-			e.scrollGlide = scrollGlideState{}
-			e.outlineState.jump = outlineJump{}
-			e.Scroll.Y = min(e.outlineState.scrollMax, max(0, e.Scroll.Y+dy))
-			e.readOnlySpace = true
+		if !e.ReadOnly {
+			return false
 		}
+		dy := max(e.viewport-40, e.viewport/2)
+		if mods == ui.Shift {
+			dy = -dy
+		}
+		e.scrollGlide = scrollGlideState{}
+		e.outlineState.jump = outlineJump{}
+		e.Scroll.Y = min(e.outlineState.scrollMax, max(0, e.Scroll.Y+dy))
+		e.readOnlySpace = true
 		return true
 	}
 	if _, composing := e.MarkedRange(); composing {
@@ -608,8 +636,15 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 		e.reveal, e.vertical = true, false
 		return true
 	case ui.KeyEnter:
+		if mods == 0 && !e.ReadOnly && e.mathPreviewID != "" {
+			e.mathPreviewID, e.reveal = "", true
+			return true
+		}
 		e.UnmarkText()
 		e.FlushNoteSection()
+		if p, ok := e.pendingImagePair(); ok && e.Anchor == e.Caret && p.end == e.Caret {
+			e.compileTypedImage(p.end + 1)
+		}
 		e.refused = e.refused || e.ReadOnly
 		if !shift && mods == 0 && !e.ReadOnly {
 			if e.consumeMathFenceEnter() || e.exitInlineMath() || e.cellEnter() {
@@ -665,6 +700,7 @@ func (e *Editor) delete(direction int, word, line bool) {
 		e.refused = true
 		return
 	}
+	e.mathPreviewID = ""
 	if direction < 0 && !word && !line && (e.rollbackSmartInput() || e.deletePair()) {
 		return
 	}

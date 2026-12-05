@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
@@ -61,6 +62,12 @@ type qaState struct {
 	// shown is the panel's width as last drawn, sliding open or closed.
 	shown    float32
 	resizing bool
+	// width is the user's preferred panel width (0 falls back to prefs / qaWidth).
+	width float32
+	// dragging tracks left-edge horizontal drag-to-resize state.
+	dragging   bool
+	dragStartW float32
+	dragDist   float32
 
 	secrets secretStore
 	// key is the API key read from the store, keyRead once it was asked.
@@ -85,10 +92,27 @@ type qaState struct {
 	provider func(agent.Settings) agent.Provider
 	// sync runs questions on the calling goroutine, for tests.
 	sync bool
+
+	// mode switches between full Space Assistant (read+write) and read-only Q&A.
+	mode agent.Mode
+	// selectionDismissed remembers the editor selection dismissed via the UI chip
+	// until the user changes selection.
+	selectionDismissed string
+	// disablePersist disables disk persistence of qa-history (for tests).
+	disablePersist bool
+	// persistMu serializes background conversation history saves and clears.
+	// Stored as a pointer so qaState remains safely copyable in debug/test logs.
+	persistMu *sync.Mutex
+	// deliver overrides main-thread callback dispatch in async tests.
+	deliver func(func())
 }
 
 // qaSession is one space's conversation.
 type qaSession struct {
+	spaceID string
+	// id is the conversation's ID for services that route by it; a new
+	// conversation gets another.
+	id       string
 	history  []agent.Message
 	turns    []*qaTurn
 	cancel   context.CancelFunc
@@ -128,6 +152,9 @@ type qaTurn struct {
 	nextHoverSource int
 	view            qaTurnView
 	stream          qaStream
+	pendingApproval *qaPendingApproval
+	actions         []*qaActionCard
+	actionVer       uint64
 }
 
 // stepsOpen reports whether the agent exploration timeline is expanded.
@@ -218,7 +245,8 @@ func (a *App) qaSession(spaceID string) *qaSession {
 	}
 	s := q.sessions[spaceID]
 	if s == nil {
-		s = &qaSession{list: ui.ListState{FollowEnd: true, FollowAnimation: &ui.Smooth}}
+		s = &qaSession{spaceID: spaceID, list: ui.ListState{FollowEnd: true, FollowAnimation: &ui.Smooth}}
+		a.loadQASession(spaceID, s)
 		q.sessions[spaceID] = s
 	}
 	return s
@@ -572,36 +600,65 @@ func (a *App) ask(spaceID, question string) {
 		return
 	}
 	settings := a.qaSettings()
+	if s.id == "" {
+		s.id = agent.NewSessionID()
+	}
+	settings.Session = s.id
 	var provider agent.Provider = settings.Provider()
 	if a.qa.provider != nil {
 		provider = a.qa.provider(settings)
 	}
 	open := ""
+	activeTitle := ""
 	if a.doc != nil && a.doc.space.ID == spaceID && a.doc.loadErr == nil {
 		open = a.doc.rel
+		activeTitle = vault.Title(a.doc.rel)
 	}
 	name := a.state.Get(spaceID).Name
+	mode := a.qaMode()
+	selection := a.qaSelection()
 	now := a.now
 	s.history = append(s.history, agent.Message{Role: agent.User, Text: question})
 	history := append([]agent.Message(nil), s.history...)
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	deliver := func(f func()) { f() }
-	if !a.qa.sync && a.win != nil {
+	async := false
+	switch {
+	case a.qa.deliver != nil:
+		deliver = a.qa.deliver
+		async = !a.qa.sync
+	case !a.qa.sync && a.win != nil:
 		deliver = func(f func()) { a.win.Update(f) }
+		async = true
 	}
+	bridge := a.newQAActionBridge(spaceID, fs, turn, deliver, async)
 	run := func() {
 		overview, _ := fs.Overview(6000)
+		var tools []agent.Tool
+		if mode == agent.ModeAsk {
+			tools = agent.SpaceTools(fs)
+		} else {
+			tools = agent.AssistantTools(fs, bridge, bridge.approve, bridge.observe)
+		}
 		ag := &agent.Agent{
 			Provider: provider,
-			System:   agent.Prompt(agent.Context{Space: name, Overview: overview, Open: open, Now: now}),
-			Tools:    agent.SpaceTools(fs),
-			Retries:  2,
+			System: agent.AssistantPrompt(agent.AssistantContext{
+				Space:       name,
+				Overview:    overview,
+				Open:        open,
+				ActiveTitle: activeTitle,
+				Selection:   selection,
+				Mode:        mode,
+				Now:         now,
+			}),
+			Tools:   tools,
+			Retries: 2,
 		}
 		added, err := ag.Run(ctx, history, func(e agent.Event) { deliver(func() { turn.apply(e) }) })
 		deliver(func() { a.finishQA(s, turn, added, err) })
 	}
-	if a.qa.sync || a.win == nil {
+	if !async {
 		run()
 		return
 	}
@@ -652,6 +709,11 @@ func (t *qaTurn) apply(e agent.Event) {
 func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error) {
 	s.cancel = nil
 	t.running, t.thinking, t.retrying = false, false, false
+	if t.pendingApproval != nil && !t.pendingApproval.resolved {
+		t.pendingApproval.resolved = true
+		t.pendingApproval.allowed = false
+		t.actionVer++
+	}
 	s.history = append(s.history, added...)
 	if n := len(s.history); n == 0 || s.history[n-1].Role != agent.Assistant || len(s.history[n-1].Calls) > 0 {
 		note := "[The answer was stopped by the user.]"
@@ -669,6 +731,7 @@ func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error
 	case err != nil:
 		t.err = err
 	}
+	a.saveQASession(s.spaceID, s)
 }
 
 // stopQA stops the active space's question.
@@ -686,6 +749,11 @@ func (a *App) stopQA() {
 		t.revealing = false
 		if t.running {
 			t.stopped = true
+		}
+		if t.pendingApproval != nil && !t.pendingApproval.resolved {
+			t.pendingApproval.resolved = true
+			t.pendingApproval.allowed = false
+			t.actionVer++
 		}
 		t.stream.sync(t.answer, a.now)
 	}
@@ -715,7 +783,16 @@ func (a *App) clearQA() {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	a.qa.sessions[sp.ID] = &qaSession{list: ui.ListState{FollowEnd: true, FollowAnimation: &ui.Smooth}}
+	if len(s.turns) > 0 {
+		t := s.turns[len(s.turns)-1]
+		if t.pendingApproval != nil && !t.pendingApproval.resolved {
+			t.pendingApproval.resolved = true
+			t.pendingApproval.allowed = false
+			t.actionVer++
+		}
+	}
+	a.qa.sessions[sp.ID] = &qaSession{spaceID: sp.ID, list: ui.ListState{FollowEnd: true, FollowAnimation: &ui.Smooth}}
+	a.clearQASessionStore(sp.ID)
 	a.qa.focusInput = true
 }
 

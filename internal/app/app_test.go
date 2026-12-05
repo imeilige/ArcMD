@@ -26,6 +26,13 @@ func newTestApp(t testing.TB) (*App, *ui.Tester) {
 	// again (tour_test.go).
 	a.tour = tour{}
 	a.tourSeen()
+	// Keep generic UI tests independent of the host's wall-clock hour and avoid
+	// tiling full-window grain bitmaps in software rasterization on every frame;
+	// Sun Cycle and grain tests inspect New() or enable them explicitly.
+	if sp := a.state.ActiveSpace(); sp != nil && sp.Theme != nil {
+		sp.Theme.TimeGradient = false
+		sp.Theme.Noise = 0
+	}
 	// Tests never reach a model service: listing models fails unless a
 	// test lists them itself.
 	a.qa.listModels = func(agent.Settings) ([]string, error) { return nil, errors.New("offline") }

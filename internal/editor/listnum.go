@@ -21,26 +21,53 @@ func parseListStartInput(raw string) (int, bool) {
 	return n, true
 }
 
-func (e *Editor) numberedMarkerRect(r row) ui.Rect {
-	if r.leaf.Block == nil || r.leaf.Block.Kind != "numbered" || r.layout == nil {
-		return ui.Rect{}
-	}
+func (e *Editor) numberedMarkerLabel(r row) string {
 	indent := r.leaf.Block.Indent
 	if e.mapListNumber > 0 {
 		indent = e.mapListIndent
 	}
-	z := e.zoomFactor()
-	label := listNumber(max(1, r.number), indent) + "."
+	return listNumber(max(1, r.number), indent) + "."
+}
+
+// The marker's right edge and line height are independent of text width.
+// Reject pointer hits outside them before shaping the label.
+func numberedMarkerLine(r row, line ui.Rect, z float32) ui.Rect {
+	return ui.Rect{X: r.x - 2*z, Y: r.y + line.Y, H: max(line.H, 26*z)}
+}
+
+func numberedMarkerBox(line ui.Rect, label string, z float32) ui.Rect {
 	w, _ := ui.ShapeRichText([]ui.Span{{Text: label, Size: 16 * z, Features: "tnum"}}, ui.Font{Size: 16 * z}, 0).Size()
-	line := r.layout.Caret(0)
-	boxW := max(22*z, w+8*z)
-	boxH := max(line.H, 26*z)
-	return ui.Rect{
-		X: r.x - 2*z - boxW,
-		Y: r.y + line.Y,
-		W: boxW,
-		H: boxH,
+	line.W = max(22*z, w+8*z)
+	line.X -= line.W
+	return line
+}
+
+func (e *Editor) numberedMarkerRect(r row) ui.Rect {
+	if r.leaf.Block == nil || r.leaf.Block.Kind != "numbered" || r.layout == nil {
+		return ui.Rect{}
 	}
+	z := e.zoomFactor()
+	return numberedMarkerBox(numberedMarkerLine(r, r.layout.Caret(0), z), e.numberedMarkerLabel(r), z)
+}
+
+func (e *Editor) numberedMarkerHit(r row, x, y float32) ui.Rect {
+	if r.leaf.Block == nil || r.leaf.Block.Kind != "numbered" || r.layout == nil {
+		return ui.Rect{}
+	}
+	dx, dy := e.visualOffset(r)
+	z := e.zoomFactor()
+	if x > r.x-2*z+dx {
+		return ui.Rect{}
+	}
+	line := numberedMarkerLine(r, r.layout.Caret(0), z)
+	if y < line.Y+dy || y > line.Y+dy+line.H {
+		return ui.Rect{}
+	}
+	box := numberedMarkerBox(line, e.numberedMarkerLabel(r), z)
+	if x < box.X+dx || x > box.X+dx+box.W {
+		return ui.Rect{}
+	}
+	return box
 }
 
 func (e *Editor) hoveredNumberedMarker() *row {
@@ -49,17 +76,7 @@ func (e *Editor) hoveredNumberedMarker() *row {
 	}
 	for i := range e.visibleRows(1) {
 		r := *e.indexedRow(i)
-		if r.leaf.Block == nil || r.leaf.Block.Kind != "numbered" {
-			continue
-		}
-		dx, dy := e.visualOffset(r)
-		mr := e.numberedMarkerRect(r)
-		if mr.W <= 0 {
-			continue
-		}
-		mr.X += dx
-		mr.Y += dy
-		if e.pointer.X >= mr.X && e.pointer.X <= mr.X+mr.W && e.pointer.Y >= mr.Y && e.pointer.Y <= mr.Y+mr.H {
+		if e.numberedMarkerHit(r, e.pointer.X, e.pointer.Y).W > 0 {
 			return &r
 		}
 	}
@@ -72,18 +89,9 @@ func (e *Editor) clickNumberedMarker(x, y float32) bool {
 	}
 	for i := range e.visibleRows(1) {
 		r := *e.indexedRow(i)
-		if r.leaf.Block == nil || r.leaf.Block.Kind != "numbered" {
-			continue
-		}
-		dx, dy := e.visualOffset(r)
-		raw := e.numberedMarkerRect(r)
-		if raw.W <= 0 {
-			continue
-		}
-		mr := ui.Rect{X: raw.X + dx, Y: raw.Y + dy, W: raw.W, H: raw.H}
-		if x >= mr.X && x <= mr.X+mr.W && y >= mr.Y && y <= mr.Y+mr.H {
+		if box := e.numberedMarkerHit(r, x, y); box.W > 0 {
 			e.FocusBlock(r.leaf.Block.ID)
-			e.openListNumPopover(r.leaf.Block.ID, r.number, raw, false)
+			e.openListNumPopover(r.leaf.Block.ID, r.number, box, false)
 			return true
 		}
 	}

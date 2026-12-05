@@ -23,12 +23,13 @@ func (e *Engine) SetScript(script string) {
 }
 
 func (e *Engine) SetImageWidth(id string, width float32) {
-	if !(width >= 0 && width <= 10000) {
+	if e.ReadOnly || !(width >= 0 && width <= 10000) {
 		return
 	}
 	e.Edit(func() {
 		if p, i := e.find(id); p != nil && (*p)[i].Kind == "image" {
 			(*p)[i].ImageWidth = width
+			(*p)[i].ImageHeight = 0
 		}
 	})
 }

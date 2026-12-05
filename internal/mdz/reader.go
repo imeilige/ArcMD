@@ -144,15 +144,25 @@ func buildArchive(zr *zip.Reader, src *scopedZipFile) (*Archive, error) {
 		if f.Method != zip.Store && f.Method != zip.Deflate {
 			return nil, fmt.Errorf("%w: entry %q uses unsupported compression method %d", ErrZipInvalid, f.Name, f.Method)
 		}
-		// Reject symlinks and special filesystem nodes (Spec §13.1).
-		mode := f.Mode()
-		if mode&fs.ModeSymlink != 0 || mode&(fs.ModeDevice|fs.ModeNamedPipe|fs.ModeSocket|fs.ModeCharDevice) != 0 {
-			return nil, fmt.Errorf("%w: entry %q is a symlink or special file", ErrPathInvalid, f.Name)
-		}
-
 		// Validate entry path syntax (Spec §5.4).
 		if err := ValidateEntryPath(f.Name, true); err != nil {
 			return nil, err
+		}
+
+		// Skip symlinks and special filesystem nodes (Spec §13.1). Readers must
+		// never follow them, but may skip them and should report them, so one
+		// such entry does not make the rest of the archive unreadable. A skipped
+		// entry is never listed, read, or matched by link resolution, so no path
+		// resolves to or through it. It is also left out of the duplicate and
+		// file/directory conflict checks because it never becomes an entry.
+		mode := f.Mode()
+		if mode&fs.ModeSymlink != 0 {
+			arc.warnings = append(arc.warnings, fmt.Sprintf("skipped symbolic link entry %q", f.Name))
+			continue
+		}
+		if mode&(fs.ModeDevice|fs.ModeNamedPipe|fs.ModeSocket|fs.ModeCharDevice|fs.ModeIrregular) != 0 {
+			arc.warnings = append(arc.warnings, fmt.Sprintf("skipped special file entry %q", f.Name))
+			continue
 		}
 		isDir := strings.HasSuffix(f.Name, "/")
 		trimmed := strings.TrimSuffix(f.Name, "/")

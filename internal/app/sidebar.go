@@ -389,9 +389,25 @@ func (a *App) spaceColumn(c *ui.Context, sp *space.Space, live, header, favShown
 			rh := a.sidebarRowHeight()
 			tree.Children(func() {
 				if err != nil {
-					ui.Text(c, i18n.T("读取文件夹失败。")+err.Error()).TextColor(t.Danger).FontSize(12).Padding(4, 10)
+					card := ui.Column(c.Key("tree-offline")).Margin(4, 2).Padding(10, 10).Gap(6).Radius(10).
+						Background(t.Danger.Alpha(0.1)).Border(1, t.Danger.Alpha(0.28))
+					card.Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Icon(c, iconAlert).FontSize(13).TextColor(t.Danger).Shrink(0)
+							ui.Text(c, i18n.T("无法访问空间文件夹")).FontSize(12).FontWeight(600).TextColor(t.Danger).SingleLine().MinWidth(0)
+						})
+						ui.Text(c, shortPath(sp.Root)).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(sp.Root)
+						ui.Row(c).Gap(6).PaddingTop(2).Children(func() {
+							if a.button(c, "tree-retry", i18n.T("重试"), sbtnSecondary, false).Clicked() {
+								a.refreshSpaceFolder(sp, true)
+							}
+							if a.button(c, "tree-relocate", i18n.T("重新定位…"), sbtnPrimary, false).Clicked() {
+								a.relocateSpaceFolder(sp)
+							}
+						})
+					})
 					if virt != nil {
-						virt.curY += 28
+						virt.curY += 108
 					}
 				}
 				// Cra's sections: 3 DIPs on top, the pinned rows (with the
@@ -940,7 +956,7 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 	t := c.Theme()
 	rh, rad, insetY := a.sidebarRowHeight(), a.sidebarRowRadius(), a.sidebarRowInsetY()
 	fontSize, iconSize := a.sidebarRowFontSize(), a.sidebarRowIconSize()
-	chosen := !n.Dir && a.doc != nil && a.doc.space == sp && a.doc.rel == n.Path
+	chosen := !a.updates.whatsNewOpen && !n.Dir && a.doc != nil && a.doc.space == sp && a.doc.rel == n.Path
 	highlighted := a.rowHighlighted(sp, n.Path, chosen)
 	open := n.Dir && sp.IsExpanded(n.Path)
 	renaming := live && a.renameSpace == sp.ID && a.renaming == n.Path
@@ -1305,10 +1321,10 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 	}
 	a.contextMenu(c, row, func(m *ui.Menu) {
 		if raw := a.rawGroupFor(sp.ID, n.Path); len(raw) > 1 {
-			a.pickedMenu(m, sp, raw)
+			a.pickedMenu(c, m, sp, raw)
 			return
 		}
-		a.nodeMenu(m, sp, n)
+		a.nodeMenu(c, m, sp, n)
 	})
 	if !renaming && a.renaming == "" && !c.FocusTakesText() && !a.modalBlocksSidebarKeys() {
 		if row.Shortcut(ui.Cmd, ui.KeyC) {
@@ -1368,7 +1384,7 @@ func (a *App) renameField(c *ui.Context) {
 
 // nodeMenu is the context menu of a folder's or document's row, as Cra's
 // tab and folder menus.
-func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
+func (a *App) nodeMenu(c *ui.Context, m *ui.Menu, sp *space.Space, n *vault.Node) {
 	pin, pinIcon := i18n.T("置顶"), iconPin
 	if sp.IsPinned(n.Path) {
 		pin, pinIcon = i18n.T("取消置顶"), iconPinOff
@@ -1480,6 +1496,7 @@ func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 		if sp.IsExternal() {
 			a.spacesMenu(m, sp, n.Path)
 			m.Separator()
+			a.copyPathMenuItems(c, m, sp, []string{n.Path})
 			if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 				a.revealIn(sp, n.Path)
 			}
@@ -1518,6 +1535,7 @@ func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 	}
 	a.spacesMenu(m, sp, n.Path)
 	m.Separator()
+	a.copyPathMenuItems(c, m, sp, []string{n.Path})
 	if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 		a.revealInFinder(n.Path)
 	}
@@ -1566,6 +1584,12 @@ func (a *App) listMenu(m *ui.Menu, sp *space.Space) {
 		a.pasteInto(sp, "", "")
 	}
 	m.Separator()
+	if menuItem(m, iconRefresh, i18n.T("刷新文件夹")).Chosen() {
+		a.refreshSpaceFolder(sp, true)
+	}
+	if menuItem(m, iconFolderInput, i18n.T("更换文件夹…")).Chosen() {
+		a.relocateSpaceFolder(sp)
+	}
 	if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 		revealDir(sp.Root)
 	}
@@ -1591,19 +1615,36 @@ func (a *App) spaceEditMenu(m *ui.Menu, sp *space.Space) {
 	perDoc := perDocAssets(sp)
 	label := attachmentModeLabel(sp)
 	attachments := submenuItem(m, iconPaperclip, i18n.T("附件目录"), func(sub *ui.Menu) {
-		if sub.Item(i18n.T("文档旁的 assets（默认）")).Checked(folder == "" && !perDoc).Chosen() {
+		if menuChoiceItem(sub, i18n.T("文档旁的 assets（默认）"), folder == "" && !perDoc).Chosen() {
 			a.setAttachmentsFolder(sp, "")
 		}
-		if sub.Item(i18n.T("文档同名的 .assets")).Checked(perDoc).Chosen() {
+		if menuChoiceItem(sub, i18n.T("文档同名的 .assets"), perDoc).Chosen() {
 			a.setPerDocAssets(sp, true)
 		}
 		sub.Separator()
-		if sub.Item(i18n.T("选择文件夹…")).Chosen() {
+		if menuChoiceItem(sub, i18n.T("选择文件夹…"), false).Chosen() {
 			a.chooseAttachmentsFolder(sp)
 		}
 	})
 	attachments.Subtitle(label)
 	attachments.Disabled(sp.IsExternal())
+	histSub := i18n.T("内置")
+	if sp.ExternalHistory {
+		histSub = i18n.T("外置")
+	}
+	histMenu := submenuItem(m, iconHistory, i18n.T("版本历史位置"), func(sub *ui.Menu) {
+		if menuChoiceItem(sub, i18n.T("空间内 .arcmd/history"), !sp.ExternalHistory).Chosen() {
+			a.setSpaceExternalHistory(sp, false)
+		}
+		if menuChoiceItem(sub, i18n.T("ArcMD 数据目录（不污染文件夹）"), sp.ExternalHistory).Chosen() {
+			a.setSpaceExternalHistory(sp, true)
+		}
+	})
+	histMenu.Subtitle(histSub)
+	histMenu.Disabled(sp.IsExternal())
+	if menuItem(m, iconBroom, i18n.T("清理未引用附件…")).Disabled(sp.IsExternal()).Chosen() {
+		a.openAttachmentCleanup(sp)
+	}
 }
 
 // spaceBar is the foot of the sidebar, as Arc's: the library at the left,
@@ -1611,16 +1652,28 @@ func (a *App) spaceEditMenu(m *ui.Menu, sp *space.Space) {
 // fit), the chosen one bright and the others faint, and + at the right.
 func (a *App) spaceBar(c *ui.Context) {
 	t := c.Theme()
+	barTheme := a.spaceBarTheme(t)
 	active := a.state.ActiveSpace()
 	changed := active != nil && a.spaceBarFor != active.ID
 	if active != nil {
 		a.spaceBarFor = active.ID
 	}
 	draft := a.spaceForm.open && a.spaceForm.id == ""
-	foot := ui.Row(c.Key("spaces")).Height(36).Gap(2).AlignItems(ui.Center)
+	foot := ui.Row(c.Key("spaces")).Height(36).Gap(2).AlignItems(ui.Center).Radius(10)
+	if !a.modalBlocksSidebarKeys() {
+		if foot.FileDragOver() {
+			a.setFileDropOver(fileDropSpaceBar, "", "")
+			foot.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				p.StrokeDashed(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: max(0, r.H-2)}, barTheme.Accent.Alpha(0.75), 10, 1.5)
+			})
+		}
+		if files := foot.DroppedFiles(); len(files) > 0 {
+			a.openDroppedFoldersAsSpaces(files)
+		}
+	}
 	a.tourMark("spaces", foot)
 	foot.Children(func() {
-		if a.libraryFootButton(c).Clicked() {
+		if a.libraryFootButton(c, barTheme).Clicked() {
 			a.toggleLibrary()
 		}
 		list := ui.ScrollHorizontal(c.Key("space-list")).Grow(1).MinWidth(0).Height(34).
@@ -1649,9 +1702,9 @@ func (a *App) spaceBar(c *ui.Context) {
 					}
 					targeted := a.spaceIconDrag(c, b, s, on)
 					if b.Hovered() && !on || targeted {
-						b.Background(hoverFill(t))
+						b.Background(hoverFill(barTheme))
 					}
-					b.Children(func() { a.spaceBarGlyph(c, s.Icon, s.Symbol, s.Name, on, b.Hovered()) })
+					b.Children(func() { a.spaceBarGlyph(c, barTheme, s.Icon, s.Symbol, s.Name, on, b.Hovered()) })
 					a.contextMenu(c, b, func(m *ui.Menu) {
 						a.spaceEditMenu(m, s)
 						m.Separator()
@@ -1664,6 +1717,12 @@ func (a *App) spaceBar(c *ui.Context) {
 								a.clearAndHideExternal()
 							}
 						} else {
+							if menuItem(m, iconRefresh, i18n.T("刷新文件夹")).Chosen() {
+								a.refreshSpaceFolder(s, true)
+							}
+							if menuItem(m, iconFolderInput, i18n.T("更换文件夹…")).Chosen() {
+								a.relocateSpaceFolder(s)
+							}
 							if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 								revealDir(s.Root)
 							}
@@ -1694,14 +1753,23 @@ func (a *App) spaceBar(c *ui.Context) {
 					if changed || a.spaceBarFor != "draft" {
 						d.ScrollIntoView()
 					}
-					d.Children(func() { a.spaceBarGlyph(c, f.icon, f.symbol, f.name, true, false) })
+					d.Children(func() { a.spaceBarGlyph(c, barTheme, f.icon, f.symbol, f.name, true, false) })
 				}
 			})
 		})
 		if draft {
 			a.spaceBarFor = "draft"
 		}
-		if iconButton(c, "add-space", iconPlus, i18n.T("新建空间"), i18n.T("新建空间"), false).Shrink(0).Clicked() {
+		addSpace := iconButtonWithTheme(c, barTheme, "add-space", iconPlus, i18n.T("新建空间"), i18n.T("新建空间"), false).Shrink(0)
+		a.contextMenu(c, addSpace, func(m *ui.Menu) {
+			if menuItem(m, iconPlus, i18n.T("新建空白空间…")).Chosen() {
+				a.newSpaceForm()
+			}
+			if menuItem(m, iconFolderOpen, i18n.T("打开已有文件夹作为空间…")).Chosen() {
+				a.openFolderAsSpace()
+			}
+		})
+		if addSpace.Clicked() {
 			a.newSpaceForm()
 		}
 	})
@@ -1709,8 +1777,7 @@ func (a *App) spaceBar(c *ui.Context) {
 
 // spaceBarGlyph is a space's icon on the bar: in the accent and a little
 // larger when chosen, faint otherwise and brighter under the pointer.
-func (a *App) spaceBarGlyph(c *ui.Context, emoji, symbol, name string, on, hovered bool) {
-	t := c.Theme()
+func (a *App) spaceBarGlyph(c *ui.Context, t *ui.Theme, emoji, symbol, name string, on, hovered bool) {
 	size, color := float32(15), t.Text
 	if on {
 		size, color = 17, t.Accent
@@ -1783,7 +1850,7 @@ var sortNames = map[string]string{"": "手动排序", "name": "按名称", "modi
 func (a *App) sortMenu(m *ui.Menu, sp *space.Space, dir string) {
 	submenuItem(m, iconArrowUpDown, i18n.T("排序方式"), func(sub *ui.Menu) {
 		for _, mode := range space.Sorts {
-			if sub.Item(i18n.T(sortNames[mode])).Checked(sp.SortOf(dir) == mode).Chosen() {
+			if menuChoiceItem(sub, i18n.T(sortNames[mode]), sp.SortOf(dir) == mode).Chosen() {
 				a.setSort(sp, dir, mode)
 			}
 		}

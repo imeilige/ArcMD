@@ -14,9 +14,9 @@ import (
 
 const (
 	cacheMagic          = "ARCMSCH\x01"
-	cacheVersion uint32 = 2
+	cacheVersion uint32 = 3
 	cacheHeadLen        = len(cacheMagic) + 4 + 8 + 4 // magic(8) + ver(4) + gen(8) + count(4)
-	cacheMinRec         = 4*4 + 4 + 4 + 20 + 4        // 4 strs + linksCount + tagsCount + size/mod + textLen
+	cacheMinRec         = 4*4 + 4 + 4 + 4 + 20 + 4    // 4 strs + linksCount + tagsCount + codeSpansCount + size/mod + textLen
 )
 
 // inlineTextBudget caps how many bytes of extracted document text an Index
@@ -264,6 +264,27 @@ func (cw *cacheWriter) writeStrSlice(items []string) error {
 	return nil
 }
 
+func (cw *cacheWriter) writeSpanSlice(spans [][2]int) error {
+	if uint64(len(spans)) > uint64(^uint32(0)) {
+		return errors.New("search: cache spans too large")
+	}
+	if err := cw.writeU32(uint32(len(spans))); err != nil {
+		return err
+	}
+	for _, sp := range spans {
+		if sp[0] < 0 || sp[1] < sp[0] || uint64(sp[1]) > uint64(^uint32(0)) {
+			return errors.New("search: invalid span in cache")
+		}
+		if err := cw.writeU32(uint32(sp[0])); err != nil {
+			return err
+		}
+		if err := cw.writeU32(uint32(sp[1])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // writeEntry writes one entry record and returns the byte offset and length of
 // its text payload inside the cache file. When e.diskBacked is true, text bytes
 // are streamed directly from src without allocating a Go string.
@@ -273,6 +294,9 @@ func (cw *cacheWriter) writeEntry(e *entry, text string, src *cacheReader) (text
 			if err := cw.writeStr(""); err != nil {
 				return 0, 0, err
 			}
+		}
+		if err := cw.writeU32(0); err != nil {
+			return 0, 0, err
 		}
 		if err := cw.writeU32(0); err != nil {
 			return 0, 0, err
@@ -301,12 +325,15 @@ func (cw *cacheWriter) writeEntry(e *entry, text string, src *cacheReader) (text
 	}
 	links, tags := e.links, e.tags
 	if !e.metaReady && !e.diskBacked {
-		links, tags = extractEntryMeta(text)
+		links, tags = extractEntryMeta(text, e.codeSpans)
 	}
 	if err := cw.writeStrSlice(links); err != nil {
 		return 0, 0, err
 	}
 	if err := cw.writeStrSlice(tags); err != nil {
+		return 0, 0, err
+	}
+	if err := cw.writeSpanSlice(e.codeSpans); err != nil {
 		return 0, 0, err
 	}
 	if err := cw.writeU64(uint64(e.size)); err != nil {
@@ -574,6 +601,32 @@ func LoadCache(path string) (*Index, error) {
 		return out, true
 	}
 
+	readSpanSlice := func() ([][2]int, bool) {
+		if !readInto(fixedBuf[:4]) {
+			return nil, false
+		}
+		n := binary.LittleEndian.Uint32(fixedBuf[:4])
+		if n == 0 {
+			return nil, true
+		}
+		if uint64(n)*8 > uint64(size-read) {
+			return nil, false
+		}
+		out := make([][2]int, n)
+		for i := range out {
+			if !readInto(fixedBuf[:8]) {
+				return nil, false
+			}
+			a := binary.LittleEndian.Uint32(fixedBuf[:4])
+			z := binary.LittleEndian.Uint32(fixedBuf[4:8])
+			if z < a {
+				return nil, false
+			}
+			out[i] = [2]int{int(a), int(z)}
+		}
+		return out, true
+	}
+
 	diskMode := size > inlineTextBudget
 	ix := &Index{
 		entries: make(map[key]*entry, count),
@@ -590,8 +643,9 @@ func LoadCache(path string) (*Index, error) {
 		icon, ok4 := readStr()
 		links, ok5 := readStrSlice()
 		tags, ok6 := readStrSlice()
+		codeSpans, ok7 := readSpanSlice()
 		okMeta := readInto(fixedBuf[:20])
-		if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !okMeta {
+		if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 || !okMeta {
 			return nil, errInvalidCache
 		}
 		entrySize := int64(binary.LittleEndian.Uint64(fixedBuf[:8]))
@@ -638,6 +692,7 @@ func LoadCache(path string) (*Index, error) {
 			icon:       icon,
 			links:      links,
 			tags:       tags,
+			codeSpans:  codeSpans,
 			diskBacked: diskMode,
 			metaReady:  true,
 			textOff:    textOff,

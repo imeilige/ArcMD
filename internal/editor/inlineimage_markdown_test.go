@@ -7,7 +7,123 @@ import (
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/egoist/mygo/ui"
 )
+
+func TestTypedMarkdownImage(t *testing.T) {
+	const src = "![示意图](assets/图.png)"
+	for _, tc := range []struct {
+		name, prefix, suffix string
+		finish               func(*ui.Tester)
+	}{
+		{"typed", "", "", func(tt *ui.Tester) { typeKeys(tt, src) }},
+		{"inline", "前😀 ", " 后", func(tt *ui.Tester) { typeKeys(tt, src) }},
+		{"tab", "", "", func(tt *ui.Tester) {
+			typeKeys(tt, strings.TrimSuffix(src, ")"))
+			tt.Key(0, ui.KeyTab)
+		}},
+		{"text-commit", "", "", func(tt *ui.Tester) { tt.Type(src) }},
+		{"input-method", "", "", func(tt *ui.Tester) {
+			typeKeys(tt, "![")
+			tt.Compose("示意图", 3)
+			tt.Type("示意图")
+			typeKeys(tt, "](assets/")
+			tt.Compose("图", 1)
+			tt.Type("图")
+			typeKeys(tt, ".png)")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, tt := newTester(tc.prefix + tc.suffix)
+			focus(e, tt)
+			pos := document.Len(tc.prefix)
+			e.SetSelection(pos, pos)
+			tc.finish(tt)
+			want := tc.prefix + src + tc.suffix
+			if got := strings.TrimSuffix(ExportMarkdown(e.Committed()), "\n"); got != want {
+				t.Fatalf("saved %q, want %q", got, want)
+			}
+			if err := e.Doc.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			for _, doc := range []*document.Document{e.Doc, ImportMarkdown(want)} {
+				b := doc.Blocks[0]
+				if b.Kind == "image" && b.URL == "assets/图.png" && b.Text() == "示意图" {
+					continue
+				}
+				found := false
+				for _, r := range b.Runs {
+					found = found || r.Image.URL == "assets/图.png" && r.Image.Alt == "示意图"
+				}
+				if !found {
+					t.Fatalf("missing image in %+v", b)
+				}
+			}
+		})
+	}
+}
+
+func TestTypedImagePasteURLAndUndo(t *testing.T) {
+	e, tt := newTester("")
+	focus(e, tt)
+	typeKeys(tt, "![](")
+	const url = "https://example.org/a--b.png"
+	tt.SetClipboard(url)
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Type(")")
+	md := "![](" + url + ")"
+	if got := ExportMarkdown(e.Doc); got != md+"\n" {
+		t.Fatalf("pasted URL: %q", got)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if e.Text() != md || hasInlineImageRun(e.Doc.Blocks[0].Runs) {
+		t.Fatalf("undo conversion: %+v", e.Doc.Blocks[0])
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	if got := ExportMarkdown(e.Doc); got != md+"\n" {
+		t.Fatalf("redo conversion: %q", got)
+	}
+}
+
+func TestTypedImageLiterals(t *testing.T) {
+	for _, src := range []string{`\![alt](a.png)`, `!\[alt](a.png)`, "`![alt](a.png)`", "![alt]()", "![alt](javascript:x)"} {
+		e, tt := newTester("")
+		focus(e, tt)
+		typeKeys(tt, src)
+		md := ExportMarkdown(e.Doc)
+		block := ImportMarkdown(md).Blocks[0]
+		if block.Kind == "image" || hasInlineImageRun(block.Runs) || hasInlineImageRun(e.Doc.Blocks[0].Runs) {
+			t.Errorf("%q became an image: %q", src, md)
+		}
+	}
+}
+
+func TestMarkdownHTMLPrefixDoesNotReplaceParsing(t *testing.T) {
+	const source = "<DiV align='center'>\n\nCentered\n\n</dIv>\n\n" +
+		"<IMG\nsrc='icon.png' alt='A &amp; B' />\n\n" +
+		"<PICTURE><IMG src='fallback.png'></pIcTuRe>\n\n" +
+		"<picture-frame><img src='not-a-picture.png'></picture-frame>\n"
+	doc := ImportMarkdown(source)
+	if len(doc.Blocks) != 4 {
+		t.Fatalf("expected 4 blocks, got %d", len(doc.Blocks))
+	}
+	if b := doc.Blocks[0]; b.Kind != "paragraph" || b.Align != "center" {
+		t.Fatalf("mixed-case wrapper lost alignment: %+v", b)
+	}
+	if b := doc.Blocks[1]; b.Kind != "image" || b.URL != "icon.png" || b.Text() != "A & B" {
+		t.Fatalf("multiline image lost attributes or entity decoding: %+v", b)
+	}
+	if b := doc.Blocks[2]; b.Kind != "image" || b.URL != "fallback.png" {
+		t.Fatalf("mixed-case picture lost its image: %+v", b)
+	}
+	if b := doc.Blocks[3]; b.Kind != "paragraph" || len(b.Runs) != 3 ||
+		b.Runs[0].Text != "<picture-frame>" || b.Runs[1].Image.URL != "not-a-picture.png" || b.Runs[2].Text != "</picture-frame>" {
+		t.Fatalf("similarly named custom tag was treated as a picture: %+v", b)
+	}
+	if got := ExportMarkdown(doc); got != source {
+		t.Fatalf("unedited HTML source changed: %q", got)
+	}
+}
 
 func TestIssue94InlineAndHTMLImageImportExport(t *testing.T) {
 	// 1. Floated / aligned image followed by a paragraph (with and without blank line).

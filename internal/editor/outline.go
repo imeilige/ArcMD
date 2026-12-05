@@ -248,10 +248,11 @@ func (e *Editor) outlineReserve(c *ui.Context, o Options) float32 {
 
 func (e *Editor) findBoxRight() float32 {
 	s := &e.outlineState
-	if !s.right || s.mode == outlineOff {
-		return 16
+	right := float32(16) + e.minimap.room
+	if s.right && s.mode != outlineOff {
+		right = max(right+s.room, 52)
 	}
-	return max(16+s.room, 52)
+	return right
 }
 
 // outlineRoom is the room the outline takes now. Only the reader opening
@@ -606,7 +607,7 @@ func (e *Editor) outlineList(c *ui.Context) {
 				}
 				color, weight := t.Text.Alpha(.72), 400
 				if on {
-					color, weight = t.Accent, e.headingWeight()
+					color, weight = t.Accent, e.page.HeadingFontWeight()
 				}
 				row.Children(func() {
 					if on {

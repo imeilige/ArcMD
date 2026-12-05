@@ -32,11 +32,11 @@ func TestMygoArgs(t *testing.T) {
 	if _, err := mygoArgs("", nil); err == nil {
 		t.Fatal("empty version accepted")
 	}
-	got, err := mygoArgs("v0.10.0", []string{"-v"})
+	got, err := mygoArgs("v0.11.1", []string{"-v"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"run", "github.com/egoist/mygo/cmd/mygo@v0.10.0", "dev", "-v"}
+	want := []string{"run", "github.com/egoist/mygo/cmd/mygo@v0.11.1", "dev", "-v"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("args = %q, want %q", got, want)
 	}

@@ -93,7 +93,7 @@ func readBranch(root, dir, rel string, anc *treeAncestors) ([]*Node, error) {
 	for _, e := range entries {
 		name := e.Name()
 		p := path.Join(rel, name)
-		isSymlink := e.Type()&fs.ModeSymlink != 0
+		isSymlink := isLinkMode(e.Type())
 		isDir := e.IsDir()
 		var linkInfo os.FileInfo
 		if isSymlink {
@@ -101,10 +101,11 @@ func readBranch(root, dir, rel string, anc *treeAncestors) ([]*Node, error) {
 				continue
 			}
 			fi, err := os.Stat(filepath.Join(dir, name))
-			if err == nil {
-				linkInfo = fi
-				isDir = fi.IsDir()
+			if err != nil {
+				continue
 			}
+			linkInfo = fi
+			isDir = fi.IsDir()
 		}
 		switch {
 		case isDir:
@@ -134,6 +135,9 @@ func readBranch(root, dir, rel string, anc *treeAncestors) ([]*Node, error) {
 			}
 			dirs = append(dirs, n)
 		case !strings.HasPrefix(name, ".") && IsDocument(name):
+			if isSymlink && (linkInfo == nil || !linkInfo.Mode().IsRegular()) {
+				continue
+			}
 			n := &Node{Name: name, Path: p}
 			if isSymlink {
 				if linkInfo != nil {

@@ -56,7 +56,12 @@ func (a *App) startPDF(printing bool) {
 		d.sourcePreviewEd.FlushNoteSection()
 	}
 	d.flushSourcePreviewEdits(false)
-	root, rel, err := fileLocation(d.space, d.rel)
+	root, outDir, source, err := exportSourceDoc(d)
+	if err != nil {
+		a.notify("导出 PDF 失败。%v", err)
+		return
+	}
+	_, rel, err := fileLocation(source.space, source.rel)
 	if err != nil {
 		a.notify("导出 PDF 失败。%v", err)
 		return
@@ -81,8 +86,7 @@ func (a *App) startPDF(printing bool) {
 	}
 	w := pdf.NewWriter(file, d.title())
 	editor.RegisterMathPDFFonts(w)
-	source := &document{space: d.space, rel: d.rel}
-	a.pdfExport = &pdfExport{source: source, outputRoot: root, outputDir: path.Dir(rel), title: d.title(),
+	a.pdfExport = &pdfExport{source: source, outputRoot: root, outputDir: outDir, title: d.title(),
 		ed: editor.FromDocument(d.committedForRead()), file: file, writer: w,
 		open: true, printing: printing, next: a.now.Add(time.Millisecond)}
 }
@@ -112,7 +116,7 @@ func (a *App) pdfExportView(c *ui.Context) {
 		return
 	}
 	if job.open {
-		ui.Modal(c.Key("pdf-export"), &job.open, func() {
+		a.spaceModal(c, "pdf-export", &job.open, func(*ui.Theme) {
 			ui.Column(c).Width(300).Gap(12).Children(func() {
 				ui.Text(c, i18n.T("正在导出 PDF")).FontSize(18).FontWeight(600)
 				ui.Text(c, job.title).SingleLine().MinWidth(0).TextColor(c.Theme().TextMuted)
@@ -121,7 +125,7 @@ func (a *App) pdfExportView(c *ui.Context) {
 					status = fmt.Sprintf(i18n.T("已完成 %d / %d 页"), job.page, len(job.tops))
 				}
 				ui.Text(c, status).Label(i18n.T("导出进度"))
-				if ui.Button(c.Key("cancel-pdf"), i18n.T("取消导出")).Clicked() {
+				if a.button(c, "cancel-pdf", i18n.T("取消导出"), sbtnSecondary, false).Clicked() {
 					job.open = false
 				}
 			})

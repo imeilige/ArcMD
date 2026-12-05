@@ -31,6 +31,7 @@ const (
 	fileDropWindow
 	fileDropSidebar
 	fileDropFolder
+	fileDropSpaceBar
 )
 
 type fileDropState struct {
@@ -512,6 +513,28 @@ func (a *App) fileDropOverlayView(c *ui.Context) {
 						ui.Text(c, fmt.Sprintf(i18n.T("导入到「%s」"), name)).
 							FontSize(12.5).FontWeight(600).TextColor(cols.title).SingleLine()
 						ui.Text(c, sidebarHint).
+							FontSize(11).TextColor(cols.muted).SingleLine()
+					})
+				})
+			})
+		case fileDropSpaceBar:
+			root.Children(func() {
+				pill := ui.Row(c.Key("file-drop-spacebar-pill")).Absolute().Left(10).Bottom(48).Width(sidebarWidth-20).
+					Padding(10, 12).Radius(12).Gap(10).AlignItems(ui.Center).
+					Background(cols.fill).
+					Shadow(0, 8, 22, 0, scaleAlpha(cols.shadow, v)).
+					Opacity(v).Translate(0, 8*(1-v))
+				pill.Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Stroke(r, scaleAlpha(cols.rim, v), 12, 1)
+					inset := ui.Rect{X: r.X + 2.5, Y: r.Y + 2.5, W: max(0, r.W-5), H: max(0, r.H-5)}
+					p.StrokeDashed(inset, t.Accent.Alpha((0.55+0.25*breathe)*v), 10, 1.25)
+				})
+				pill.Children(func() {
+					ui.Icon(c, iconFolderOpen).FontSize(18).TextColor(t.Accent).Shrink(0)
+					ui.Column(c.Key("file-drop-spacebar-text")).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, i18n.T("打开文件夹作为空间")).
+							FontSize(12.5).FontWeight(600).TextColor(cols.title).SingleLine()
+						ui.Text(c, i18n.T("就地使用，不拷贝文件")).
 							FontSize(11).TextColor(cols.muted).SingleLine()
 					})
 				})

@@ -74,8 +74,12 @@ func (a *App) renameTag(from, to string) {
 			continue
 		}
 		if d.ed.ReadOnly {
-			if strings.Contains(strings.ToLower(d.plainText()), "#"+strings.ToLower(from)) {
-				skipped++
+			text, spans := d.plainTextAndCodeSpans()
+			for _, tn := range wiki.TagNamesExcluding(text, spans) {
+				if strings.EqualFold(tn, from) || (len(tn) > len(from) && strings.EqualFold(tn[:len(from)], from) && tn[len(from)] == '/') {
+					skipped++
+					break
+				}
 			}
 			continue
 		}
@@ -121,7 +125,7 @@ func (a *App) renameTag(from, to string) {
 		if err != nil || (!vault.IsWhiteboard(p.rel) && !strings.Contains(strings.ToLower(before), "#"+strings.ToLower(from))) {
 			continue
 		}
-		d := openDocument(sp, p.rel, before, false)
+		d := a.openDoc(sp, p.rel, before, false)
 		if d.loadErr != nil {
 			continue
 		}
@@ -167,8 +171,7 @@ func (a *App) tagRenameView(c *ui.Context) {
 	if !r.open {
 		return
 	}
-	t := c.Theme()
-	ui.Modal(c.Key("tag-rename"), &r.open, func() {
+	a.spaceModal(c, "tag-rename", &r.open, func(t *ui.Theme) {
 		ui.Column(c.Key("tag-rename-body")).Width(380).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("重命名标签 #")+r.from).FontSize(16).FontWeight(600)
 			ui.Text(c, fmt.Sprintf(i18n.T("%d 篇文档使用这个标签；其下的标签（#%s/…）一起改名。代码中的不变。"), a.tagCount(r.from), r.from)).
@@ -197,10 +200,10 @@ func (a *App) tagRenameView(c *ui.Context) {
 				submit()
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c.Key("tag-rename-cancel"), i18n.T("取消")).Clicked() {
+				if a.button(c, "tag-rename-cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
 					r.open = false
 				}
-				if ui.PrimaryButton(c.Key("tag-rename-go"), i18n.T("重命名")).Disabled(!valid).Clicked() {
+				if a.button(c, "tag-rename-go", i18n.T("重命名"), sbtnPrimary, !valid).Clicked() {
 					submit()
 				}
 			})

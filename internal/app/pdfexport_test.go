@@ -60,6 +60,33 @@ func TestExternalMarkdownPDFExport(t *testing.T) {
 	}
 }
 
+func TestExternalMarkdownPDFExportSnapshotsSpace(t *testing.T) {
+	a, tt := newTestApp(t)
+	body := "# External\n\n" + strings.Repeat("Page filler paragraph.\n\n", 80) + "![Second page](figure.png)\n"
+	source := externalFile(t, "Report.md", body)
+	dir := filepath.Dir(source)
+	img := makeBookSnapshotPNG(t, 48, 24, color.RGBA{R: 255, A: 255}, color.RGBA{G: 255, A: 255}, color.RGBA{B: 255, A: 255})
+	if err := os.WriteFile(filepath.Join(dir, "figure.png"), img, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !a.openSystemFile(source) {
+		t.Fatal("failed to open external file")
+	}
+	tt.Frame()
+	a.exportPDF()
+	// Simulate the external space mapping changing while export runs across frames.
+	clear(a.doc.space.ExternalFiles)
+	finishTestPDF(t, a, tt)
+
+	data, err := os.ReadFile(filepath.Join(dir, "Report.pdf"))
+	if err != nil {
+		t.Fatalf("expected Report.pdf: %v", err)
+	}
+	if !bytes.Contains(data, []byte("/Subtype /Image")) {
+		t.Fatal("later-page image failed to resolve after external space mutated mid-export")
+	}
+}
+
 func TestPDFCancelCleansPartialOutput(t *testing.T) {
 	a, tt := newTestApp(t)
 	if err := writeNative(root(a), "Long.arcmd", "# Long\n\n"+strings.Repeat("Long paragraph for export.\n\n", 200)); err != nil {

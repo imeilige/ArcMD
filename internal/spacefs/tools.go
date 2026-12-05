@@ -451,7 +451,7 @@ func (f *FS) Links(rel string) (string, error) {
 	b.WriteString("Links from this document:\n")
 	seen := map[string]bool{}
 	out := 0
-	for _, l := range wiki.Links(text) {
+	for _, l := range wiki.MarkdownLinks(text) {
 		key := strings.ToLower(l.Target)
 		if seen[key] {
 			continue
@@ -478,9 +478,11 @@ func (f *FS) Links(rel string) (string, error) {
 		if err != nil {
 			continue
 		}
-		for i, l := range q.Lines {
-			if wiki.LinksTo(l, name) {
-				fmt.Fprintf(&b, "  %s:%d:%s\n", d.Path, i+1, clip(l, regexp.MustCompile(regexp.QuoteMeta("[["))))
+		qText := strings.Join(q.Lines, "\n")
+		for _, l := range wiki.MarkdownLinks(qText) {
+			if wiki.Same(l.Target, name) {
+				lineIdx := strings.Count(qText[:l.Start], "\n")
+				fmt.Fprintf(&b, "  %s:%d:%s\n", d.Path, lineIdx+1, clip(q.Lines[lineIdx], regexp.MustCompile(regexp.QuoteMeta("[["))))
 				in++
 				break
 			}
@@ -489,7 +491,7 @@ func (f *FS) Links(rel string) (string, error) {
 	if in == 0 {
 		b.WriteString("  (none)\n")
 	}
-	tags := wiki.TagNames(text)
+	tags := wiki.MarkdownTagNames(text)
 	b.WriteString("Tags: ")
 	if len(tags) == 0 {
 		b.WriteString("(none)")

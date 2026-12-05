@@ -644,7 +644,7 @@ func (a *App) applyAttachmentRewrite(sp *space.Space, change attachmentRewrite) 
 	if err != nil {
 		return
 	}
-	if err := history.Record(root, change.rel, change.before, time.Now(), true); err != nil {
+	if err := history.Record(a.historyRoot(sp), change.rel, change.before, time.Now(), true); err != nil {
 		a.notify("更新图片引用失败。%v", err)
 		return
 	}

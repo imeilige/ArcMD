@@ -2,32 +2,23 @@ package app
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
-	uiglass "github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
 const (
 	moreMenuWidth    float32 = 272
 	moreSubMenuWidth float32 = 216
-	morePanelRadius  float32 = 15
-	moreRowRadius    float32 = 8
-	moreRowHeight    float32 = 28
-	// Parent padding (7) + border (1) + visible gap (4) = 12 DIP.
-	moreSubMenuOffset float32 = 12
+	morePanelRadius          = editor.GlassMenuRadius
+	moreRowRadius            = editor.GlassMenuRowRadius
+	moreRowHeight            = editor.GlassMenuRowHeight
+	// Parent padding (6) + border (1) + visible gap (4) = 11 DIP, as the
+	// editor's submenus.
+	moreSubMenuOffset float32 = 11
 )
-
-var moreMenuTransition = ui.ElementTransition{
-	Duration: 115 * time.Millisecond,
-	Position: true,
-	Size:     true,
-	Colors:   true,
-	Enter:    &ui.Motion{Opacity: 0.90, Scale: 0.96, Y: -3},
-}
 
 func moreSubmenuOpenedLeft(at, self ui.Anchor) bool {
 	return at == ui.AnchorTopStart || at == ui.AnchorBottomStart || at == ui.AnchorTopLeft || at == ui.AnchorBottomLeft ||
@@ -38,22 +29,17 @@ func moreSubmenuOpenedBottom(at ui.Anchor) bool {
 	return at == ui.AnchorBottomEnd || at == ui.AnchorBottomStart || at == ui.AnchorBottomLeft || at == ui.AnchorBottomRight
 }
 
-func styleMorePanel(panel ui.Element, width float32, pal moreMenuLook, drawExtra ...func(*ui.Painter, ui.Rect)) {
-	var extra func(*ui.Painter, ui.Rect)
-	if len(drawExtra) > 0 {
-		extra = drawExtra[0]
+// styleMorePanel gives the "⋯" menu and its submenus the surface of every
+// glass menu. A width > 0 fixes the panel to it; a width <= 0 leaves the
+// panel to size itself to its content, which MyGo computes for an AttachTo
+// overlay that has no fixed Width, and only floors it at moreSubMenuWidth.
+func styleMorePanel(panel ui.Element, width float32, t *ui.Theme, pg editor.Page, drawExtra func(*ui.Painter, ui.Rect)) {
+	if width > 0 {
+		panel.Width(width)
+	} else {
+		panel.MinWidth(moreSubMenuWidth)
 	}
-	panel.Width(width).Background(ui.Transparent).NoShadow().Radius(morePanelRadius).Padding(7).Gap(3).
-		Material(uiglass.Glass{Style: uiglass.Regular, Tint: pal.glassTint, Clarity: pal.clarity}).
-		BorderWidth(1).BorderLinearGradient(pal.rimGrad).
-		Shadow(0, 18, 42, -8, pal.shadow).
-		Draw(func(pt *ui.Painter, r ui.Rect) {
-			paintMoreMenuPanel(pt, r, morePanelRadius, pal)
-			if extra != nil {
-				extra(pt, r)
-			}
-		}).
-		Transition(moreMenuTransition)
+	editor.StyleGlassMenuPanel(panel, t, pg, drawExtra)
 }
 
 type moreMenuSubKey struct{}
@@ -110,8 +96,12 @@ func (a *App) moreMenu(c *ui.Context) {
 		return
 	}
 
-	pal := moreMenuColors(t, a.look, a.pageStyle(t.Dark))
+	pg := a.pageStyle(t.Dark)
+	pal := moreMenuColors(t, pg)
 	d := a.doc
+	if a.updates.whatsNewOpen {
+		d = nil
+	}
 	noDoc := d == nil || d.loadErr != nil
 	wb := d != nil && d.isWhiteboard()
 	isPDF := d != nil && d.isPDF()
@@ -128,9 +118,14 @@ func (a *App) moreMenu(c *ui.Context) {
 	canMindMap := !noDoc && !wb && !isPDF && !isBook && !isMDZ && !isDB && !d.source
 	canWidth := a.canAdjustPageWidth(d)
 	canZoom := a.canZoomPage(d)
+	if a.updates.whatsNewOpen {
+		canOutline = true
+		canWidth = true
+		canZoom = true
+	}
 
 	divider := func() {
-		ui.Box(c).Height(1).Margin(1.5, 4).Background(pal.sep).Shrink(0)
+		ui.Box(c).Height(1).Margin(3, 6).Background(pal.Separator).Shrink(0)
 	}
 
 	var (
@@ -150,22 +145,22 @@ func (a *App) moreMenu(c *ui.Context) {
 	}
 
 	actionRow := func(item ui.Element, icon *ui.SVG, label, shortcut string, disabled, submenu bool) (ui.Element, int) {
-		item.Height(moreRowHeight).Padding(0, 9).Radius(moreRowRadius).
+		item.Height(moreRowHeight).Padding(0, 10).Radius(moreRowRadius).
 			AlignItems(ui.Center).Gap(9).Label(label).Disabled(disabled).Shrink(0)
 		if !disabled {
 			item.Cursor(ui.CursorPointer)
 		}
 		rowID := allocID()
 		holdSub := submenu && subState != nil && curLevel == 0 && subState.openRow == rowID
-		fg, ic, mut := pal.text, pal.icon, pal.muted
+		fg, ic, mut := pal.Text, pal.Icon, pal.Muted
 		switch {
 		case disabled:
-			fg, ic, mut = pal.disabled, pal.disabled, pal.disabled
+			fg, ic, mut = pal.Disabled, pal.Disabled, pal.Disabled
 		case curHover.ItemActive(item, rowID, disabled, holdSub):
 			dimmed := holdSub && subState.subHi
-			pillCol := pal.accent
+			pillCol := pal.Accent
 			if dimmed {
-				pillCol = t.SurfaceHover
+				pillCol = pal.Hover
 			}
 			if curPill != nil {
 				curPill.TrackHighlight(item, rowID, pillCol, moreRowRadius)
@@ -173,7 +168,7 @@ func (a *App) moreMenu(c *ui.Context) {
 				item.Background(pillCol)
 			}
 			if !dimmed {
-				fg, ic, mut = pal.onAccent, pal.onAccent, pal.onAccentMuted
+				fg, ic, mut = pal.OnAccent, pal.OnAccent, pal.OnAccentMuted
 			}
 		}
 		item.Children(func() {
@@ -198,8 +193,8 @@ func (a *App) moreMenu(c *ui.Context) {
 		curLevel = 0
 		nextID = 0
 		subState = ui.Local(panel, moreMenuSubKey{}, func() moreMenuSubState { return moreMenuSubState{openRow: -1} })
-		styleMorePanel(panel, moreMenuWidth, pal, func(pt *ui.Painter, r ui.Rect) {
-			mainPill.Paint(pt, r, pal.accent)
+		styleMorePanel(panel, moreMenuWidth, t, pg, func(pt *ui.Painter, r ui.Rect) {
+			mainPill.Paint(pt, r, pal.Accent)
 		})
 		panel.Attach(ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachEdgeMargin(12).Margin(6, 0, 0, 0)
 
@@ -213,18 +208,18 @@ func (a *App) moreMenu(c *ui.Context) {
 				if !disabled {
 					tile.Cursor(ui.CursorPointer)
 				}
-				icCol, txtCol := pal.icon, pal.text.Alpha(0.84)
+				icCol, txtCol := pal.Icon, pal.Text.Alpha(0.84)
 				switch {
 				case disabled:
 					tile.Background(pal.tileBg).Border(1, pal.tileBorder).Opacity(0.42)
-					icCol, txtCol = pal.disabled, pal.disabled
+					icCol, txtCol = pal.Disabled, pal.Disabled
 				case curHover.ItemActive(tile, tileID, disabled, false):
 					if active {
-						tile.Background(pal.tileActiveBg).Border(1, pal.accent)
+						tile.Background(pal.tileActiveBg).Border(1, pal.Accent)
 						icCol, txtCol = pal.tileActiveInk, pal.tileActiveInk
 					} else {
-						tile.Background(pal.tileHover).Border(1, pal.accent.Alpha(0.36))
-						icCol, txtCol = pal.text, pal.text
+						tile.Background(pal.tileHover).Border(1, pal.Accent.Alpha(0.36))
+						icCol, txtCol = pal.Text, pal.Text
 					}
 				case active:
 					tile.Background(pal.tileActiveBg).Border(1, pal.tileActiveRim)
@@ -274,12 +269,12 @@ func (a *App) moreMenu(c *ui.Context) {
 			ui.Row(c).Padding(0, 4).Gap(6).AlignItems(ui.Center).Children(func() {
 				lblCol := pal.sectionInk
 				if !canWidth {
-					lblCol = pal.disabled
+					lblCol = pal.Disabled
 				}
 				ui.Icon(c, iconUnfoldHorizontal).FontSize(12).TextColor(lblCol)
 				ui.Text(c, i18n.T("页面宽度")).FontSize(11.5).FontWeight(500).TextColor(lblCol).Grow(1)
 				if key := a.firstKey("full-width"); key != "" && canWidth {
-					ui.Text(c, key).FontSize(10.5).TextColor(pal.muted.Alpha(0.78)).NoWrap()
+					ui.Text(c, key).FontSize(10.5).TextColor(pal.Muted.Alpha(0.78)).NoWrap()
 				}
 			})
 			m.Group(func(row ui.Element) {
@@ -302,24 +297,24 @@ func (a *App) moreMenu(c *ui.Context) {
 						seg.Tooltip(a.withKey(i18n.T("全宽"), "full-width"))
 					}
 					segActive := curHover.ItemActive(seg, segID, !canWidth, false)
-					txtCol := pal.muted
+					txtCol := pal.Muted
 					switch {
 					case !canWidth:
 						if selected {
 							seg.Background(pal.segActiveBg)
-							txtCol = pal.disabled
+							txtCol = pal.Disabled
 						} else {
-							txtCol = pal.disabled
+							txtCol = pal.Disabled
 						}
 					case selected:
 						seg.Background(pal.segActiveBg).Border(1, pal.segActiveRim).Shadow(0, 1, 3, 0, pal.segActiveShadow)
 						if segActive {
-							seg.Border(1, pal.accent.Alpha(0.65))
+							seg.Border(1, pal.Accent.Alpha(0.65))
 						}
 						txtCol = pal.segActiveInk
 					case segActive:
 						seg.Background(pal.segHoverBg)
-						txtCol = pal.text
+						txtCol = pal.Text
 					}
 					seg.Children(func() {
 						txt := ui.Text(c, lbl).FontSize(12).TextColor(txtCol).SingleLine()
@@ -341,9 +336,9 @@ func (a *App) moreMenu(c *ui.Context) {
 		pct := pageZoomPercent(z)
 		m.Group(func(row ui.Element) {
 			row.Label(i18n.T("页面缩放")).Height(30).Padding(0, 2, 0, 4).Gap(8).AlignItems(ui.Center)
-			lblCol, icCol := pal.text, pal.icon
+			lblCol, icCol := pal.Text, pal.Icon
 			if !canZoom {
-				lblCol, icCol = pal.disabled, pal.disabled
+				lblCol, icCol = pal.Disabled, pal.Disabled
 			}
 			ui.Icon(c, iconZoomIn).FontSize(14).TextColor(icCol).Shrink(0)
 			ui.Text(c, i18n.T("页面缩放")).FontSize(12.5).FontWeight(500).TextColor(lblCol).Grow(1).SingleLine()
@@ -358,13 +353,13 @@ func (a *App) moreMenu(c *ui.Context) {
 					btnID := allocID()
 					btn := m.Item().KeepOpen().Disabled(disabled).Size(25, 22).Radius(5.5).Center().
 						Label(label).Tooltip(tip)
-					ic := pal.icon
+					ic := pal.Icon
 					switch {
 					case disabled:
-						ic = pal.disabled
+						ic = pal.Disabled
 					case curHover.ItemActive(btn, btnID, disabled, false):
 						btn.Background(pal.stepperBtnHover)
-						ic = pal.text
+						ic = pal.Text
 						btn.Cursor(ui.CursorPointer)
 					default:
 						btn.Cursor(ui.CursorPointer)
@@ -386,13 +381,13 @@ func (a *App) moreMenu(c *ui.Context) {
 				resetID := allocID()
 				reset := m.Item().KeepOpen().Disabled(resetDisabled).MinWidth(50).Height(22).PaddingX(6).Radius(5.5).Center().
 					Label(i18n.T("重置为 100%")).Tooltip(a.withKey(i18n.T("重置为 100%"), "zoom-reset"))
-				pctCol := pal.text.Alpha(0.84)
+				pctCol := pal.Text.Alpha(0.84)
 				switch {
 				case !canZoom:
-					pctCol = pal.disabled
+					pctCol = pal.Disabled
 				case modified && curHover.ItemActive(reset, resetID, resetDisabled, false):
-					reset.Background(pal.accent).Cursor(ui.CursorPointer)
-					pctCol = pal.onAccent
+					reset.Background(pal.Accent).Cursor(ui.CursorPointer)
+					pctCol = pal.OnAccent
 				case modified:
 					reset.Background(pal.badgeBg).Cursor(ui.CursorPointer)
 					pctCol = pal.badgeInk
@@ -431,8 +426,8 @@ func (a *App) moreMenu(c *ui.Context) {
 			defer func() {
 				curPill, curHover, curLevel, nextID = savedPill, savedHover, savedLevel, savedNext
 			}()
-			styleMorePanel(subPanel, width, pal, func(pt *ui.Painter, r ui.Rect) {
-				subPill.Paint(pt, r, pal.accent)
+			styleMorePanel(subPanel, width, t, pg, func(pt *ui.Painter, r ui.Rect) {
+				subPill.Paint(pt, r, pal.Accent)
 			})
 			applyMoreSubmenuGap(subPanel)
 			build()
@@ -441,7 +436,7 @@ func (a *App) moreMenu(c *ui.Context) {
 
 		exportTrigger, exportRowID := actionRow(m.SubmenuItem(), iconUpload, i18n.T("导出"), "", noDoc || isPDF || isBook || isMDZ, true)
 		m.Submenu(exportTrigger, func(subPanel ui.Element) {
-			withSubmenuPanel(exportRowID, subPanel, moreSubMenuWidth, func() {
+			withSubmenuPanel(exportRowID, subPanel, 0, func() {
 				switch {
 				case wb:
 					if r, _ := actionRow(m.Item(), iconImage, i18n.T("导出 PNG 图片"), "", noDoc, false); r.Clicked() {
@@ -492,9 +487,12 @@ func (a *App) moreMenu(c *ui.Context) {
 
 		importTrigger, importRowID := actionRow(m.SubmenuItem(), iconDownload, i18n.T("导入数据"), "", sp == nil || sp.IsExternal(), true)
 		m.Submenu(importTrigger, func(subPanel ui.Element) {
-			withSubmenuPanel(importRowID, subPanel, moreSubMenuWidth+24, func() {
+			withSubmenuPanel(importRowID, subPanel, 0, func() {
 				if r, _ := actionRow(m.Item(), iconFolder, i18n.T("导入文件夹…"), "", false, false); r.Clicked() {
 					a.pickAndImportFolder()
+				}
+				if r, _ := actionRow(m.Item(), iconFolderOpen, i18n.T("打开文件夹作为空间…"), "", false, false); r.Clicked() {
+					a.openFolderAsSpace()
 				}
 				divider()
 				if r, _ := actionRow(m.Item(), iconDatabase, i18n.T("从 CSV 导入数据库…"), "", false, false); r.Clicked() {

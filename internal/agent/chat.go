@@ -27,7 +27,15 @@ type ChatCompletions struct {
 	// tools are offered (a 400 otherwise). Other services may refuse the
 	// field, so it is off by default.
 	ReplayReasoning bool
+	// Session is the conversation's ID, sent as x-opencode-session, which
+	// OpenCode requires to route a conversation and reuse its prompt
+	// cache. Empty sends no header.
+	Session string
 }
+
+// UserAgent identifies ArcMD to model services; the program sets its
+// version. Some services refuse generic HTTP-library names.
+var UserAgent = "ArcMD"
 
 type chatMessage struct {
 	Role             string         `json:"role"`
@@ -136,8 +144,12 @@ func (c *ChatCompletions) postStream(ctx context.Context, endpoint string, body 
 	}
 	hr.Header.Set("Content-Type", "application/json")
 	hr.Header.Set("Accept", "text/event-stream")
+	hr.Header.Set("User-Agent", UserAgent)
 	if c.APIKey != "" {
 		hr.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+	if c.Session != "" {
+		hr.Header.Set("x-opencode-session", c.Session)
 	}
 	client := c.Client
 	if client == nil {
@@ -289,6 +301,7 @@ func (c *ChatCompletions) Models(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	hr.Header.Set("Accept", "application/json")
+	hr.Header.Set("User-Agent", UserAgent)
 	if c.APIKey != "" {
 		hr.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}

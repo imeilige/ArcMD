@@ -205,6 +205,7 @@ type arrayVerticalRule struct {
 
 func (f *arrayFormat) columns(widths []float32, size, th float32) (width float32, starts []float32, rules []arrayVerticalRule) {
 	starts = make([]float32, len(widths))
+	var cursor float32
 	for j := 0; j <= len(widths); j++ {
 		var b arrayBoundary
 		if j < len(f.boundaries) {
@@ -224,14 +225,18 @@ func (f *arrayFormat) columns(widths []float32, size, th float32) (width float32
 		case len(widths):
 			before = gap
 		}
-		width += before
+		cursor = max(0, cursor+before)
 		for k := range len(b.rules) {
-			rules = append(rules, arrayVerticalRule{x: width + float32(k)*3*th, dashed: b.rules[k] == ':'})
+			rules = append(rules, arrayVerticalRule{x: cursor + float32(k)*3*th, dashed: b.rules[k] == ':'})
 		}
-		width += arrayRuleBand(len(b.rules), th) + gap - before
+		cursor = max(0, cursor+arrayRuleBand(len(b.rules), th))
+		width = max(width, cursor)
+		cursor = max(0, cursor+gap-before)
+		width = max(width, cursor)
 		if j < len(widths) {
-			starts[j] = width
-			width += widths[j]
+			starts[j] = cursor
+			cursor += widths[j]
+			width = max(width, cursor)
 		}
 	}
 	return width, starts, rules

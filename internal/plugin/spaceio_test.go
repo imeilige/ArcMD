@@ -247,9 +247,19 @@ func TestIsSyncPathInAndCustomAttachmentsDir(t *testing.T) {
 		Name:           "MediaSpace",
 		Root:           root,
 		AttachmentsDir: "Files/Media",
+	}, {
+		ID:   "sp2",
+		Name: "FallbackSpace",
+		Root: root,
 	}}, nil, func(_, _, spRoot, rel string) error {
 		return os.Remove(filepath.Join(spRoot, filepath.FromSlash(rel)))
 	})
+	fs.AttachmentsDir = "attachments"
+
+	spaces := fs.ListSpaces()
+	if len(spaces) != 2 || spaces[0].AttachmentsDir != "Files/Media" || spaces[1].AttachmentsDir != "attachments" {
+		t.Fatalf("ListSpaces AttachmentsDir = %+v", spaces)
+	}
 
 	list, err := fs.ListFiles("sp1")
 	if err != nil || len(list) != 1 || list[0].Path != "Files/Media/demo.mp4" {

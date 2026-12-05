@@ -8,15 +8,20 @@ import (
 )
 
 const (
-	dbMenuPillDuration        = 90 * time.Millisecond
-	dbMenuPillMaxDuration     = 140 * time.Millisecond
+	dbMenuPillDuration        = 80 * time.Millisecond
+	dbMenuPillMaxDuration     = 120 * time.Millisecond
 	dbMenuPillFadeInDuration  = 55 * time.Millisecond
 	dbMenuPillFadeOutDuration = 45 * time.Millisecond
-	dbMenuPillLongDist        = float32(64)
-	dbMenuPillReattachDist    = float32(48)
-	dbMenuPillEntryAlpha      = float32(0.78)
-	dbMenuPillReanchorThresh  = float32(24)
-	dbMenuRowRadius           = float32(8)
+	// dbMenuPillLead is how far into a move the capsule already is on the
+	// frame the highlight moves: the row's label changes color in that frame,
+	// so the capsule must be most of the way under it, and it keeps up with a
+	// pointer sweeping the rows instead of trailing behind it.
+	dbMenuPillLead           = 0.25
+	dbMenuPillLongDist       = float32(64)
+	dbMenuPillReattachDist   = float32(48)
+	dbMenuPillEntryAlpha     = float32(0.78)
+	dbMenuPillReanchorThresh = float32(24)
+	dbMenuRowRadius          = float32(8)
 )
 
 type dbMenuPillKey struct{}
@@ -219,8 +224,8 @@ func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPill
 			st.fromA = st.curA
 			st.targetCol = tgt.color
 			st.toA = 1
-			st.start = now
 			st.dur = dbMenuPillDuration
+			st.start = now.Add(-time.Duration(float64(st.dur) * dbMenuPillLead))
 			st.quartic = false
 			st.moving = true
 		}
@@ -234,6 +239,8 @@ func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPill
 		st.beginMove(now, tgt)
 	}
 
+	// A move begun this frame shows its lead at once.
+	st.advance(now)
 	if st.curA <= 0.005 || st.curRect.W <= 0 || st.curRect.H <= 0 {
 		return ui.Rect{}, ui.Color{}, 0, false, st.moving
 	}
@@ -250,7 +257,6 @@ func (st *dbMenuPillState) beginMove(now time.Time, tgt dbMenuPillTarget) {
 	st.curRect = st.fromRect
 	st.curCol = st.fromCol
 	st.curA = st.fromA
-	st.start = now
 	dur := dbMenuPillDuration
 	if dist > dbMenuPillLongDist {
 		extra := (dist - dbMenuPillLongDist) / 360
@@ -263,6 +269,7 @@ func (st *dbMenuPillState) beginMove(now time.Time, tgt dbMenuPillTarget) {
 		st.quartic = false
 	}
 	st.dur = dur
+	st.start = now.Add(-time.Duration(float64(dur) * dbMenuPillLead))
 	st.moving = true
 }
 

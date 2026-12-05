@@ -83,8 +83,8 @@ func htmlPage(title, body string) string {
 :root { color-scheme: light dark; }
 body { margin: 0; background: #fff; color: #1f2329; font: 16px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
 article { max-width: 760px; margin: 0 auto; padding: 48px 24px 96px; }
-h1 { font-size: 2.1em; font-weight: 600; margin: .2em 0 .6em; }
-h2, h3, h4, h5, h6 { font-weight: 600; margin: 1.4em 0 .5em; }
+h1, h2, h3, h4, h5, h6 { font-weight: normal; margin: 1.4em 0 .5em; }
+h1 { font-size: 2.1em; margin: .2em 0 .6em; }
 p { margin: .5em 0; }
 a { color: #336df4; }
 blockquote { margin: .8em 0; padding: .2em 1em; border-left: 3px solid #dee0e3; color: #646a73; }

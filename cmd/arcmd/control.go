@@ -18,21 +18,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 )
 
-const cliUsage = `Usage:
-  arcmd [file.md ...]                  Open ArcMD desktop app
-  arcmd status [-json]                 Show ArcMD status and active Space
-  arcmd space <subcommand> [flags]     Manage Spaces (list, create, switch, update, remove)
-  arcmd doc <subcommand> [flags]       Manage documents (list, search, read, create, daily, edit, organize, delete, trash-list, restore)
-  arcmd board <subcommand> [flags]     Create or update hand-drawn Excalidraw whiteboards (.excalidraw.svg)
-  arcmd db <subcommand> [flags]        Create, query, or update multi-view databases (.db.md)
-  arcmd format-guide [topic]           Print ArcMD rich Markdown/HTML/Whiteboard/Database format spec
-  arcmd skill [print|install|mcp]      Print or install SKILL.md and MCP config for local AI agents
-  arcmd clipper [status|install|uninstall]  Manage browser Web Clipper Native Messaging host
-  arcmd native-host                    Run Chrome/Chromium Native Messaging stdio host
-  arcmd mcp                            Run stdio Model Context Protocol (MCP) server
-  arcmd ask [flags] "question"         Ask the read-only Space QA agent a question
-`
-
 func dispatchCLI(args []string, cfg app.Config, stdin io.Reader, stdout, stderr io.Writer) (int, bool) {
 	if len(args) == 0 {
 		return 0, false
@@ -40,38 +25,109 @@ func dispatchCLI(args []string, cfg app.Config, stdin io.Reader, stdout, stderr 
 	if clipper.IsNativeMessagingInvocation(args) {
 		return runNativeHost(cfg, stdin, stdout, stderr), true
 	}
-	switch args[0] {
+
+	leadSpace, restArgs := extractLeadingSpace(args)
+	if len(restArgs) == 0 {
+		return 0, false
+	}
+	cmdName, subArgs := restArgs[0], restArgs[1:]
+
+	switch cmdName {
 	case "ask":
-		return ask(args[1:], cfg, stdout, stderr), true
-	case "-h", "--help", "help":
-		fmt.Fprint(stdout, cliUsage)
-		return 0, true
+		if leadSpace != "" && !hasFlagArg(subArgs, "space") {
+			subArgs = append([]string{"-space", leadSpace}, subArgs...)
+		}
+		return ask(subArgs, cfg, stdout, stderr), true
 	case "mcp":
 		return runMCP(cfg, stdin, stdout, stderr), true
 	case "clipper":
-		return runClipperCLI(args[1:], cfg, stdout, stderr), true
+		return runClipperCLI(subArgs, cfg, stdout, stderr), true
 	case "format-guide", "formats":
+		if len(subArgs) > 0 && (subArgs[0] == "-h" || subArgs[0] == "--help") {
+			if spec, ok := findCommand("format-guide"); ok {
+				formatCommandHelp(stdout, spec)
+				return 0, true
+			}
+		}
 		topic := "all"
-		if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
-			topic = args[1]
+		if len(subArgs) > 0 && !strings.HasPrefix(subArgs[0], "-") {
+			if k, v, hasEq := strings.Cut(subArgs[0], "="); hasEq && strings.EqualFold(k, "topic") {
+				topic = v
+			} else {
+				topic = subArgs[0]
+			}
 		}
 		fmt.Fprintln(stdout, agentmcp.FormatGuide(topic))
 		return 0, true
 	case "skill":
-		return runSkill(args[1:], stdout, stderr), true
-	case "status":
-		return runStatus(args[1:], cfg, stdout, stderr), true
-	case "space", "spaces":
-		return runSpace(args[1:], cfg, stdout, stderr), true
+		return runSkill(subArgs, stdout, stderr), true
+	case "space":
+		return runSpace(subArgs, cfg, stdout, stderr), true
+	case "spaces":
+		if len(subArgs) > 0 && isLegacySpaceSubcommand(subArgs[0]) {
+			return runSpace(subArgs, cfg, stdout, stderr), true
+		}
+		if spec, ok := findCommand("spaces"); ok {
+			return runRegisteredCommand(spec, subArgs, leadSpace, cfg, stdin, stdout, stderr), true
+		}
+		return runSpace(subArgs, cfg, stdout, stderr), true
 	case "doc", "docs":
-		return runDoc(args[1:], cfg, stdin, stdout, stderr), true
+		return runDoc(injectLeadingSpaceAfterSub(subArgs, leadSpace), cfg, stdin, stdout, stderr), true
 	case "board", "whiteboard":
-		return runBoard(args[1:], cfg, stdin, stdout, stderr), true
+		return runBoard(injectLeadingSpaceAfterSub(subArgs, leadSpace), cfg, stdin, stdout, stderr), true
 	case "db", "database":
-		return runDB(args[1:], cfg, stdin, stdout, stderr), true
-	default:
-		return 0, false
+		return runDB(injectLeadingSpaceAfterSub(subArgs, leadSpace), cfg, stdin, stdout, stderr), true
+	case "shell", "tui", "repl", "-i", "--interactive":
+		for _, a := range subArgs {
+			if a == "-h" || a == "--help" {
+				if spec, ok := findCommand("shell"); ok {
+					formatCommandHelp(stdout, spec)
+					return 0, true
+				}
+			}
+		}
+		tuiArgs := subArgs
+		if leadSpace != "" {
+			tuiArgs = append([]string{"space=" + leadSpace}, subArgs...)
+		}
+		return runTUI(tuiArgs, cfg, stdin, stdout, stderr), true
 	}
+
+	if spec, ok := findCommand(cmdName); ok && spec.Handler != nil {
+		return runRegisteredCommand(spec, subArgs, leadSpace, cfg, stdin, stdout, stderr), true
+	}
+	return 0, false
+}
+
+func isLegacySpaceSubcommand(s string) bool {
+	switch strings.ToLower(s) {
+	case "list", "ls", "create", "add", "switch", "use", "update", "set", "remove", "rm":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasFlagArg(args []string, name string) bool {
+	for _, a := range args {
+		if a == "-"+name || a == "--"+name || strings.HasPrefix(a, "-"+name+"=") || strings.HasPrefix(a, "--"+name+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+func injectLeadingSpaceAfterSub(subArgs []string, leadSpace string) []string {
+	if leadSpace == "" || len(subArgs) == 0 {
+		return subArgs
+	}
+	if hasFlagArg(subArgs[1:], "space") {
+		return subArgs
+	}
+	out := make([]string, 0, len(subArgs)+2)
+	out = append(out, subArgs[0], "-space", leadSpace)
+	out = append(out, subArgs[1:]...)
+	return out
 }
 
 func runMCP(cfg app.Config, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -269,16 +325,6 @@ func runSkill(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "arcmd skill: unknown subcommand %q (use print, install, or mcp-config)\n", sub)
 		return 2
 	}
-}
-
-func runStatus(args []string, cfg app.Config, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("status", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	asJSON := fs.Bool("json", false, "print JSON output")
-	if err := parseFlexible(fs, args); err != nil {
-		return 2
-	}
-	return execAndPrint(cfg, "status", nil, *asJSON, stdout, stderr)
 }
 
 func runSpace(args []string, cfg app.Config, stdout, stderr io.Writer) int {

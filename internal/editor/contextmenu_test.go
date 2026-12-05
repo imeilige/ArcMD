@@ -472,6 +472,87 @@ func TestRightClickFoldedCodeCardDoesNotUnfold(t *testing.T) {
 	}
 }
 
+func TestRightClickDisplayMathPreviewDoesNotOpenSource(t *testing.T) {
+	e, tt := newTester("Before\n\n" + integralMarkdown + "\n\nAfter")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	focus(e, tt)
+	bounds, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("no writing surface")
+	}
+	r := e.rows[1]
+	x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8
+	nextY, rev := e.rows[2].rect.Y, e.Revision()
+	checkPreview := func(stage string) {
+		t.Helper()
+		if !e.rows[1].mathHidden || e.rows[1].mathPanel != 0 || e.rows[2].rect.Y != nextY || e.Revision() != rev {
+			t.Fatalf("%s expanded the preview, reflowed the page, or edited the document", stage)
+		}
+	}
+	tt.PressButton(1, x, y)
+	checkPreview("right button down")
+	tt.ReleaseButton(1, x, y)
+	if !e.ctxMenuOpen {
+		t.Fatal("expected the normal context menu")
+	}
+	checkPreview("context menu open")
+	if copyItem, ok := tt.Access("复制"); !ok || !copyItem.Disabled {
+		t.Fatal("right-clicking the preview should not select the whole formula for copying")
+	}
+	if pasteItem, ok := tt.Access("粘贴"); !ok || pasteItem.Disabled {
+		t.Fatal("expected the normal paste command")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	checkPreview("context menu dismissed")
+	tt.Advance(time.Second)
+	tt.ClickAt(x, y)
+	checkPreview("first left click")
+	tt.ClickAt(x, y)
+	if e.rows[1].mathHidden {
+		t.Fatal("second left click did not open the source")
+	}
+}
+
+func TestRightClickDisplayMathSourceKeepsTextSelection(t *testing.T) {
+	e, tt := newTester("Before\n\n" + integralMarkdown + "\n\nAfter")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	focus(e, tt)
+	r := e.rows[1]
+	const selected = `\int`
+	e.SetSelection(r.leaf.Start, r.leaf.Start+len(selected))
+	tt.Frame()
+	r = e.rows[1]
+	if r.mathHidden {
+		t.Fatal("expected the source to be open")
+	}
+	bounds, _ := tt.Find("文档")
+	at := r.layout.Caret(1)
+	tt.RightClickAt(bounds.X+r.x+at.X, bounds.Y+r.y+at.Y+at.H/2)
+	tt.Frame()
+	if !e.ctxMenuOpen || e.rows[1].mathHidden {
+		t.Fatal("context menu closed the source")
+	}
+	if err := tt.Click("复制"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tt.Clipboard(); got != selected {
+		t.Fatalf("copied %q, want just the text selection %q", got, selected)
+	}
+	r = e.rows[1]
+	end := r.layout.Caret(len(integralSource))
+	x, y := bounds.X+r.x+end.X, bounds.Y+r.y+end.Y+end.H/2
+	tt.ClickAt(x, y)
+	tt.SetClipboard("+1")
+	tt.RightClickAt(x, y)
+	if err := tt.Click("粘贴"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[1].Text() != integralSource+"+1" {
+		t.Fatalf("paste should append to the source, got %q", e.Text())
+	}
+}
+
 func TestContextMenuMultiBlockReadOnlyBookmarksAndSetReadOnly(t *testing.T) {
 	marks := map[string]string{}
 	e := New("First block\n\nSecond block\n\nThird block")

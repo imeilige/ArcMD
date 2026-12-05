@@ -8,11 +8,11 @@ overview, see the [README](../README.md).
 Build a production package for the current platform with the pinned MyGo CLI:
 
 ```sh
-CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build
+CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build
 ```
 
 On Apple Silicon Macs, this writes `ArcMD.app` and
-`arcmd-0.5.6-arm64.dmg` into `dist/darwin-arm64/`. The default macOS
+`arcmd-0.6.1-arm64.dmg` into `dist/darwin-arm64/`. The default macOS
 signature is ad hoc, for local testing; distribution requires a Developer ID
 and notarization. Add `-platform darwin/universal` for a package supporting
 both Apple Silicon and Intel Macs. Package metadata lives in `mygo.json`;
@@ -28,7 +28,7 @@ link to the releases page until versioned packages are published.
 With Go and `base-devel` installed, run these commands as a regular user:
 
 ```sh
-CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build -platform linux/amd64
+CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -platform linux/amd64
 (cd dist/linux-amd64 && makepkg --syncdeps --clean)
 ```
 
@@ -61,7 +61,7 @@ macOS, then builds these packages with `CGO_ENABLED=0`:
 | Linux | x86-64 (`amd64`) | `.deb`, `.tar.gz`, and Arch Linux `.pkg.tar.zst` |
 | Linux | ARM64 (`arm64`) | `.deb` and `.tar.gz` |
 
-**Windows 32-bit is currently blocked by MyGo v0.10.0.** Its Windows backend
+**Windows 32-bit is currently blocked by MyGo v0.11.1.** Its Windows backend
 only implements `amd64` and `arm64`. A `windows/386` build selects an
 unsupported backend and fails at startup, even though Go can compile it.
 The packaging helper explicitly rejects that target until MyGo implements
@@ -74,6 +74,12 @@ unsigned. Operating-system code signing and notarization require separate
 certificates; they are independent of the update signing key below.
 
 ## Signed updates
+
+In-app signed automatic updates and delta patches target macOS `.app` bundles,
+Windows `.exe`/`.zip` installs, and Linux `.tar.gz` portable installs. Linux
+`.deb` and Arch `.pkg.tar.zst` packages split files across `/opt/arcmd` and
+`/usr/share` under the system package manager layout, so in-app updates are
+automatically disabled for them and upgrades are handled by the package manager.
 
 `mygo.json` contains the public key used to verify application updates.
 Keep the matching private key outside the repository and configure it as
@@ -98,8 +104,8 @@ on GitHub and in the application's updater. Commit the prepared source,
 then push the matching tag:
 
 ```sh
-git tag v0.5.6
-git push origin v0.5.6
+git tag v0.6.1
+git push origin v0.6.1
 ```
 
 The workflow rejects mismatched tag/package/app versions. After every

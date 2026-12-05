@@ -445,6 +445,32 @@ func TestNaryOperatorsAndOperandConsumption(t *testing.T) {
 	mustOMML(t, `\boldsymbol{\sum}_{i=1}^n x_i + \boldsymbol{\sum_{i=1}^n} y_i + \boldsymbol{\sum_i}^n z_i`, true)
 }
 
+func TestOMMLOperandBoundaryWithStackedLabels(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, operand, text string
+	}{
+		{"stackrel", `\sum_i x \stackrel{\text{def}}{=} y`, "x", "ix=defy"},
+		{"overset relation", `\sum_i x \overset{\text{def}}{=} y`, "x", "ix=defy"},
+		{"underset relation", `\sum_i x \underset{\text{def}}{=} y`, "x", "ix=defy"},
+		{"ordinary annotation", `\sum_i \overset{*}{x}`, "x∗", "ix∗"},
+		{"parenthesized relation", `\sum_i (x \overset{!}{=} y)`, "(x=!y)", "i(x=!y)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			omml, dom := mustOMML(t, tc.source, true)
+			naries := dom.findAll("nary")
+			if len(naries) != 1 {
+				t.Fatalf("expected one n-ary operator: %s", omml)
+			}
+			if got := naries[0].Children[3].allText(); got != tc.operand {
+				t.Fatalf("operand = %q, want %q: %s", got, tc.operand, omml)
+			}
+			if got := dom.allText(); got != tc.text {
+				t.Fatalf("formula text = %q, want %q: %s", got, tc.text, omml)
+			}
+		})
+	}
+}
+
 func TestMultiLetterFunctionsAndLimits(t *testing.T) {
 	// 1. Standalone \lim_{x \to 0}: MUST emit <m:limLow> and ZERO <m:nary>!
 	limStandalone, limDOM := mustOMML(t, `\lim_{x \to 0}`, true)

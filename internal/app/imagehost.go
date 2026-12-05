@@ -392,6 +392,123 @@ func (a *App) uploadCurrentDocumentImages(p *plugin.Installed) {
 	}()
 }
 
+// uploadSingleImageToHost uploads a single space-relative local picture (block
+// or inline) via dev.arcmd.image-host, replaces its URL, and optionally moves
+// unreferenced local files to Trash according to plugin settings.
+func (a *App) uploadSingleImageToHost(d *document, id string, inlineAt int, src string) {
+	ed := d.activeRichEditor()
+	if d == nil || ed == nil || ed.ReadOnly || d.loadErr != nil {
+		return
+	}
+	u := strings.TrimSpace(src)
+	if u == "" || isRemoteImageURL(u) || strings.HasPrefix(strings.ToLower(u), "data:") ||
+		editor.IsPDFURL(u) || editor.IsBookURL(u) || vault.IsWhiteboard(u) {
+		return
+	}
+	if _, _, isSection := wiki.ParseSectionRef(u); isSection {
+		return
+	}
+	p, cfg := a.activeImageHost()
+	if p == nil {
+		a.notify("请先启用图床插件。")
+		return
+	}
+	st := a.pluginRunState(p.Manifest.ID)
+	if st.busy {
+		return
+	}
+	full, rerr := d.localImage(u)
+	if rerr != nil {
+		a.notify("仅支持上传当前空间内的本地图片。")
+		return
+	}
+	data, ferr := os.ReadFile(full)
+	if ferr != nil || len(data) == 0 {
+		a.notify("读取图片失败。%v", ferr)
+		return
+	}
+	inst, err := a.ensurePluginInstance(p)
+	if err != nil {
+		st.err = err.Error()
+		a.notify("%v", err)
+		return
+	}
+	deleteLocal := boolSetting(cfg, "deleteLocalAfterMigrate", true)
+	spaceID := ""
+	if d.space != nil {
+		spaceID = d.space.ID
+	}
+	st.busy = true
+	st.err = ""
+
+	finish := func(remoteURL string, uerr error) {
+		st.busy = false
+		if uerr != nil {
+			st.err = uerr.Error()
+			a.notify("上传图片到图床失败。%v", uerr)
+			return
+		}
+		if d.closed.Load() || d.loadErr != nil || d.activeRichEditor() == nil || d.ed.ReadOnly || a.residentDocument(d.space.ID, d.rel) != d {
+			return
+		}
+		_, _ = a.cacheRemoteImageBytes(remoteURL, data)
+		replaced := false
+		a.withDocument(d, func() {
+			active := d.activeRichEditor()
+			if active == nil || active.ReadOnly {
+				return
+			}
+			if inlineAt >= 0 {
+				replaced = active.Engine.ReplaceInlineImage(inlineAt, src, remoteURL)
+			} else {
+				replaced = active.ReplaceImage(id, src, remoteURL)
+			}
+			if replaced {
+				active.InvalidateImage(src)
+				active.InvalidateImage(remoteURL)
+			}
+		})
+		if !replaced {
+			return
+		}
+		a.invalidateResolvedImages()
+		d.clearImageCache(src)
+		if deleteLocal && d.space != nil && !d.space.IsExternal() {
+			rootEval := canonicalPath(d.space.Root)
+			targetEval := canonicalPath(full)
+			if a.countLocalImageReferences(d.space, targetEval) == 0 {
+				if relToRoot, relErr := filepath.Rel(rootEval, targetEval); relErr == nil && filepath.IsLocal(relToRoot) {
+					relSlash := filepath.ToSlash(relToRoot)
+					kept, ok := a.keepDeleted(d.space.ID, d.space.Name, d.space.Root, relSlash)
+					if terr := a.trashItem(full); terr != nil && ok {
+						a.bin.Forget(kept)
+					}
+				}
+			}
+		}
+		st.status = i18n.T("已上传图片到图床")
+		a.notify("已上传图片到图床")
+	}
+
+	run := func() (string, error) {
+		return invokeImageHostUpload(context.Background(), inst, pendingImage{
+			name: filepath.Base(full),
+			data: data,
+		}, spaceID)
+	}
+
+	post := a.asyncPost()
+	if a.pluginsUI.sync || post == nil {
+		u, uerr := run()
+		finish(u, uerr)
+		return
+	}
+	go func() {
+		u, uerr := run()
+		post(func() { finish(u, uerr) })
+	}()
+}
+
 func canonicalPath(p string) string {
 	abs, err := filepath.Abs(p)
 	if err == nil {
@@ -404,69 +521,5 @@ func canonicalPath(p string) string {
 }
 
 func (a *App) countLocalImageReferences(sp *space.Space, targetEval string) int {
-	if sp == nil || sp.IsExternal() {
-		return 0
-	}
-	count := 0
-	checkDoc := func(rel string, doc *model.Document) {
-		if doc == nil {
-			return
-		}
-		checkURL := func(raw string) {
-			if raw == "" || isRemoteImageURL(raw) || strings.HasPrefix(raw, "data:") {
-				return
-			}
-			if _, _, isSection := wiki.ParseSectionRef(raw); isSection {
-				return
-			}
-			if full, err := resolveSpaceImage(sp, rel, raw); err == nil && canonicalPath(full) == targetEval {
-				count++
-			}
-		}
-		checkURL(doc.Cover)
-		var walk func([]*model.Block)
-		walk = func(blocks []*model.Block) {
-			for _, b := range blocks {
-				if b.Kind == "image" {
-					checkURL(b.URL)
-				}
-				for _, r := range b.Runs {
-					if r.Image.URL != "" {
-						checkURL(r.Image.URL)
-					}
-				}
-				walk(b.Children)
-			}
-		}
-		walk(doc.Blocks)
-	}
-
-	resident := map[string]bool{}
-	for _, d := range a.residentDocuments() {
-		if d.space != sp || d.loadErr != nil {
-			continue
-		}
-		resident[d.rel] = true
-		if d.ed != nil {
-			checkDoc(d.rel, d.ed.Doc)
-		}
-	}
-
-	docs, err := vault.List(sp.Root)
-	if err != nil {
-		return count
-	}
-	for _, entry := range docs {
-		if resident[entry.Path] || vault.IsWhiteboard(entry.Path) || vault.IsPDF(entry.Path) || vault.IsBook(entry.Path) || vault.IsMDZ(entry.Path) || vault.IsDatabase(entry.Path) {
-			continue
-		}
-		text, rerr := vault.Read(sp.Root, entry.Path)
-		if rerr != nil {
-			continue
-		}
-		if doc, derr := imageDocument(entry.Path, text); derr == nil {
-			checkDoc(entry.Path, doc)
-		}
-	}
-	return count
+	return a.cachedLocalImageRefCount(sp, targetEval)
 }

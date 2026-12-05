@@ -6,24 +6,28 @@
 package main
 
 import (
-	"log"
 	"os"
 	"path/filepath"
 
+	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/app"
 	"github.com/Ciao1019/ArcMD/internal/sysproxy"
 )
 
 func main() {
 	sysproxy.Install()
-	cfg, err := app.DefaultConfig()
-	if err != nil {
-		log.Fatal(err)
-	}
+	agent.UserAgent = "ArcMD/" + app.Version
 	// ARCMD_HOME keeps a development run's settings and spaces in one
 	// folder, away from the user's own.
+	var cfg app.Config
 	if home := os.Getenv("ARCMD_HOME"); home != "" {
 		cfg = app.Config{ConfigDir: filepath.Join(home, "config"), DocumentsDir: filepath.Join(home, "spaces")}
+	} else {
+		var err error
+		cfg, err = app.DefaultConfig()
+		if err != nil {
+			fatalStartup("", "config", err)
+		}
 	}
 	if len(os.Args) > 1 {
 		if code, handled := dispatchCLI(os.Args[1:], cfg, os.Stdin, os.Stdout, os.Stderr); handled {
@@ -37,9 +41,9 @@ func main() {
 	cfg.StartupGuard = true
 	a, err := app.New(cfg)
 	if err != nil {
-		log.Fatal(err)
+		fatalStartup(cfg.ConfigDir, "startup", err)
 	}
 	if err := a.Run(); err != nil {
-		log.Fatal(err)
+		fatalStartup(cfg.ConfigDir, "run", err)
 	}
 }

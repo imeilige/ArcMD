@@ -190,3 +190,28 @@ func TestWideArrayWithRepeatedPreambleAndRaggedRows(t *testing.T) {
 func arrayNear(got, want float32) bool {
 	return math.Abs(float64(got-want)) < 0.001
 }
+
+func TestArrayNegativeGapClampsOriginAndWidth(t *testing.T) {
+	b := layout(t, `\left(\begin{array}{c*{20}{@{\!}}c}\hline 1 & 2 \\ \hline\end{array}\right)`)
+	if b.W <= 0 {
+		t.Fatalf("expected positive delimited array width, got %v", b.W)
+	}
+	var outlines []float32
+	for _, op := range b.Ops {
+		if op.Kind == "outline" {
+			outlines = append(outlines, op.X)
+		}
+		if op.Kind == "rule" && (op.X < -0.001 || op.W <= 0 || op.X+op.W > b.W+0.001) {
+			t.Fatalf("rule out of bounds: %+v in box W=%v", op, b.W)
+		}
+	}
+	if len(outlines) != 2 || outlines[1] <= outlines[0] {
+		t.Fatalf("expected right delimiter after left delimiter, got %v", outlines)
+	}
+
+	wide := layout(t, `\begin{array}{c*{8}{@{\!}}c}\text{longcell} & x\end{array}`)
+	first := layout(t, `\text{longcell}`)
+	if wide.W+0.001 < first.W {
+		t.Fatalf("array width %v truncated wider first column %v", wide.W, first.W)
+	}
+}

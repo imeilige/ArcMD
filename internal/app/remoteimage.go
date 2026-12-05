@@ -180,59 +180,101 @@ func (a *App) remoteImageResourceWithScheme(d *document, rawURL string, httpsOnl
 	return editor.ImageResource{Loading: true}
 }
 
+func (a *App) remoteImageHTTPClient(httpsOnly bool) *http.Client {
+	baseClient := a.pluginsUI.httpClient
+	if baseClient == nil {
+		baseClient = &http.Client{Timeout: 15 * time.Second}
+	}
+	clientCopy := *baseClient
+	prevCheck := baseClient.CheckRedirect
+	clientCopy.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if req.URL == nil {
+			return errors.New("invalid redirect URL")
+		}
+		scheme := strings.ToLower(req.URL.Scheme)
+		if httpsOnly {
+			if scheme != "https" {
+				return errors.New("disallowed redirect scheme")
+			}
+		} else if scheme != "http" && scheme != "https" {
+			return errors.New("disallowed redirect scheme")
+		}
+		if prevCheck != nil {
+			return prevCheck(req, via)
+		}
+		return nil
+	}
+	return &clientCopy
+}
+
+func (a *App) fetchRemoteImageBytes(rawURL string) ([]byte, error) {
+	return a.fetchRemoteImageBytesWithScheme(a.remoteImageHTTPClient(false), rawURL, false)
+}
+
 func (a *App) fetchAndCacheRemoteImage(client *http.Client, rawURL string) error {
 	return a.fetchAndCacheRemoteImageWithScheme(client, rawURL, false)
 }
 
 func (a *App) fetchAndCacheRemoteImageWithScheme(client *http.Client, rawURL string, httpsOnly bool) error {
+	data, err := a.fetchRemoteImageBytesWithScheme(client, rawURL, httpsOnly)
+	if err != nil {
+		return err
+	}
+	_, err = a.cacheRemoteImageBytes(rawURL, data)
+	return err
+}
+
+func (a *App) fetchRemoteImageBytesWithScheme(client *http.Client, rawURL string, httpsOnly bool) ([]byte, error) {
 	u, err := neturl.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u.Host == "" {
-		return errors.New("invalid remote image URL")
+		return nil, errors.New("invalid remote image URL")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if httpsOnly {
 		if scheme != "https" {
-			return errors.New("disallowed remote image scheme")
+			return nil, errors.New("disallowed remote image scheme")
 		}
 	} else if scheme != "http" && scheme != "https" {
-		return errors.New("disallowed remote image scheme")
+		return nil, errors.New("disallowed remote image scheme")
 	}
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxRemoteImageBytes+1))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(data) == 0 {
-		return errors.New("empty response")
+		return nil, errors.New("empty response")
 	}
 	if len(data) > maxRemoteImageBytes {
-		return errors.New("remote image exceeds size limit")
+		return nil, errors.New("remote image exceeds size limit")
 	}
 	if bmp, err := ui.DecodeBitmap(data); err != nil {
 		if !looksLikeSVG(data) {
-			return err
+			return nil, err
 		}
 		svg, svgErr := ui.ParseSVG(data)
 		if svgErr != nil {
-			return err
+			return nil, err
 		}
 		if !editor.SVGImageResource(svg, false).HasValidSVG() {
-			return errors.New("invalid SVG dimensions")
+			return nil, errors.New("invalid SVG dimensions")
 		}
 	} else if w, h := bmp.Size(); w <= 0 || h <= 0 {
-		return errors.New("invalid bitmap dimensions")
+		return nil, errors.New("invalid bitmap dimensions")
 	}
-	_, err = a.cacheRemoteImageBytes(rawURL, data)
-	return err
+	return data, nil
 }

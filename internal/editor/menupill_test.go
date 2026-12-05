@@ -24,11 +24,12 @@ func TestGlassMenuPillStateMotionClampingScrollAndReduceMotion(t *testing.T) {
 		t.Fatalf("first frame = rect=%v col=%v rad=%v vis=%v anim=%v; want exact snap", r, c, rad, vis, anim)
 	}
 
-	// 2. Adjacent row move glides smoothly with cubic ease-out and settles by 90ms.
+	// 2. Adjacent row move glides with cubic ease-out, already most of the
+	// way under the newly highlighted row on its first frame (menuPillLead).
 	row1 := glassMenuPillTarget{active: true, rowID: 1, rect: ui.Rect{X: 6, Y: 38, W: 220, H: 30}, color: accent, radius: 8}
 	r0, _, _, vis, anim := st.step(t0, pos, row1, false)
-	if !vis || !anim || r0.Y != 6 {
-		t.Fatalf("start of adjacent move: rect=%v vis=%v anim=%v; want Y=6 animating=true", r0, vis, anim)
+	if !vis || !anim || r0.Y <= 6+16 || r0.Y >= 38 {
+		t.Fatalf("start of adjacent move: rect=%v vis=%v anim=%v; want past halfway (Y in (22, 38)) and animating", r0, vis, anim)
 	}
 	// Idempotent repeat paint with identical timestamp.
 	r0Again, _, _, _, animAgain := st.step(t0, pos, row1, false)
@@ -36,20 +37,20 @@ func TestGlassMenuPillStateMotionClampingScrollAndReduceMotion(t *testing.T) {
 		t.Fatalf("duplicate paint same timestamp changed state: got %v (anim=%v), want %v", r0Again, animAgain, r0)
 	}
 
-	rMid, _, _, vis, anim := st.step(t0.Add(30*time.Millisecond), pos, row1, false)
-	if !vis || !anim || rMid.Y <= 20 || rMid.Y >= 38 {
-		t.Fatalf("mid adjacent move (30ms): Y=%.2f anim=%v; want eased intermediate in (20, 38)", rMid.Y, anim)
+	rMid, _, _, vis, anim := st.step(t0.Add(20*time.Millisecond), pos, row1, false)
+	if !vis || !anim || rMid.Y <= r0.Y || rMid.Y >= 38 {
+		t.Fatalf("mid adjacent move (20ms): Y=%.2f anim=%v; want eased intermediate in (%.2f, 38)", rMid.Y, anim, r0.Y)
 	}
 
 	// 3. Mid-flight retargeting into danger row continues from live interpolated Y and blends color.
 	row2Danger := glassMenuPillTarget{active: true, rowID: 2, rect: ui.Rect{X: 6, Y: 70, W: 220, H: 30}, color: danger, radius: 8}
-	rRetarget, cRetarget, _, _, anim := st.step(t0.Add(30*time.Millisecond), pos, row2Danger, false)
-	if !anim || rRetarget.Y != rMid.Y || cRetarget != accent {
-		t.Fatalf("retarget start = Y=%.2f col=%v anim=%v; want continuous from Y=%.2f", rRetarget.Y, cRetarget, anim, rMid.Y)
+	rRetarget, cRetarget, _, _, anim := st.step(t0.Add(20*time.Millisecond), pos, row2Danger, false)
+	if !anim || rRetarget.Y <= rMid.Y || rRetarget.Y >= 70 || cRetarget == danger {
+		t.Fatalf("retarget start = Y=%.2f col=%v anim=%v; want on from Y=%.2f toward 70, color not yet red", rRetarget.Y, cRetarget, anim, rMid.Y)
 	}
-	rBlend, cBlend, _, _, anim := st.step(t0.Add(60*time.Millisecond), pos, row2Danger, false)
-	if !anim || rBlend.Y <= rMid.Y || rBlend.Y >= 70 {
-		t.Fatalf("retarget mid = Y=%.2f anim=%v; want between %.2f and 70", rBlend.Y, anim, rMid.Y)
+	rBlend, cBlend, _, _, anim := st.step(t0.Add(30*time.Millisecond), pos, row2Danger, false)
+	if !anim || rBlend.Y <= rRetarget.Y || rBlend.Y >= 70 {
+		t.Fatalf("retarget mid = Y=%.2f anim=%v; want between %.2f and 70", rBlend.Y, anim, rRetarget.Y)
 	}
 	if cBlend.R <= accent.R || cBlend.R >= danger.R {
 		t.Fatalf("danger color blend mid = %+v; want R between %d and %d", cBlend, accent.R, danger.R)
@@ -65,15 +66,15 @@ func TestGlassMenuPillStateMotionClampingScrollAndReduceMotion(t *testing.T) {
 	if !vis || !anim {
 		t.Fatalf("long jump start: vis=%v anim=%v; want visible & animating", vis, anim)
 	}
-	if rFarStart.Y != row2Danger.rect.Y {
-		t.Fatalf("long jump start Y = %.2f; want continuous from %.2f", rFarStart.Y, row2Danger.rect.Y)
+	if rFarStart.Y <= row2Danger.rect.Y || rFarStart.Y >= rowFar.rect.Y {
+		t.Fatalf("long jump start Y = %.2f; want on from %.2f toward %.2f", rFarStart.Y, row2Danger.rect.Y, rowFar.rect.Y)
 	}
 	if cFarStart.A != 255 {
 		t.Fatalf("long jump start alpha = %d; want full 255 opacity", cFarStart.A)
 	}
-	rFarMid, _, _, vis, anim := st.step(t0.Add(172*time.Millisecond), pos, rowFar, false)
-	if !vis || !anim || rFarMid.Y <= 180 || rFarMid.Y >= 262 {
-		t.Fatalf("long jump mid (32ms): Y=%.2f anim=%v; want fast quartic progress in (180, 262)", rFarMid.Y, anim)
+	rFarMid, _, _, vis, anim := st.step(t0.Add(160*time.Millisecond), pos, rowFar, false)
+	if !vis || !anim || rFarMid.Y <= rFarStart.Y || rFarMid.Y >= 262 {
+		t.Fatalf("long jump mid (20ms): Y=%.2f anim=%v; want fast quartic progress in (%.2f, 262)", rFarMid.Y, anim, rFarStart.Y)
 	}
 	rFarEnd, cFarEnd, _, _, anim := st.step(t0.Add(260*time.Millisecond), pos, rowFar, false)
 	if anim || rFarEnd != rowFar.rect || cFarEnd != accent {

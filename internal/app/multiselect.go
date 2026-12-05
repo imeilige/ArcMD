@@ -331,7 +331,7 @@ func (a *App) inDraggedGroup(spID, rel string) bool {
 // Passive hover previews do not block focused sidebar shortcuts.
 func (a *App) modalBlocksSidebarKeys() bool {
 	return a.palette.open || a.newModal.open || a.settingsOpen || a.toolbarModal.open || a.replace.open || a.tagRename.open ||
-		a.versions.open || a.updates.window || a.updates.communityOpen || a.pdfExport != nil || a.imgExport != nil || a.docxExport != nil || a.pluginModalOpen() ||
+		a.versions.open || a.updates.window || a.updates.communityOpen || a.updates.sponsorOpen || a.pdfExport != nil || a.imgExport != nil || a.docxExport != nil || a.pluginModalOpen() ||
 		a.unsaved.open || a.library.open || a.spaceForm.open || a.renaming != "" || a.tour.open ||
 		(a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek) ||
 		a.carrying != nil || a.carried != nil
@@ -340,7 +340,7 @@ func (a *App) modalBlocksSidebarKeys() bool {
 // modalOrOverlayBlocksEsc reports whether an overlay, rename field or dialog
 // is open that should handle Escape before sidebar multi-selection clears.
 func (a *App) modalOrOverlayBlocksEsc() bool {
-	return a.modalBlocksSidebarKeys() || (a.preview.shown != nil && !a.preview.closing)
+	return a.modalBlocksSidebarKeys() || (a.preview.shown != nil && !a.preview.closing) || a.home.morphOpen()
 }
 
 // countLabel formats a concise item count description for batch undo toasts.
@@ -767,6 +767,7 @@ func (a *App) trashGroup(group []string) {
 		}
 		a.forgetCopied(sp.ID, rel)
 		a.state.Forget(sp.ID, rel)
+		a.forgetReadingPositions(sp.ID, rel)
 		trashed = append(trashed, rel)
 	}
 	a.clearPicks("")
@@ -802,7 +803,7 @@ func (a *App) openPickedInSplit(sp *space.Space, docRels []string) {
 				a.notify("打开 %s 失败。%v", vault.Title(rel), err)
 				return
 			}
-			d = openDocument(sp, rel, text, false)
+			d = a.openDoc(sp, rel, text, false)
 		}
 		panes = append(panes, &splitPane{
 			doc:         d,
@@ -855,7 +856,7 @@ func folderMenuLabel(rel string) string {
 // pickedMenu builds the context menu when right-clicking one of several
 // picked sidebar rows, mirroring Cra's PickedTabsMenu adapted to documents
 // and folders.
-func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
+func (a *App) pickedMenu(c *ui.Context, m *ui.Menu, sp *space.Space, rawGroup []string) {
 	group := topLevelPaths(rawGroup)
 	n := len(group)
 	if n == 0 {
@@ -969,6 +970,7 @@ func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
 	if sp.IsExternal() {
 		a.spacesGroupMenu(m, sp, group)
 		m.Separator()
+		a.copyPathMenuItems(c, m, sp, rawGroup)
 		if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 			for _, p := range group {
 				a.revealIn(sp, p)
@@ -1022,6 +1024,7 @@ func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
 	a.spacesGroupMenu(m, sp, group)
 
 	m.Separator()
+	a.copyPathMenuItems(c, m, sp, rawGroup)
 	if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 		for _, p := range group {
 			a.revealIn(sp, p)

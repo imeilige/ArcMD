@@ -59,20 +59,15 @@ func wrapButton(d decoration) ui.Rect {
 	if exp := codeHeaderExpandButton(d); exp.W > 0 {
 		rightEdge = exp.X
 	}
-	wWrap, _ := measureCodeUILabel(i18n.T("自动换行"), 11.5*z, 500)
-	wNoWrap, _ := measureCodeUILabel(i18n.T("不换行"), 11.5*z, 500)
+	wWrap := codeLabelWidth(i18n.T("自动换行"), 11.5*z)
+	wNoWrap := codeLabelWidth(i18n.T("不换行"), 11.5*z)
 	w := max(wWrap, wNoWrap) + 12.5*z + 4*z + 16*z
-	h := 24 * z
-	return ui.Rect{X: rightEdge - 6*z - w, Y: d.rect.Y + (codeHeaderHeight(z)-h)/2, W: w, H: h}
-}
-
-func canShowWrapButton(d decoration) bool {
-	if d.kind != "code" || d.codeFolded {
-		return false
+	x := rightEdge - 6*z - w
+	if language := languageButton(d); x <= language.X+language.W+6*z {
+		return ui.Rect{}
 	}
-	lb := languageButton(d)
-	wb := wrapButton(d)
-	return wb.W > 0 && wb.X > lb.X+lb.W+6*codeDecZoom(d)
+	h := 24 * z
+	return ui.Rect{X: x, Y: d.rect.Y + (codeHeaderHeight(z)-h)/2, W: w, H: h}
 }
 
 func (e *Editor) codeScrollFor(r row) (barBox ui.Rect, clipBox ui.Rect, availW, contentW, scrollX float32, noWrap bool) {

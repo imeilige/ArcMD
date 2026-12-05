@@ -1,10 +1,11 @@
 package editor
 
 import (
-	"github.com/Ciao1019/ArcMD/internal/document"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -121,5 +122,69 @@ func TestColumnToolbarSorts(t *testing.T) {
 	rows := e.Doc.Blocks[0].Children
 	if rows[1].Children[1].Text() != "10" || rows[3].Children[1].Text() != "1" || rows[0].Children[0].Text() != "名称" {
 		t.Fatal("sorted by the column, header kept")
+	}
+}
+
+func TestReadOnlyToggleClickExpandsAndCollapses(t *testing.T) {
+	e, tt := newTester("# 标题\n\n<details>\n<summary>下载与安装说明</summary>\n\n安装包说明内容\n\n</details>")
+	e.ReadOnly = true
+	tt.Frame()
+
+	toggle := e.Doc.Blocks[1]
+	child := e.Doc.Blocks[2]
+	if toggle.Kind != "toggle" || !toggle.Folded || e.Doc.HiddenBlocks()[child.ID] == "" {
+		t.Fatalf("expected collapsed toggle initially, kind=%q folded=%v hidden=%v", toggle.Kind, toggle.Folded, e.Doc.HiddenBlocks())
+	}
+
+	bounds, _ := tt.Find("文档")
+	var f foldButton
+	for _, b := range e.foldButtons {
+		if b.id == toggle.ID {
+			f = b
+		}
+	}
+	if !f.always || f.rect.W == 0 {
+		t.Fatalf("expected fold button for toggle block, got %+v", f)
+	}
+
+	// 1. Clicking the triangle expands and collapses in read-only mode.
+	tt.ClickAt(bounds.X+f.rect.X+f.rect.W/2, bounds.Y+f.rect.Y+f.rect.H/2)
+	tt.Frame()
+	if e.Doc.Blocks[1].Folded || e.Doc.HiddenBlocks()[child.ID] != "" {
+		t.Fatal("clicking triangle in read-only mode should expand toggle")
+	}
+	tt.ClickAt(bounds.X+f.rect.X+f.rect.W/2, bounds.Y+f.rect.Y+f.rect.H/2)
+	tt.Frame()
+	if !e.Doc.Blocks[1].Folded || e.Doc.HiddenBlocks()[child.ID] == "" {
+		t.Fatal("clicking triangle again in read-only mode should collapse toggle")
+	}
+
+	// 2. Clicking the summary text in read-only mode also expands and collapses without editing text.
+	beforeText := e.Text()
+	leaf, ok := e.Engine.LeafByID(toggle.ID)
+	if !ok {
+		t.Fatal("missing toggle leaf")
+	}
+	summaryRect, _, ok := e.BoundsForRange(ui.TextInputRange{Start: leaf.Start, End: leaf.Start + 1})
+	if !ok {
+		t.Fatal("missing bounds for toggle summary")
+	}
+	tt.ClickAt(summaryRect.X+6, summaryRect.Y+summaryRect.H/2)
+	tt.Frame()
+	if e.Doc.Blocks[1].Folded || e.Doc.HiddenBlocks()[child.ID] != "" {
+		t.Fatal("clicking summary text in read-only mode should expand toggle")
+	}
+	childLeaf, ok := e.Engine.LeafByID(child.ID)
+	if !ok || e.rowAt(childLeaf.Start) == nil {
+		t.Fatal("expanded toggle child row should be laid out")
+	}
+	tt.Advance(600 * time.Millisecond)
+	tt.ClickAt(summaryRect.X+6, summaryRect.Y+summaryRect.H/2)
+	tt.Frame()
+	if !e.Doc.Blocks[1].Folded || e.Doc.HiddenBlocks()[child.ID] == "" {
+		t.Fatal("clicking summary text again in read-only mode should collapse toggle")
+	}
+	if e.Text() != beforeText || !e.ReadOnly {
+		t.Fatal("toggling in read-only mode must not alter text or ReadOnly state")
 	}
 }

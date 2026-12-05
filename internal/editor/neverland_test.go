@@ -774,6 +774,8 @@ func TestTableEnterFlowAndRowDragReorder(t *testing.T) {
 	}
 	rb2 := rowBar(d, 2)
 	rb1 := rowBar(d, 1)
+	draggedCell := e.Doc.Blocks[0].Children[2].Children[0].ID
+	otherCell := e.Doc.Blocks[0].Children[1].Children[0].ID
 	sx, sy := bounds.X+rb2.X+rb2.W/2, bounds.Y+rb2.Y+rb2.H/2
 	ty := bounds.Y + rb1.Y + 4
 	tt.Move(sx, sy)
@@ -781,8 +783,23 @@ func TestTableEnterFlowAndRowDragReorder(t *testing.T) {
 	tt.Press(sx, sy)
 	tt.Move(sx, ty)
 	tt.Frame()
+	if _, dy := e.visualOffset(*e.indexedRow(e.rowIDs[draggedCell])); dy >= 0 {
+		t.Fatalf("dragged row did not move up, offset=%v", dy)
+	}
+	if _, dy := e.visualOffset(*e.indexedRow(e.rowIDs[otherCell])); dy <= 0 {
+		t.Fatalf("adjacent row did not make space, offset=%v", dy)
+	}
 	tt.Release(sx, ty)
 	tt.Frame()
+	if !e.motion.tableSliding {
+		t.Fatal("row did not animate from the drop position")
+	}
+	for range 5 {
+		tt.Advance(160 * time.Millisecond)
+	}
+	if _, dy := e.visualOffset(*e.indexedRow(e.rowIDs[draggedCell])); e.motion.tableSliding || dy != 0 {
+		t.Fatalf("row did not settle, offset=%v", dy)
+	}
 
 	tbl = e.Doc.Blocks[0]
 	if tbl.Children[1].Children[0].Text() != "R2A" || tbl.Children[2].Children[0].Text() != "R1A" {
@@ -1004,8 +1021,21 @@ func TestTableColumnDragReorderAndEqualWidthSnap(t *testing.T) {
 	if !e.tableColDrag.active || e.tableColDrag.to != 0 {
 		t.Fatalf("column drag did not target column 0: %+v", e.tableColDrag)
 	}
+	cellID := e.Doc.Blocks[0].Children[1].Children[2].ID
+	if dx, _ := e.visualOffset(*e.indexedRow(e.rowIDs[cellID])); dx >= 0 {
+		t.Fatalf("dragged column's cell did not move left, offset=%v", dx)
+	}
 	tt.Release(tx, sy)
 	tt.Frame()
+	if !e.motion.tableSliding {
+		t.Fatal("column did not animate from the drop position")
+	}
+	for range 5 {
+		tt.Advance(160 * time.Millisecond)
+	}
+	if dx, _ := e.visualOffset(*e.indexedRow(e.rowIDs[cellID])); e.motion.tableSliding || dx != 0 {
+		t.Fatalf("column did not settle, offset=%v", dx)
+	}
 
 	hdr := e.Doc.Blocks[0].Children[0].Children
 	if hdr[0].Text() != "ColC" || hdr[1].Text() != "ColA" || hdr[2].Text() != "ColB" {

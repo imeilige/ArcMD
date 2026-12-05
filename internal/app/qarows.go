@@ -13,7 +13,9 @@ const (
 	qaEmptyRow qaRowKind = iota
 	qaQuestionRow
 	qaStepsRow
+	qaApprovalRow
 	qaAnswerRow
+	qaActionsRow
 	qaSourcesRow
 	qaStatusRow
 )
@@ -33,7 +35,7 @@ func (r qaRow) gap() float32 {
 			return 0
 		}
 		return 7
-	case qaSourcesRow:
+	case qaApprovalRow, qaActionsRow, qaSourcesRow:
 		return 10
 	default:
 		return 10
@@ -89,25 +91,48 @@ type qaTurnView struct {
 }
 
 type qaRowsState struct {
-	turn                   *qaTurn
-	epoch                  uint64
-	answer                 string
-	running                bool
-	steps, sources, status bool
+	turn                              *qaTurn
+	epoch                             uint64
+	answer                            string
+	running                           bool
+	steps, approval, actions          bool
+	approvalResolved, approvalAllowed bool
+	actionCount, undoneCount          int
+	actionVer                         uint64
+	sources, status                   bool
 }
 
 func (t *qaTurn) rowsState() qaRowsState {
 	active := t.running || t.revealing
 	waiting := active && t.displayAnswer() == ""
 	hasSteps := len(t.steps) > 0
+	hasApproval := t.pendingApproval != nil
+	var approvalResolved, approvalAllowed bool
+	if hasApproval {
+		approvalResolved = t.pendingApproval.resolved
+		approvalAllowed = t.pendingApproval.allowed
+	}
+	undoneCount := 0
+	for _, card := range t.actions {
+		if card != nil && card.Undone {
+			undoneCount++
+		}
+	}
 	return qaRowsState{
-		turn:    t,
-		epoch:   t.epoch,
-		answer:  t.displayAnswer(),
-		running: active,
-		steps:   hasSteps,
-		sources: !active,
-		status:  (waiting && !hasSteps) || t.stopped || t.err != nil,
+		turn:             t,
+		epoch:            t.epoch,
+		answer:           t.displayAnswer(),
+		running:          active,
+		steps:            hasSteps,
+		approval:         hasApproval,
+		actions:          len(t.actions) > 0,
+		approvalResolved: approvalResolved,
+		approvalAllowed:  approvalAllowed,
+		actionCount:      len(t.actions),
+		undoneCount:      undoneCount,
+		actionVer:        t.actionVer,
+		sources:          !active,
+		status:           (waiting && !hasSteps && !hasApproval) || t.stopped || t.err != nil,
 	}
 }
 
@@ -160,14 +185,20 @@ func (s *qaSession) visibleRowsWith(fs func() *spacefs.FS) []qaRow {
 		// card. Once tool calls arrive, the exploration card integrates the Ghost
 		// and live step status into a single unified card.
 		waiting := active && turn.displayAnswer() == ""
-		if waiting && len(turn.steps) == 0 {
+		if waiting && len(turn.steps) == 0 && turn.pendingApproval == nil {
 			s.rows = append(s.rows, qaRow{turn: turn, kind: qaStatusRow})
 		}
 		if len(turn.steps) > 0 {
 			s.rows = append(s.rows, qaRow{turn: turn, kind: qaStepsRow})
 		}
+		if turn.pendingApproval != nil {
+			s.rows = append(s.rows, qaRow{turn: turn, kind: qaApprovalRow})
+		}
 		for i := range turn.view.blocks {
 			s.rows = append(s.rows, qaRow{turn: turn, kind: qaAnswerRow, index: i})
+		}
+		if len(turn.actions) > 0 {
+			s.rows = append(s.rows, qaRow{turn: turn, kind: qaActionsRow})
 		}
 		if !active && len(turn.view.refs) > 0 {
 			s.rows = append(s.rows, qaRow{turn: turn, kind: qaSourcesRow})

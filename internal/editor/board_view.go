@@ -8,7 +8,6 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
-	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -129,17 +128,12 @@ func (b *Board) Corner(c *ui.Context, o BoardOptions, setReadOnly func(bool)) {
 		}
 		ui.Text(c, countLabel).FontSize(12).TextColor(t.TextMuted).Padding(0, 6).NoWrap()
 
-		links := b.Scene.WikiLinks()
-		var mentions []string
-		if o.LinkedMentions != nil {
-			mentions = o.LinkedMentions()
-		}
 		linkAnchor := toolButton(c, "board-links", iconLink, i18n.T("关联文档"), b.linksPanelOpen)
 		if linkAnchor.Clicked() {
 			b.linksPanelOpen = !b.linksPanelOpen
 		}
 		if b.linksPanelOpen {
-			b.linkedDocsPopover(c, linkAnchor, wb, t, links, mentions, o)
+			b.linkedDocsPopover(c, linkAnchor, wb, t, o)
 		}
 
 		if o.ExportSVG != nil {
@@ -158,21 +152,26 @@ func (b *Board) Corner(c *ui.Context, o BoardOptions, setReadOnly func(bool)) {
 	})
 }
 
-func (b *Board) linkedDocsPopover(c *ui.Context, anchor ui.Element, wb WhiteboardStyle, t *ui.Theme, links []wiki.Link, mentions []string, o BoardOptions) {
+func (b *Board) linkedDocsPopover(c *ui.Context, anchor ui.Element, wb WhiteboardStyle, t *ui.Theme, o BoardOptions) {
 	ui.Popover(c, anchor, &b.linksPanelOpen, func() {
 		col := ui.Column(c.Key("board-links-pop")).Width(250).Padding(10).Gap(8).Radius(10).
 			Background(wb.IslandFill).Border(1, wb.IslandBorder).Shadow(0, 6, 18, 0, wb.IslandShadow)
 		col.Children(func() {
 			seen := map[string]bool{}
 			var targets []string
-			for _, l := range links {
+			for _, l := range b.Scene.WikiLinks() {
 				k := strings.ToLower(l.Target)
 				if !seen[k] {
 					seen[k] = true
 					targets = append(targets, l.Target)
 				}
 			}
-			if len(targets) == 0 && len(mentions) == 0 {
+			var mentions []string
+			var loading bool
+			if o.LinkedMentions != nil {
+				mentions, loading = o.LinkedMentions()
+			}
+			if !loading && len(targets) == 0 && len(mentions) == 0 {
 				ui.Text(c, i18n.T("白板暂无关联文档")).FontSize(13).FontWeight(500).TextColor(t.Text)
 				ui.Text(c, i18n.T("在图形属性或文字中输入 [[文档名]] 即可关联")).FontSize(12).TextColor(t.TextMuted)
 				return
@@ -195,6 +194,9 @@ func (b *Board) linkedDocsPopover(c *ui.Context, anchor ui.Element, wb Whiteboar
 						o.OpenWiki(target, false)
 					}
 				}
+			}
+			if loading {
+				ui.Text(c, i18n.T("正在查找…")).FontSize(12).TextColor(t.TextMuted)
 			}
 			if len(mentions) > 0 {
 				ui.Text(c, i18n.T("引用了当前白板的文档")).FontSize(11).FontWeight(600).TextColor(t.TextMuted).Padding(4, 0, 0, 0)
@@ -298,9 +300,11 @@ func (b *Board) floatingToolIsland(c *ui.Context, wb WhiteboardStyle, o BoardOpt
 				b.libraryOpen = !b.libraryOpen
 				b.shapesPopoverOpen = false
 			}
-			gridBtn := b.islandIconBtn(c, "tool-grid", iconBoardGrid, i18n.T("切换点阵网格"), b.ShowGrid, wb, t)
+			gridBtn := b.islandIconBtn(c, "tool-grid", iconBoardGrid, i18n.T("切换点阵网格"), b.ShowGrid, wb, t).Label(i18n.T("切换点阵网格"))
 			if gridBtn.Clicked() {
 				b.ShowGrid = !b.ShowGrid
+				b.Scene.AppState.GridModeEnabled = new(b.ShowGrid)
+				b.bump(true)
 			}
 			if o.Compact {
 				if o.ExpandModal != nil {

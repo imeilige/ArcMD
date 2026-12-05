@@ -16,8 +16,14 @@ import (
 // switchApp is a test app with three spaces: Personal, Work and Travel.
 func switchApp(t *testing.T) (*App, *ui.Tester) {
 	a, tt := newTestApp(t)
-	a.state.Add("Work", t.TempDir())
-	a.state.Add("Travel", t.TempDir())
+	for _, sp := range []*space.Space{
+		a.state.Add("Work", t.TempDir()),
+		a.state.Add("Travel", t.TempDir()),
+	} {
+		if sp != nil && sp.Theme != nil {
+			sp.Theme.Noise = 0
+		}
+	}
 	tt.Frame()
 	return a, tt
 }

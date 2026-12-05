@@ -321,19 +321,18 @@ func TestNumberedListsCountByIndent(t *testing.T) {
 	}
 }
 
-func TestAddButtonOpensSlashMenuBelowBlock(t *testing.T) {
+func TestAddButtonInsertsAnUndoableEmptyParagraph(t *testing.T) {
 	e, tt := newTester("First\n\nSecond")
 	bounds, _ := tt.Find("文档")
 	p := e.handles[0].plus()
 	tt.Move(bounds.X+p.X+10, bounds.Y+p.Y+10)
 	tt.ClickAt(bounds.X+p.X+10, bounds.Y+p.Y+10)
 	tt.Frame()
-	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[1].Text() != "/" || !e.slashOpen {
+	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[1].Text() != "" || e.slashOpen {
 		t.Fatal("add button", e.Text(), e.slashOpen)
 	}
-	tt.Key(0, ui.KeyEscape)
 	tt.Key(ui.Cmd, ui.KeyZ)
-	if len(e.Doc.Blocks) != 2 {
+	if len(e.Doc.Blocks) != 2 || e.Text() != "First\nSecond" {
 		t.Fatal("add undo", e.Text())
 	}
 }
@@ -933,48 +932,112 @@ func TestCalloutEmoji(t *testing.T) {
 	}
 }
 
-func TestClickingAGapAddsAParagraph(t *testing.T) {
-	e, tt := newTester("# T\n\n```go\nx\n```\n\n```go\ny\n```")
+func TestEnterBeforeHeadingUnderImage(t *testing.T) {
+	e, tt := newTester("![](photo.png)\n\n#### **四级标题**")
+	before := e.Doc.Clone()
+	heading := e.Doc.Leaves()[1]
+	bounds, _ := tt.Find("文档")
+	caret, _, ok := e.BoundsForRange(ui.TextInputRange{Start: heading.Start, End: heading.Start})
+	if !ok {
+		t.Fatal("missing heading caret")
+	}
+	tt.ClickAt(bounds.X+caret.X+1, bounds.Y+caret.Y+caret.H/2)
+	tt.Key(0, ui.KeyEnter)
+	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[1].Kind != "paragraph" || e.Doc.Blocks[1].Text() != "" ||
+		!document.SameBlock(e.Doc.Blocks[0], before.Blocks[0]) || !document.SameBlock(e.Doc.Blocks[2], before.Blocks[1]) {
+		t.Fatalf("Enter at the start of the heading: %v", blockKindsAndTexts(e.Doc.Blocks))
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if !document.SameDocument(e.Doc, before) || e.Caret != heading.Start || e.Anchor != heading.Start {
+		t.Fatal("undo did not restore the heading and its caret")
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	tt.Type("图片说明")
+	p := e.Doc.Blocks[1]
+	if p.Text() != "图片说明" || p.Runs[0].Style != (document.Style{}) {
+		t.Fatalf("typing in the inserted paragraph: %+v", p)
+	}
+	saved := ExportMarkdown(e.Doc)
+	if got := ImportMarkdown(saved).Blocks; len(got) != 3 || got[0].Kind != "image" || got[1].Text() != "图片说明" ||
+		got[1].Kind != "paragraph" || got[2].Kind != "heading" || got[2].Level != 4 || got[2].Text() != "四级标题" {
+		t.Fatalf("Markdown round trip after typing: %q", saved)
+	}
+}
+
+func TestClickingBetweenBlocksDoesNotInsertParagraph(t *testing.T) {
+	const code = "```go\nvar x = 1\n```"
+	const formula = "$$\nx^2\n$$"
+	for _, tc := range []struct{ name, first, second string }{
+		{"code-code", code, code},
+		{"math-math", formula, formula},
+		{"code-math", code, formula},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, tt := newTester("# Title\n\n" + tc.first + "\n\n" + tc.second)
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			focus(e, tt)
+			bounds, ok := tt.Find("文档")
+			if !ok || len(e.handles) != 3 {
+				t.Fatal("expected an editor with a title and two consecutive blocks")
+			}
+			// The old insertion strip was centered 4 DIP above the next block.
+			x := bounds.X + e.padding + e.bodyWidth()/2
+			y := bounds.Y + e.indexedHandle(2).top - 4
+			tt.Move(x, y)
+			tt.Frame()
+			if got := tt.Cursor(); got == ui.CursorPointer {
+				t.Error("hovering between blocks shows a clickable insertion target")
+			}
+			before := e.Revision()
+			tt.ClickAt(x, y)
+			if e.Revision() != before || len(e.Doc.Blocks) != 3 {
+				t.Fatal("clicking between blocks edited the document")
+			}
+		})
+	}
+}
+
+func TestClickingDocumentEndAddsAnUndoableParagraph(t *testing.T) {
+	e, tt := newTester("# Title\n\n```go\nx\n```")
 	focus(e, tt)
 	bounds, _ := tt.Find("文档")
-	gaps := e.gaps()
-	if len(gaps) != 2 || gaps[0].end || !gaps[1].end {
-		t.Fatalf("gaps between and after closing code: %+v", gaps)
+	end, ok := e.endParagraphRect()
+	if !ok {
+		t.Fatal("expected an insertion target after the final code block")
 	}
-	// Under the pointer the gap shows; elsewhere the page is as it was.
-	end := gaps[1].rect
-	tt.Move(bounds.X+end.X+40, bounds.Y+end.Y+end.H/2)
+	x, y := bounds.X+end.X+40, bounds.Y+end.Y+end.H/2
+	tt.Move(x, y)
 	tt.Frame()
-	tt.Frame()
-	if _, ok := e.hoveredGap(); !ok || tt.Cursor() != ui.CursorPointer {
-		t.Fatal("the gap under the pointer does not show a hand", tt.Cursor())
+	if _, ok := e.hoveredEndParagraph(); !ok || tt.Cursor() != ui.CursorPointer {
+		t.Fatalf("document-end insertion target is not active: cursor=%v", tt.Cursor())
 	}
-	tt.ClickAt(bounds.X+end.X+40, bounds.Y+end.Y+end.H/2)
+	tt.ClickAt(x, y)
+	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[2].Kind != "paragraph" || e.Doc.Blocks[2].Text() != "" {
+		t.Fatalf("click at the end did not append an empty paragraph: %q", e.Text())
+	}
+	if _, ok := e.endParagraphRect(); ok {
+		t.Fatal("a trailing paragraph needs no insertion target")
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if len(e.Doc.Blocks) != 2 {
+		t.Fatal("appending a paragraph is not its own undo step")
+	}
+	tt.ClickAt(x, y)
 	tt.Type("after")
-	if len(e.Doc.Blocks) != 4 || e.Doc.Blocks[3].Kind != "paragraph" || e.Doc.Blocks[3].Text() != "after" {
-		t.Fatalf("click after the last block: %q", e.Text())
-	}
-	if gaps = e.gaps(); len(gaps) != 1 {
-		t.Fatalf("a paragraph at the end needs no gap: %+v", gaps)
-	}
-	between := gaps[0].rect
-	tt.ClickAt(bounds.X+between.X+40, bounds.Y+between.Y+between.H/2)
-	tt.Type("between")
-	if len(e.Doc.Blocks) != 5 || e.Doc.Blocks[2].Text() != "between" || e.Doc.Blocks[1].Text() != "x" || e.Doc.Blocks[3].Text() != "y" {
-		t.Fatalf("click between two code blocks: %q", e.Text())
-	}
-	if len(e.gaps()) != 0 {
-		t.Fatal("gaps remain")
+	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[2].Text() != "after" || e.Doc.Blocks[1].Text() != "x" {
+		t.Fatalf("click at the end did not focus the new paragraph: %q", e.Text())
 	}
 	tt.Key(ui.Cmd, ui.KeyZ)
 	tt.Key(ui.Cmd, ui.KeyZ)
-	if len(e.Doc.Blocks) != 4 {
-		t.Fatal("adding the paragraph is not its own undo step")
+	if len(e.Doc.Blocks) != 2 {
+		t.Fatal("expected the final code block after undoing the insertion and typing")
 	}
-	e.ReadOnly = true
-	e.Doc.Blocks = e.Doc.Blocks[:3]
-	if len(e.gaps()) != 0 {
-		t.Fatal("a read-only page offers gaps")
+	e.SetReadOnly(true)
+	tt.Frame()
+	tt.Move(x, y)
+	tt.ClickAt(x, y)
+	if _, ok := e.endParagraphRect(); ok || len(e.Doc.Blocks) != 2 {
+		t.Fatal("a read-only page offers an insertion target")
 	}
 }
 
@@ -1391,8 +1454,17 @@ func TestLeftPlusClickOnFoldableHeadingAndTable(t *testing.T) {
 				if len(e.BlockSelection()) != 0 {
 					t.Fatalf("plus click at %+v hijacked by block selection: %v", p, e.BlockSelection())
 				}
-				if len(e.Doc.Blocks) != before+1 || !e.slashOpen {
-					t.Fatalf("plus click on %s did not insert block + open slash menu: blocks %d->%d slashOpen=%v", kind, before, len(e.Doc.Blocks), e.slashOpen)
+				if len(e.Doc.Blocks) != before+1 || e.slashOpen {
+					t.Fatalf("plus click on %s should insert without opening a menu: blocks %d->%d slashOpen=%v", kind, before, len(e.Doc.Blocks), e.slashOpen)
+				}
+				paragraph := e.Doc.Blocks[target.index+1]
+				if paragraph.Kind != "paragraph" || paragraph.Text() != "" || e.LeafAt(e.Caret).Block.ID != paragraph.ID {
+					t.Fatalf("plus click did not focus an empty paragraph directly below %s", kind)
+				}
+				tt.Type("/")
+				tt.Frame()
+				if !e.slashOpen || paragraph.Text() != "/" {
+					t.Fatal("typing / in the new paragraph did not open the insertion menu")
 				}
 			})
 		}

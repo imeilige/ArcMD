@@ -209,7 +209,8 @@ func consumeOperand(rest []*node, greedyTerm bool) []*node {
 			if !greedyTerm && closedParen {
 				break
 			}
-			if k == "rel" || k == "xarrow" || k == "punct" || k == "close" || k == "mod" || k == "pmod" || k == "pod" || k == "bmod" {
+			if k == "rel" || k == "xarrow" || k == "punct" || k == "close" || k == "mod" || k == "pmod" || k == "pod" || k == "bmod" ||
+				(k == "stacklabel" && class(m) == "rel") {
 				break
 			}
 			if k == "bin" {

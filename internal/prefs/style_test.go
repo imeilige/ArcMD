@@ -193,7 +193,7 @@ func TestLoadStyleFileAndDefaultTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultStyleTemplateJSON failed ParseStyle: %v\n%s", err, tpl)
 	}
-	if parsedTpl.BoldWeight == 0 || parsedTpl.Light.Paper == "" || parsedTpl.Dark.Paper == "" {
+	if parsedTpl.BoldWeight == 0 {
 		t.Fatalf("DefaultStyleTemplateJSON missing starter fields: %+v", parsedTpl)
 	}
 
@@ -204,8 +204,8 @@ func TestLoadStyleFileAndDefaultTemplate(t *testing.T) {
 	if err != nil || loaded == nil {
 		t.Fatalf("LoadStyleFile(valid) = (%+v, %v)", loaded, err)
 	}
-	if loaded.Light.Paper != "#FFFFFF" || loaded.Dark.Paper != "#1F2023" {
-		t.Fatalf("unexpected template paper defaults: light=%q dark=%q", loaded.Light.Paper, loaded.Dark.Paper)
+	if !loaded.Light.IsZero() || !loaded.Dark.IsZero() {
+		t.Fatalf("starter file overrides the paper preset: %+v", loaded)
 	}
 
 	if err := os.WriteFile(missingPath, []byte(`{"tableAlign":"diagonal"}`), 0o644); err != nil {

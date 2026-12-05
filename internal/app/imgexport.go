@@ -413,7 +413,7 @@ func (a *App) imageExportView(c *ui.Context) {
 						FontSize(12).TextColor(t.TextMuted)
 				}
 				ui.Row(c).Justify(ui.End).Children(func() {
-					if ui.Button(c.Key("cancel-img-export"), i18n.T("取消导出")).Clicked() {
+					if a.button(c, "cancel-img-export", i18n.T("取消导出"), sbtnSecondary, false).Clicked() {
 						job.open = false
 					}
 				})
@@ -608,14 +608,14 @@ func (a *App) longImageOptionsModal(c *ui.Context, job *imgExport) {
 
 			// Footer actions
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c.Key("img-export-copy"), i18n.T("复制到剪贴板")).Clicked() {
+				if a.button(c, "img-export-copy", i18n.T("复制到剪贴板"), sbtnSecondary, false).Clicked() {
 					action = "copy"
 				}
 				ui.Spacer(c)
-				if ui.Button(c.Key("img-export-cancel"), i18n.T("取消")).Clicked() {
+				if a.button(c, "img-export-cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
 					action = "cancel"
 				}
-				if ui.PrimaryButton(c.Key("img-export-submit"), i18n.T("导出图片")).Clicked() {
+				if a.button(c, "img-export-submit", i18n.T("导出图片"), sbtnPrimary, false).Clicked() {
 					action = "export"
 				}
 			})

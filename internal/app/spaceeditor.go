@@ -57,6 +57,7 @@ func knobAt(hex string) (x, y float32) {
 // placeKnob puts key color i under the point (from the pad's center); the
 // others keep their places round the wheel from it.
 func placeKnob(th *space.Theme, i int, x, y float32) {
+	th.TimeGradient = false
 	angle := math.Atan2(float64(y), float64(x))*180/math.Pi - space.WheelOffset(i)
 	sat := min(1, math.Hypot(float64(x), float64(y))/padReach)
 	for j := range th.Colors {
@@ -69,6 +70,7 @@ func addKey(th *space.Theme) {
 	if len(th.Colors) == 0 || len(th.Colors) >= 3 {
 		return
 	}
+	th.TimeGradient = false
 	h, s, _ := space.HSB(space.Components(th.Colors[0]))
 	th.Colors = append(th.Colors, space.WheelColor(h+space.WheelOffset(len(th.Colors)), s))
 }
@@ -134,22 +136,32 @@ func (a *App) themeCard(c *ui.Context, f *spaceForm, anchor ui.Element) {
 	})
 }
 
-// appearanceSwitch is the segmented control of Auto / Light / Dark.
-func appearanceSwitch(c *ui.Context, th *space.Theme, ink ui.Color) ui.Element {
+// appearanceSwitch is the segmented control of Sun Cycle / Auto / Light / Dark.
+func appearanceSwitch(c *ui.Context, f *spaceForm, ink ui.Color, now time.Time) ui.Element {
+	th := &f.theme
+	sunSnap := space.SunAt(now)
+	sunTip := fmt.Sprintf("%s · %s", i18n.T("随时间流转"), i18n.T(sunSnap.StageName))
 	modes := []struct {
-		value, label string
-		icon         *ui.SVG
+		key, value, label, tip string
+		icon                   *ui.SVG
+		isTime                 bool
 	}{
-		{space.AppearanceAuto, i18n.T("跟随系统"), iconSparkles},
-		{space.AppearanceLight, i18n.T("浅色"), iconSun},
-		{space.AppearanceDark, i18n.T("深色"), iconMoon},
+		{"time", space.AppearanceAuto, i18n.T("随时间流转"), sunTip, iconClock, true},
+		{"auto", space.AppearanceAuto, i18n.T("跟随系统"), i18n.T("跟随系统"), iconSparkles, false},
+		{"light", space.AppearanceLight, i18n.T("浅色"), i18n.T("浅色"), iconSun, false},
+		{"dark", space.AppearanceDark, i18n.T("深色"), i18n.T("深色"), iconMoon, false},
 	}
 	return ui.Row(c.Key("appearance")).Padding(3).Gap(2).Radius(10).Background(ink.Alpha(0.08)).
 		Role(ui.RoleRadioGroup).Label(i18n.T("外观")).FocusGroup(ui.Horizontal).Children(func() {
 		for _, m := range modes {
-			on := th.Appearance == m.value
-			b := ui.Box(c.Key("mode-"+m.value)).Size(40, 26).Radius(7).Center().Cursor(ui.CursorPointer).
-				Focusable().Role(ui.RoleRadio).Label(m.label).Tooltip(m.label).Checked(on)
+			var on bool
+			if m.isTime {
+				on = th.IsTimeGradient()
+			} else {
+				on = !th.IsTimeGradient() && th.Appearance == m.value
+			}
+			b := ui.Box(c.Key("mode-"+m.key)).Size(38, 26).Radius(7).Center().Cursor(ui.CursorPointer).
+				Focusable().Role(ui.RoleRadio).Label(m.label).Tooltip(m.tip).Checked(on)
 			alpha := float32(0.55)
 			switch {
 			case on:
@@ -165,7 +177,21 @@ func appearanceSwitch(c *ui.Context, th *space.Theme, ink ui.Color) ui.Element {
 			}
 			b.Children(func() { ui.Icon(c, m.icon).FontSize(14).TextColor(color) })
 			if b.Clicked() {
-				th.Appearance = m.value
+				if m.isTime {
+					th.TimeGradient = true
+					th.Appearance = space.AppearanceAuto
+					if th.Noise == 0 {
+						th.Noise = 1
+					}
+					if th.Intensity < 1 {
+						th.Intensity = 1
+					}
+					f.initialColors = slices.Clone(th.Colors)
+					f.initialAppearance = th.Appearance
+				} else {
+					th.TimeGradient = false
+					th.Appearance = m.value
+				}
 			}
 		}
 	})
@@ -229,33 +255,63 @@ func (a *App) colorPad(c *ui.Context, f *spaceForm, ink ui.Color, size float32) 
 		}
 
 		preview := lookOf(*th, a.docTheme.Dark)
-		for i, hex := range th.Colors {
-			d, ring := float32(knobOther), float32(2.5)
-			if i == 0 {
-				d, ring = knobMain, 3.5
-			}
-			k := ui.Box(c.Key(fmt.Sprintf("knob%d", i))).Absolute().PassThrough()
-			d *= scale * k.Animate("scale", knobScale(f.knob == i, hovered == i && f.knob < 0), 120*time.Millisecond)
-			x, y := knobAt(hex)
-			fill := ui.Hex(hex)
-			if i < len(preview.stops) {
-				if preview.Solid {
-					fill = preview.stops[i].Over(materialGrey(preview.systemDark))
-				} else {
-					fill = preview.stops[i]
+		if th.IsTimeGradient() {
+			now := today()
+			snap := space.SunAt(now)
+			cardW, cardH := float32(96)*scale, float32(124)*scale
+			skyCard := ui.Column(c.Key("sun-preview")).Absolute().PassThrough().
+				Left(half-cardW/2).Top(half-cardH/2).Size(cardW, cardH).
+				Radius(16*scale).Border(2, white).Shadow(0, 4, 14, 0, black.Alpha(0.22)).
+				Clip().Center().Gap(3)
+			skyCard.Draw(func(p *ui.Painter, r ui.Rect) {
+				stops := make([]ui.GradientStop, 4)
+				for i, h := range snap.Stops {
+					stops[i] = ui.GradientStop{Color: ui.Hex(h), At: float32(i) / 3}
 				}
+				p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: stops}, 16*scale)
+			})
+			skyInk := ui.Hex(space.InkHex(snap.Accent))
+			if snap.Dark {
+				skyInk = white.Alpha(0.95)
 			}
-			k.Left(half+x*scale-d/2).Top(half+y*scale-d/2).Size(d, d).Radius(d/2).Background(fill).
-				Border(ring, white).Shadow(0, 2, 6, 0, black.Alpha(0.28))
+			skyCard.Children(func() {
+				ui.Text(c, i18n.T(snap.StageName)).FontSize(12.5).FontWeight(650).TextColor(skyInk).NoWrap()
+				ui.Text(c, now.Format("15:04")).FontSize(11).FontFeatures("tnum").TextColor(skyInk.Alpha(0.78)).NoWrap()
+			})
+		} else {
+			for i, hex := range th.Colors {
+				d, ring := float32(knobOther), float32(2.5)
+				if i == 0 {
+					d, ring = knobMain, 3.5
+				}
+				k := ui.Box(c.Key(fmt.Sprintf("knob%d", i))).Absolute().PassThrough()
+				d *= scale * k.Animate("scale", knobScale(f.knob == i, hovered == i && f.knob < 0), 120*time.Millisecond)
+				x, y := knobAt(hex)
+				fill := ui.Hex(hex)
+				if i < len(preview.stops) {
+					if preview.Solid {
+						fill = preview.stops[i].Over(materialGrey(preview.systemDark))
+					} else {
+						fill = preview.stops[i]
+					}
+				}
+				k.Left(half+x*scale-d/2).Top(half+y*scale-d/2).Size(d, d).Radius(d/2).Background(fill).
+					Border(ring, white).Shadow(0, 2, 6, 0, black.Alpha(0.28))
+			}
 		}
 
-		appearanceSwitch(c, th, ink).Absolute().Left(half - 66).Top(16)
+		appearanceSwitch(c, f, ink, today()).Absolute().Left(half - 82).Top(16)
 		ui.Row(c.Key("keys")).Absolute().Left(half - 29).Top(size - 42).Gap(6).Children(func() {
-			if editorButton(c, "less", iconMinus, i18n.T("减少颜色"), 26, ink, false, len(th.Colors) > 1).Clicked() {
+			if editorButton(c, "less", iconMinus, i18n.T("减少颜色"), 26, ink, false, !th.IsTimeGradient() && len(th.Colors) > 1).Clicked() {
+				th.TimeGradient = false
 				th.Colors = th.Colors[:len(th.Colors)-1]
 			}
-			if editorButton(c, "more", iconPlus, i18n.T("增加颜色"), 26, ink, false, len(th.Colors) < 3).Clicked() {
-				addKey(th)
+			if editorButton(c, "more", iconPlus, i18n.T("增加颜色"), 26, ink, false, th.IsTimeGradient() || len(th.Colors) < 3).Clicked() {
+				if th.IsTimeGradient() {
+					th.TimeGradient = false
+				} else {
+					addKey(th)
+				}
 			}
 		})
 	})
@@ -312,13 +368,14 @@ func swatches(c *ui.Context, f *spaceForm, ink ui.Color) {
 				sw.LinearGradient(ui.LinearGradient{From: ui.Hex(colors[0]), To: ui.Hex(to), Angle: 135})
 				s := sw.Animate("scale", knobScale(sw.Pressed(), sw.Hovered()), 120*time.Millisecond)
 				sw.Scale(s, s)
-				if slices.Equal(colors, f.theme.Colors) {
+				if !f.theme.IsTimeGradient() && slices.Equal(colors, f.theme.Colors) {
 					sw.Border(2, white)
 					sw.Shadow(0, 0, 0, 1.5, ink.Alpha(0.35))
 				} else {
 					sw.Border(1, ink.Alpha(0.12))
 				}
 				if sw.Clicked() {
+					f.theme.TimeGradient = false
 					f.theme.Colors = slices.Clone(colors)
 				}
 			}

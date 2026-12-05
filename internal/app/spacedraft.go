@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,9 +61,13 @@ func (a *App) spaceDraft(c *ui.Context, f *spaceForm) {
 	}
 	form := ui.Column(c.Key("space-form")).Grow(1).MinHeight(0).Gap(8).Padding(14, 0, 0, 0)
 	form.Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(4).Margin(0, 0, 16, 0).Children(func() {
+		subtitle := i18n.T("空间用于整理文档和文件夹。")
+		if f.root != "" {
+			subtitle = i18n.T("就地使用已有文件夹，不拷贝文件。")
+		}
+		ui.Column(c).AlignItems(ui.Center).Gap(4).Margin(0, 0, 14, 0).Children(func() {
 			ui.Text(c, i18n.T("新建空间")).FontSize(17).FontWeight(600).TextColor(t.Text)
-			ui.Text(c, i18n.T("空间用于整理文档和文件夹。")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
+			ui.Text(c, subtitle).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
 		})
 
 		tile(ui.Row(c.Key("space-form-header")), false).Padding(0, 6).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -117,6 +122,72 @@ func (a *App) spaceDraft(c *ui.Context, f *spaceForm) {
 			}
 		})
 
+		if f.root == "" {
+			openExisting := tile(ui.Row(c.Key("draft-open-existing")), true).Padding(0, 12).Gap(7).
+				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Focusable().
+				Role(ui.RoleButton).Label(i18n.T("打开已有文件夹…")).
+				Tooltip(i18n.T("就地使用本地或共享文件夹作为空间，不拷贝文件"))
+			openExisting.Children(func() {
+				ui.Icon(c, iconFolderOpen).FontSize(14).TextColor(t.Accent).Shrink(0)
+				ui.Text(c, i18n.T("打开已有文件夹…")).FontSize(12.5).FontWeight(500).TextColor(t.Text).SingleLine()
+			})
+			if openExisting.Clicked() {
+				a.chooseFolder()
+			}
+		} else {
+			info := f.folderInfo
+			ui.Column(c.Key("draft-folder-info")).Radius(fieldR).Background(field(t)).Padding(9, 11).Gap(6).Children(func() {
+				ui.Text(c, shortPath(root)).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Tooltip(root)
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					if info.existingSpace != nil {
+						ui.Icon(c, iconAlert).FontSize(13).TextColor(t.Warning).Shrink(0)
+						ui.Text(c, fmt.Sprintf(i18n.T("已是空间「%s」"), info.existingSpace.Name)).
+							FontSize(12).FontWeight(500).TextColor(t.Warning).SingleLine().MinWidth(0)
+					} else {
+						ui.Icon(c, iconLink).FontSize(12.5).TextColor(t.Accent).Shrink(0)
+						status := i18n.T("就地打开 · 不拷贝文件")
+						if info.docCount > 0 {
+							countStr := fmt.Sprintf("%d", info.docCount)
+							if info.docTruncated {
+								countStr += "+"
+							}
+							status = fmt.Sprintf(i18n.T("就地打开 · 含 %s 篇文档"), countStr)
+						}
+						ui.Text(c, status).FontSize(12).TextColor(t.Text).SingleLine().MinWidth(0)
+					}
+				})
+				if info.existingSpace == nil && info.overlapSpace != nil {
+					ui.Text(c, fmt.Sprintf(i18n.T("与空间「%s」目录重叠"), info.overlapSpace.Name)).
+						FontSize(11).TextColor(t.TextMuted).SingleLine()
+				}
+				if info.existingSpace == nil && !a.isManagedSpaceRoot(root) {
+					extRow := ui.Row(c.Key("draft-external-history")).Padding(4, 2).Gap(7).Radius(6).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().
+						Role(ui.RoleCheckBox).Checked(f.externalHistory).
+						Label(i18n.T("历史记录外置（不写入 .arcmd）")).
+						Tooltip(i18n.T("版本历史保存在 ArcMD 数据目录，不修改共享文件夹或 Git 仓库"))
+					if extRow.Hovered() {
+						extRow.Background(hoverFill(t))
+					}
+					extRow.Children(func() {
+						box := ui.Box(c).Size(15, 15).Radius(4).Center().Shrink(0)
+						if f.externalHistory {
+							box.Background(t.Accent).Children(func() {
+								ui.Icon(c, iconCheck).FontSize(10).TextColor(white)
+							})
+						} else {
+							box.Border(1, t.TextMuted.Alpha(0.55))
+						}
+						ui.Text(c, i18n.T("历史记录外置（不写入 .arcmd）")).FontSize(11.5).TextColor(t.Text).SingleLine().MinWidth(0)
+					})
+					if extRow.Clicked() {
+						f.externalHistory = !f.externalHistory
+						f.externalHistoryTouched = true
+					}
+				}
+			})
+		}
+
 		theme := tile(ui.Box(c.Key("space-theme")), true).Center().Cursor(ui.CursorPointer).Focusable().
 			Role(ui.RoleButton).Label(i18n.T("编辑主题")).Expanded(f.cardOpen)
 		if f.cardOpen {
@@ -129,8 +200,14 @@ func (a *App) spaceDraft(c *ui.Context, f *spaceForm) {
 
 		ui.Spacer(c)
 		blank := strings.TrimSpace(f.name) == ""
-		if ui.PrimaryButton(c.Key("space-submit"), i18n.T("创建空间")).Height(fieldH).Radius(fieldR).FontSize(13).
-			Tooltip("Enter").Disabled(blank).Clicked() {
+		submitLabel := i18n.T("创建空间")
+		submitDisabled := blank
+		if f.folderInfo.existingSpace != nil {
+			submitLabel = i18n.T("切换到此空间")
+			submitDisabled = false
+		}
+		if ui.PrimaryButton(c.Key("space-submit"), submitLabel).Height(fieldH).Radius(fieldR).FontSize(13).
+			Tooltip("Enter").Disabled(submitDisabled).Clicked() {
 			a.submitSpace()
 		}
 		cancel := tile(ui.Box(c.Key("space-cancel")), true).Center().Cursor(ui.CursorPointer).Focusable().
@@ -173,6 +250,15 @@ func (a *App) draftState(c *ui.Context) {
 	ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
 		spaceGlyph(c, f.icon, f.symbol, name, 40, t.Accent)
 		ui.Text(c, name).FontSize(20).Bold()
-		ui.Text(c, i18n.T("命名空间、挑选颜色，按 Enter 创建。")).TextColor(t.TextMuted)
+		if f.root != "" {
+			ui.Text(c, shortPath(f.root)).FontSize(12.5).TextColor(t.TextMuted).MaxWidth(440).SingleLine()
+			if f.folderInfo.existingSpace != nil {
+				ui.Text(c, i18n.T("此文件夹已关联空间，按 Enter 直接切换。")).TextColor(t.TextMuted)
+			} else {
+				ui.Text(c, i18n.T("就地使用此文件夹，不拷贝文件；按 Enter 创建。")).TextColor(t.TextMuted)
+			}
+		} else {
+			ui.Text(c, i18n.T("命名空间、挑选颜色，按 Enter 创建。")).TextColor(t.TextMuted)
+		}
 	})
 }

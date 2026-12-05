@@ -196,7 +196,15 @@ func (e *Editor) imageCanvas(c *ui.Context, w, h float32) {
 			}
 		}
 		if v.bitmap != nil {
-			p.Image(v.bitmap, dst, ui.Contain)
+			bitmap := v.bitmap
+			if !reduceMotion && len(v.frames) >= 2 && len(v.delays) == len(v.frames) {
+				frame, next := (ImageResource{Bitmap: v.bitmap, Frames: v.frames, Delays: v.delays}).frameAt(p.Now())
+				if next > 0 {
+					bitmap = frame
+					p.After(next)
+				}
+			}
+			p.Image(bitmap, dst, ui.Contain)
 		} else if svg := v.svgFor(c.Theme().Dark); svg != nil {
 			p.Image(svg, dst, ui.Contain)
 		}

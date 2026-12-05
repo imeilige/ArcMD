@@ -39,7 +39,11 @@ func TestSystemOpenExternalMarkdownPreservesSource(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "External.arcmd")); !os.IsNotExist(err) {
 		t.Fatal("opening converted Markdown")
 	}
-	if a.openSystemFile(dir) || a.openSystemFile(file+".missing") {
+	badFile := filepath.Join(dir, "External.bin")
+	if err := os.WriteFile(badFile, []byte{0x00, 0x01}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if a.openSystemFile(badFile) || a.openSystemFile(file+".missing") {
 		t.Fatal("invalid input accepted")
 	}
 }

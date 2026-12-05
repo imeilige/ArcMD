@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/agent"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/fuzzy"
@@ -43,10 +44,11 @@ type palette struct {
 
 // action is a result of the command bar.
 type action struct {
-	kind  string // "文档", "最近", "内容", "空间", "命令", "插件"
-	title string
-	hint  string
-	run   func()
+	kind     string // "文档", "最近", "内容", "空间", "命令", "插件"
+	title    string
+	hint     string
+	keywords string
+	run      func()
 	// doc is the document a document's action opens, to leave its text hit
 	// out; snippet and match show where a text hit found the query.
 	doc      place
@@ -294,14 +296,25 @@ func (a *App) actions() []action {
 		cmd(i18n.T("更改空间图标…"), "", func() { a.editSpaceProperty(active, "icon") })
 		if !active.IsExternal() {
 			cmd(i18n.T("重命名空间…"), "", func() { a.editSpaceProperty(active, "name") })
+			cmd(i18n.T("刷新当前空间文件夹"), "", func() { a.refreshSpaceFolder(active, true) })
+			cmd(i18n.T("更换当前空间文件夹…"), "", func() { a.relocateSpaceFolder(active) })
+			if active.ExternalHistory {
+				cmd(i18n.T("将版本历史保留在空间文件夹内"), "", func() { a.setSpaceExternalHistory(active, false) })
+			} else {
+				cmd(i18n.T("将版本历史移至 ArcMD 数据目录"), "", func() { a.setSpaceExternalHistory(active, true) })
+			}
 			cmd(i18n.T("选择附件目录…"), "", func() { a.chooseAttachmentsFolder(active) })
 			cmd(i18n.T("使用文档同名的 .assets 附件目录"), "", func() { a.setPerDocAssets(active, true) })
 			cmd(i18n.T("恢复默认附件目录"), "", func() { a.setAttachmentsFolder(active, "") })
+			cmd(i18n.T("清理未引用附件…"), "", func() { a.openAttachmentCleanup(active) })
 		}
 	}
 	cmd(i18n.T("切换侧边栏"), a.keyLabel("sidebar"), a.toggleSidebar)
 	cmd(i18n.T("资料库"), a.keyLabel("library"), a.toggleLibrary)
 	cmd(i18n.T("所有空间"), a.keyLabel("overview"), a.toggleOverview)
+	if active != nil && !active.IsExternal() {
+		cmd(i18n.T("空间书桌"), a.keyLabel("space-home"), a.openSpaceHome)
+	}
 	focus := i18n.T("进入专注模式")
 	if a.focus {
 		focus = i18n.T("退出专注模式")
@@ -404,6 +417,11 @@ func (a *App) actions() []action {
 		dim = i18n.T("专注模式下淡化其他段落")
 	}
 	cmd(dim, "", a.toggleDim)
+	minimap := i18n.T("显示文档小地图")
+	if a.prefs.Minimap {
+		minimap = i18n.T("隐藏文档小地图")
+	}
+	cmd(minimap, a.keyLabel("minimap"), a.toggleMinimap)
 	space := i18n.T("开启中英文自动加空格")
 	if a.prefs.AutoSpace {
 		space = i18n.T("关闭中英文自动加空格")
@@ -440,13 +458,53 @@ func (a *App) actions() []action {
 	cmd(i18n.T("自定义工具栏…"), "", a.openCustomToolbar)
 	cmd(i18n.T("打开样式配置文件"), "", a.openStyleConfigFile)
 	cmd(i18n.T("重新载入样式配置"), "", a.reloadStyleConfigAction)
-	ask := i18n.T("向当前空间提问")
-	if a.qa.open {
-		ask = i18n.T("关闭问答")
+	cmdKey := func(title, hint, keywords string, run func()) {
+		out = append(out, action{kind: i18n.T("命令"), title: title, hint: hint, keywords: keywords, run: run})
 	}
-	cmd(ask, a.keyLabel("ask"), a.toggleQA)
-	cmd(i18n.T("问答：新对话"), "", func() { a.qa.open = true; a.clearQA() })
-	cmd(i18n.T("AI 问答设置…"), "", func() { a.openSettings(tabAI) })
+	ask := i18n.T("打开助手")
+	if a.qa.open {
+		ask = i18n.T("关闭助手")
+	}
+	cmdKey(ask, a.keyLabel("ask"), "问答 提问 向当前空间提问 关闭问答 ai ask assistant", a.toggleQA)
+	cmdKey(i18n.T("助手：新对话"), "", "问答 问答：新对话 新对话 ai ask assistant", func() { a.qa.open = true; a.clearQA() })
+	modeHint := i18n.T("当前：助手")
+	nextMode := agent.ModeAsk
+	if a.qaMode() == agent.ModeAsk {
+		modeHint = i18n.T("当前：仅问答")
+		nextMode = agent.ModeAssistant
+	}
+	cmdKey(i18n.T("切换助手 / 仅问答模式"), modeHint, "助手 问答 仅问答 模式 ai ask assistant mode", func() {
+		a.qa.open = true
+		a.setQAMode(nextMode)
+	})
+	if a.doc != nil && a.doc.loadErr == nil {
+		docTitle := a.doc.title()
+		cmdKey(i18n.T("让助手总结当前文档"), "", "助手 总结 摘要 问答 ai ask assistant summarize", func() {
+			a.openAssistantWithPrompt(fmt.Sprintf(i18n.T("请总结当前文档《%s》的核心要点和关键结论。"), docTitle), true)
+		})
+		if ed := a.doc.activeRichEditor(); ed != nil {
+			selHint := ""
+			if strings.TrimSpace(ed.SelectedText()) == "" {
+				selHint = i18n.T("需先选中文本")
+			}
+			cmdKey(i18n.T("让助手润色当前选区"), selHint, "助手 润色 改写 选区 问答 ai ask assistant polish", func() {
+				if a.doc != nil {
+					if edNow := a.doc.activeRichEditor(); edNow != nil && strings.TrimSpace(edNow.SelectedText()) != "" {
+						a.qaApplySelectionQuickAction("polish")
+						return
+					}
+				}
+				a.openAssistantWithPrompt("", false)
+				a.notify(i18n.T("请先在文档中选中要润色的文本。"))
+			})
+		}
+	}
+	if active != nil {
+		cmdKey(i18n.T("让助手整理空间待办"), "", "助手 待办 任务 整理 问答 ai ask assistant tasks todo", func() {
+			a.openAssistantWithPrompt(i18n.T("请列出当前空间所有未完成的待办任务，按文档和优先级帮我整理。"), true)
+		})
+	}
+	cmdKey(i18n.T("AI 助手设置…"), "", "AI 问答设置 问答 设置 ai ask assistant settings", func() { a.openSettings(tabAI) })
 	cmd(i18n.T("本地 Agent 接入设置…"), "", func() { a.openSettings(tabAI) })
 	cmd(i18n.T("安装本地 Agent Skill"), "", a.installAgentSkillsAction)
 	cmd(i18n.T("浏览器剪藏设置…"), "", func() { a.openSettings(tabAI) })
@@ -465,6 +523,7 @@ func (a *App) actions() []action {
 	cmd(i18n.T("关于 ArcMD"), "", func() { a.openSettings(tabAbout) })
 	cmd(i18n.T("新手教程"), "", a.startTour)
 	cmd(i18n.T("检查更新…"), "", a.checkForUpdates)
+	cmd(i18n.T("查看更新日志"), "", func() { a.openWhatsNew(Version) })
 	if n := a.updateNotice(); n != nil && n.Kind == update.Ready {
 		cmd(i18n.T("重新启动以安装更新"), "", a.installUpdate)
 	}
@@ -749,6 +808,9 @@ func (a *App) results() []action {
 			s, ok = fuzzy.ScoreWithHint(q, act.title, act.hint)
 		} else {
 			s, ok = fuzzy.Score(q, act.title)
+			if !ok && act.keywords != "" {
+				s, ok = fuzzy.ScoreWithHint(q, act.title, act.keywords)
+			}
 		}
 		if !ok {
 			continue
@@ -848,7 +910,6 @@ func (a *App) paletteView(c *ui.Context) {
 	if !p.open {
 		return
 	}
-	t := c.Theme()
 	winW, winH := c.Size()
 	width := min(float32(560), winW-80)
 	var bounds ui.Rect
@@ -856,7 +917,7 @@ func (a *App) paletteView(c *ui.Context) {
 		bounds = p.pane.bounds
 		width = min(width, max(float32(280), bounds.W-64))
 	}
-	panel := ui.Modal(c.Key("palette"), &p.open, func() {
+	panel := a.spaceModal(c, "palette", &p.open, func(t *ui.Theme) {
 		res := a.results()
 		if p.query != p.lastQuery {
 			p.lastQuery, p.index, p.confirm, p.reveal = p.query, 0, "", true

@@ -97,3 +97,69 @@ func TestRenameTag(t *testing.T) {
 		t.Fatal("valid tags")
 	}
 }
+
+func TestTagsAndLinksExcluding(t *testing.T) {
+	// Boundary cases: `code`#tag is allowed, #foo`code` yields #foo, and unclosed <!-- inside skip doesn't swallow prose.
+	c1 := "<!-- unclosed in code"
+	c2 := "code"
+	c3 := "bar"
+	c4 := "#ignored [[IgnoredLink]]"
+	plain := c1 + " #prose1 " + c2 + "#after " + "#inside" + " #foo" + c3 + " " + c4 + " [[RealLink]]"
+	p1 := [2]int{0, len(c1)}
+	p2Start := len(c1) + len(" #prose1 ")
+	p2 := [2]int{p2Start, p2Start + len(c2)}
+	p3Start := p2[1] + len("#after ")
+	p3 := [2]int{p3Start, p3Start + len("#inside")}
+	p4Start := p3[1] + len(" #foo")
+	p4 := [2]int{p4Start, p4Start + len(c3)}
+	p5Start := p4[1] + 1
+	p5 := [2]int{p5Start, p5Start + len(c4)}
+
+	spans := [][2]int{p1, p2, p3, p4, p5}
+	gotTags := TagNamesExcluding(plain, spans)
+	wantTags := []string{"prose1", "after", "foo"}
+	if !slices.Equal(gotTags, wantTags) {
+		t.Fatalf("TagNamesExcluding = %q, want %q", gotTags, wantTags)
+	}
+	gotLinks := LinksExcluding(plain, spans)
+	if len(gotLinks) != 1 || gotLinks[0].Target != "RealLink" {
+		t.Fatalf("LinksExcluding = %+v, want [RealLink]", gotLinks)
+	}
+
+	// Out-of-order / overlapping / out-of-bounds spans are safely normalized.
+	if got := TagNamesExcluding("#a #b #c", [][2]int{{-5, 2}, {2, 5}, {100, 200}}); !slices.Equal(got, []string{"c"}) {
+		t.Fatalf("normalized TagNamesExcluding = %q, want [c]", got)
+	}
+}
+
+func TestMarkdownTagsAndLinks(t *testing.T) {
+	md := "# 26 - 如何提高 JSON 解析的性能?\n\n" +
+		"```cpp\n" +
+		"#include \"simdjson/jsonparser.h\"\n" +
+		"[[NotALink]]\n" +
+		"<!-- unclosed in code\n" +
+		"```\n\n" +
+		"行内代码 `#define FOO` 和双反引号 `` `nested` #not-tag `` 与 `<kbd>#shortcut</kbd>` 和 <code>#htmlcode</code>。\n\n" +
+		"> 引用中的代码块：\n" +
+		"> ```c\n" +
+		"> #pragma once\n" +
+		"> ```\n" +
+		"> 引用正文 #quote-tag\n\n" +
+		"- 列表中的代码块：\n" +
+		"  ~~~bash\n" +
+		"  #shell-comment\n" +
+		"  ~~~\n\n" +
+		"$$\n#math-block\n$$\n\n" +
+		"单行公式 $$#inline-math$$ 后接 `#code`#after-inline 与正文 #性能优化 [[RealDoc]]。\n"
+
+	gotTags := MarkdownTagNames(md)
+	wantTags := []string{"quote-tag", "after-inline", "性能优化"}
+	if !slices.Equal(gotTags, wantTags) {
+		t.Fatalf("MarkdownTagNames = %q, want %q", gotTags, wantTags)
+	}
+
+	gotLinks := MarkdownLinks(md)
+	if len(gotLinks) != 1 || gotLinks[0].Target != "RealDoc" {
+		t.Fatalf("MarkdownLinks = %+v, want [RealDoc]", gotLinks)
+	}
+}

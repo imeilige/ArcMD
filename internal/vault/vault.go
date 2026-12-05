@@ -288,7 +288,7 @@ func existingPath(name string) (string, error) {
 	var suffix []string
 	for {
 		if _, err := os.Lstat(name); err == nil {
-			base, err := filepath.EvalSymlinks(name)
+			base, err := evalSymlinks(name)
 			if err != nil {
 				return "", err
 			}
@@ -351,30 +351,37 @@ func ListStat(root string) ([]DocStat, error) {
 }
 
 func listDocs(root string, wantStat bool) ([]DocStat, error) {
+	walkRoot := root
+	if resolved, err := evalSymlinks(root); err == nil {
+		walkRoot = resolved
+	}
 	var docs []DocStat
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if p == root {
+			if p == walkRoot {
 				return err
 			}
 			return nil // unreadable entries are left out, not fatal
 		}
 		if d.IsDir() {
-			if p != root && skipDir(d.Name()) {
+			if p != walkRoot && skipDir(d.Name()) {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if !d.Type().IsRegular() && !isLinkMode(d.Type()) {
 			return nil
 		}
 		if strings.HasPrefix(d.Name(), ".") || !IsDocument(d.Name()) {
 			return nil
 		}
-		rel, err := filepath.Rel(root, p)
+		rel, err := filepath.Rel(walkRoot, p)
 		if err != nil {
 			return nil
 		}
 		var size int64
 		var mod time.Time
-		if d.Type()&fs.ModeSymlink != 0 {
+		if isLinkMode(d.Type()) {
 			if _, err := Resolve(root, rel); err != nil {
 				return nil
 			}

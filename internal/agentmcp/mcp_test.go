@@ -177,3 +177,282 @@ func TestReadRPCFrameRejectsOversizedNewlineLine(t *testing.T) {
 		t.Fatalf("expected oversized line error, got framed=%v err=%v", framed, err)
 	}
 }
+
+func TestResolveBinaryCommandPrefersPATHWhenMatching(t *testing.T) {
+	dir := t.TempDir()
+	realBin := filepath.Join(dir, "opt", "arcmd", "arcmd")
+	linkBin := filepath.Join(dir, "bin", "arcmd")
+	otherBin := filepath.Join(dir, "other", "arcmd")
+	for _, p := range []string{realBin, otherBin} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(linkBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realBin, linkBin); err != nil {
+		t.Fatal(err)
+	}
+
+	got := resolveBinaryCommand(realBin, func(name string) (string, error) {
+		if name != "arcmd" {
+			t.Fatalf("unexpected LookPath arg %q", name)
+		}
+		return linkBin, nil
+	}, filepath.EvalSymlinks)
+	if got != "arcmd" {
+		t.Fatalf("expected PATH symlink match to return %q, got %q", "arcmd", got)
+	}
+
+	gotDiff := resolveBinaryCommand(realBin, func(string) (string, error) {
+		return otherBin, nil
+	}, filepath.EvalSymlinks)
+	if gotDiff != realBin {
+		t.Fatalf("expected different PATH binary to keep %q, got %q", realBin, gotDiff)
+	}
+
+	gotMissing := resolveBinaryCommand(realBin, func(string) (string, error) {
+		return "", fmt.Errorf("not found")
+	}, filepath.EvalSymlinks)
+	if gotMissing != realBin {
+		t.Fatalf("expected LookPath failure to keep %q, got %q", realBin, gotMissing)
+	}
+}
+
+func TestSkillMarkdownAvoidsHardcodedCLIPaths(t *testing.T) {
+	md := SkillMarkdown("/opt/arcmd/arcmd")
+	if strings.Contains(md, "/opt/arcmd/arcmd status -json") {
+		t.Fatalf("expected CLI examples to use 'arcmd' instead of hardcoded '/opt/arcmd/arcmd'")
+	}
+	if !strings.Contains(md, "command -v arcmd") || !strings.Contains(md, "\narcmd status -json\n") {
+		t.Fatalf("expected Binary Resolution block and portable 'arcmd status -json' example")
+	}
+
+	spaced := SkillMarkdown("/Applications/My ArcMD.app/Contents/MacOS/arcmd")
+	if !strings.Contains(spaced, `"/Applications/My ArcMD.app/Contents/MacOS/arcmd"`) {
+		t.Fatalf("expected quoted custom fallback path in Binary Resolution")
+	}
+	if !strings.Contains(spaced, "\narcmd status -json\n") {
+		t.Fatalf("expected portable 'arcmd status -json' even when binPath has spaces")
+	}
+}
+
+func TestAggregatedMCPToolsListingAndSchema(t *testing.T) {
+	tools := Tools()
+	byName := make(map[string]Tool, len(tools))
+	for _, tool := range tools {
+		byName[tool.Name] = tool
+		_, inDirect := toolAction[tool.Name]
+		_, inAgg := aggregatedToolOps[tool.Name]
+		if !inDirect && !inAgg {
+			t.Fatalf("tool %q exposed in Tools() but missing from toolAction and aggregatedToolOps", tool.Name)
+		}
+	}
+
+	wantTools := []string{"doc_daily", "doc_tasks", "doc_graph", "doc_properties", "doc_history_export"}
+	for _, name := range wantTools {
+		tool, ok := byName[name]
+		if !ok {
+			t.Fatalf("expected aggregated tool %q in Tools()", name)
+		}
+		req, _ := tool.InputSchema["required"].([]string)
+		if len(req) != 1 || req[0] != "op" {
+			t.Fatalf("tool %q required = %v, want [op]", name, req)
+		}
+		props, _ := tool.InputSchema["properties"].(map[string]any)
+		opProp, _ := props["op"].(map[string]any)
+		enumVals, _ := opProp["enum"].([]string)
+		ops := aggregatedToolOps[name]
+		if len(enumVals) != len(ops) {
+			t.Fatalf("tool %q schema op enum (%d) != aggregatedToolOps (%d)", name, len(enumVals), len(ops))
+		}
+		for _, ev := range enumVals {
+			if _, ok := ops[ev]; !ok {
+				t.Fatalf("tool %q schema op %q not mapped in aggregatedToolOps", name, ev)
+			}
+		}
+	}
+
+	// Verify SkillMarkdown mentions all 5 aggregated MCP tools.
+	skill := SkillMarkdown("arcmd")
+	for _, name := range wantTools {
+		if !strings.Contains(skill, name) {
+			t.Fatalf("SkillMarkdown missing MCP tool %q", name)
+		}
+	}
+}
+
+func TestAggregatedMCPToolsDispatchAllOps(t *testing.T) {
+	type callRecord struct {
+		action string
+		params map[string]any
+	}
+	var last callRecord
+	caller := func(_ context.Context, action string, raw json.RawMessage) (any, bool, error) {
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return nil, false, err
+		}
+		last = callRecord{action: action, params: m}
+		return map[string]any{"dispatched": action}, false, nil
+	}
+
+	cases := []struct {
+		tool       string
+		argsJSON   string
+		wantAction string
+		check      func(t *testing.T, p map[string]any)
+	}{
+		// doc_daily (4 ops)
+		{"doc_daily", `{"op":"info","space":"Work"}`, "daily.info", func(t *testing.T, p map[string]any) {
+			if _, hasOp := p["op"]; hasOp {
+				t.Fatalf("outer op leaked into daily.info: %v", p)
+			}
+			if p["space"] != "Work" {
+				t.Fatalf("space = %v, want Work", p["space"])
+			}
+		}},
+		{"doc_daily", `{"op":"read","withLineNumbers":true,"startLine":1,"endLine":5}`, "daily.read", func(t *testing.T, p map[string]any) {
+			if p["withLineNumbers"] != true {
+				t.Fatalf("withLineNumbers = %v", p["withLineNumbers"])
+			}
+		}},
+		{"doc_daily", `{"op":"append","content":"- [ ] Ship","heading":"## Tasks","open":true}`, "daily.append", func(t *testing.T, p map[string]any) {
+			if p["content"] != "- [ ] Ship" || p["heading"] != "## Tasks" || p["open"] != true {
+				t.Fatalf("unexpected daily.append params: %v", p)
+			}
+		}},
+		{"doc_daily", `{"op":"prepend","content":"> Focus"}`, "daily.prepend", nil},
+
+		// doc_tasks (2 ops + action/taskOp/default inner op mapping)
+		{"doc_tasks", `{"op":"list","space":"Work","daily":true,"status":"todo","query":"ship"}`, "tasks.list", func(t *testing.T, p map[string]any) {
+			if _, hasOp := p["op"]; hasOp {
+				t.Fatalf("outer op leaked into tasks.list: %v", p)
+			}
+			if p["daily"] != true || p["status"] != "todo" || p["query"] != "ship" {
+				t.Fatalf("unexpected tasks.list params: %v", p)
+			}
+		}},
+		{"doc_tasks", `{"op":"update","path":"Sprint.md","line":7,"action":"done"}`, "tasks.update", func(t *testing.T, p map[string]any) {
+			if p["op"] != "done" || p["path"] != "Sprint.md" || p["line"] != float64(7) {
+				t.Fatalf("expected inner op='done' for tasks.update, got %v", p)
+			}
+			if _, hasAction := p["action"]; hasAction {
+				t.Fatalf("action key should be stripped after rewriting to op: %v", p)
+			}
+		}},
+		{"doc_tasks", `{"op":"update","daily":true,"line":3,"taskOp":"set","status":"-"}`, "tasks.update", func(t *testing.T, p map[string]any) {
+			if p["op"] != "set" || p["status"] != "-" || p["daily"] != true {
+				t.Fatalf("expected taskOp fallback to rewrite into op='set', got %v", p)
+			}
+			if _, has := p["taskOp"]; has {
+				t.Fatalf("taskOp should be stripped: %v", p)
+			}
+		}},
+		{"doc_tasks", `{"op":"update","path":"Sprint.md","line":9}`, "tasks.update", func(t *testing.T, p map[string]any) {
+			if _, hasOp := p["op"]; hasOp {
+				t.Fatalf("expected omitted inner op when neither action nor taskOp given, got %v", p)
+			}
+		}},
+
+		// doc_graph (7 ops)
+		{"doc_graph", `{"op":"tags","space":"Work","tag":"cli","sort":"name"}`, "tags.list", func(t *testing.T, p map[string]any) {
+			if p["tag"] != "cli" || p["sort"] != "name" {
+				t.Fatalf("unexpected tags.list params: %v", p)
+			}
+		}},
+		{"doc_graph", `{"op":"links","path":"Index.md"}`, "links.outgoing", nil},
+		{"doc_graph", `{"op":"backlinks","path":"Index.md"}`, "links.backlinks", nil},
+		{"doc_graph", `{"op":"unresolved","space":"Work"}`, "links.unresolved", nil},
+		{"doc_graph", `{"op":"orphans","space":"Work"}`, "links.orphans", nil},
+		{"doc_graph", `{"op":"deadends","space":"Work"}`, "links.deadends", nil},
+		{"doc_graph", `{"op":"outline","path":"Index.md"}`, "doc.outline", nil},
+
+		// doc_properties (5 ops)
+		{"doc_properties", `{"op":"list","path":"Spec.md"}`, "prop.list", nil},
+		{"doc_properties", `{"op":"read","path":"Spec.md","name":"status"}`, "prop.read", nil},
+		{"doc_properties", `{"op":"set","path":"Spec.md","name":"tags","value":["a","b"],"type":"list"}`, "prop.set", func(t *testing.T, p map[string]any) {
+			if p["name"] != "tags" || p["type"] != "list" {
+				t.Fatalf("unexpected prop.set params: %v", p)
+			}
+		}},
+		{"doc_properties", `{"op":"remove","path":"Spec.md","name":"draft"}`, "prop.remove", nil},
+		{"doc_properties", `{"op":"aliases","space":"Work"}`, "aliases.list", nil},
+
+		// doc_history_export (7 ops)
+		{"doc_history_export", `{"op":"history_list","path":"Spec.md"}`, "history.list", nil},
+		{"doc_history_export", `{"op":"history_read","path":"Spec.md","version":"1"}`, "history.read", nil},
+		{"doc_history_export", `{"op":"history_diff","path":"Spec.md","from":"2","to":"current"}`, "history.diff", func(t *testing.T, p map[string]any) {
+			if p["from"] != "2" || p["to"] != "current" {
+				t.Fatalf("unexpected history.diff params: %v", p)
+			}
+		}},
+		{"doc_history_export", `{"op":"history_restore","path":"Spec.md","version":"2"}`, "history.restore", nil},
+		{"doc_history_export", `{"op":"template_list","space":"Work"}`, "template.list", nil},
+		{"doc_history_export", `{"op":"template_read","name":"Meeting","resolve":true,"title":"Sync"}`, "template.read", func(t *testing.T, p map[string]any) {
+			if p["name"] != "Meeting" || p["resolve"] != true || p["title"] != "Sync" {
+				t.Fatalf("unexpected template.read params: %v", p)
+			}
+		}},
+		{"doc_history_export", `{"op":"export","path":"Spec.md","format":"pdf","out":"/tmp/spec.pdf"}`, "export.doc", func(t *testing.T, p map[string]any) {
+			if p["format"] != "pdf" || p["out"] != "/tmp/spec.pdf" {
+				t.Fatalf("unexpected export.doc params: %v", p)
+			}
+		}},
+	}
+
+	for i, tc := range cases {
+		last = callRecord{}
+		req := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":%q,"arguments":%s}}`+"\n", i+1, tc.tool, tc.argsJSON)
+		var out bytes.Buffer
+		if err := Serve(context.Background(), strings.NewReader(req), &out, "0.6.0", caller); err != nil {
+			t.Fatalf("case %d (%s): Serve error: %v", i, tc.tool, err)
+		}
+		var rep struct {
+			Result map[string]any `json:"result"`
+			Error  *rpcError      `json:"error"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+			t.Fatalf("case %d (%s): unmarshal reply: %v\n%s", i, tc.tool, err, out.String())
+		}
+		if rep.Error != nil {
+			t.Fatalf("case %d (%s): unexpected rpc error: %+v", i, tc.tool, rep.Error)
+		}
+		if isErr, _ := rep.Result["isError"].(bool); isErr {
+			t.Fatalf("case %d (%s): unexpected tool error: %v", i, tc.tool, rep.Result)
+		}
+		if last.action != tc.wantAction {
+			t.Fatalf("case %d (%s): dispatched action = %q, want %q", i, tc.tool, last.action, tc.wantAction)
+		}
+		if tc.check != nil {
+			tc.check(t, last.params)
+		}
+	}
+
+	// Missing / invalid op returns isError=true without calling backend.
+	called := false
+	errCaller := func(_ context.Context, _ string, _ json.RawMessage) (any, bool, error) {
+		called = true
+		return nil, false, nil
+	}
+	badReqs := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"doc_daily","arguments":{"op":"bogus"}}}`,
+		`{"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":"doc_graph","arguments":{}}}`,
+	}, "\n") + "\n"
+	var badOut bytes.Buffer
+	if err := Serve(context.Background(), strings.NewReader(badReqs), &badOut, "0.6.0", errCaller); err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Fatal("backend caller must not be invoked on invalid/missing op")
+	}
+	for _, line := range strings.Split(strings.TrimSpace(badOut.String()), "\n") {
+		if !strings.Contains(line, `"isError":true`) {
+			t.Fatalf("expected isError:true for invalid op, got: %s", line)
+		}
+	}
+}

@@ -917,7 +917,7 @@ func collectRecordTags(fm *FrontmatterDoc, body string) []string {
 			}
 		}
 	}
-	for _, t := range wiki.Tags(body) {
+	for _, t := range wiki.MarkdownTags(body) {
 		add(t.Name)
 	}
 	return tags

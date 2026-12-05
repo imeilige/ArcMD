@@ -135,6 +135,230 @@ C & D --> E{Merge<br/>Gate}`
 	}
 }
 
+func pointInBox(pt [2]float32, box ShapeOp, pad float32) bool {
+	return pt[0] >= box.X-pad && pt[0] <= box.X+box.W+pad &&
+		pt[1] >= box.Y-pad && pt[1] <= box.Y+box.H+pad
+}
+
+func segmentCutsRectInterior(a, b [2]float32, box ShapeOp, inset float32) bool {
+	x0, y0 := box.X+inset, box.Y+inset
+	x1, y1 := box.X+box.W-inset, box.Y+box.H-inset
+	if x0 >= x1 || y0 >= y1 {
+		return false
+	}
+	dx := b[0] - a[0]
+	dy := b[1] - a[1]
+	t0, t1 := float32(0), float32(1)
+	clip := func(p, q float32) bool {
+		if p == 0 {
+			return q >= 0
+		}
+		r := q / p
+		if p < 0 {
+			if r > t1 {
+				return false
+			}
+			if r > t0 {
+				t0 = r
+			}
+		} else {
+			if r < t0 {
+				return false
+			}
+			if r < t1 {
+				t1 = r
+			}
+		}
+		return true
+	}
+	return clip(-dx, a[0]-x0) &&
+		clip(dx, x1-a[0]) &&
+		clip(-dy, a[1]-y0) &&
+		clip(dy, y1-a[1]) &&
+		t0 < t1
+}
+
+func assertNoPathCutsNonEndpointNodes(t *testing.T, d Diagram) {
+	t.Helper()
+	var nodes []ShapeOp
+	for _, s := range d.Shapes {
+		if s.Role == RoleNode {
+			nodes = append(nodes, s)
+		}
+	}
+	for pi, p := range d.Paths {
+		if len(p.Points) < 2 {
+			continue
+		}
+		startPt := p.Points[0]
+		endPt := p.Points[len(p.Points)-1]
+		for si := 0; si < len(p.Points)-1; si++ {
+			a, b := p.Points[si], p.Points[si+1]
+			for ni, box := range nodes {
+				if pointInBox(startPt, box, 2) || pointInBox(endPt, box, 2) {
+					continue
+				}
+				if segmentCutsRectInterior(a, b, box, 1) {
+					t.Fatalf("path[%d] seg %d (%v -> %v) cuts non-endpoint node[%d] %+v", pi, si, a, b, ni, box)
+				}
+			}
+		}
+	}
+}
+
+func assertNoEdgeLabelOverlapsNode(t *testing.T, d Diagram) {
+	t.Helper()
+	var nodes []ShapeOp
+	for _, s := range d.Shapes {
+		if s.Role == RoleNode {
+			nodes = append(nodes, s)
+		}
+	}
+	for _, lb := range d.Labels {
+		if lb.Role != RoleEdgeLabel {
+			continue
+		}
+		lx0, ly0 := lb.X-4, lb.Y-1
+		lx1, ly1 := lb.X+lb.W+4, lb.Y+lb.H+1
+		for ni, box := range nodes {
+			if lx0 < box.X+box.W && box.X < lx1 && ly0 < box.Y+box.H && box.Y < ly1 {
+				t.Fatalf("edge label %q (%+v) overlaps node[%d] %+v", lb.Text, lb, ni, box)
+			}
+		}
+	}
+}
+
+func TestFlowchartIssue163MultiRankLayout(t *testing.T) {
+	src := `flowchart LR
+    PCB[PCB安装底壳] --> C{上夹具测试}
+    C -->|通过| D[安装底壳,打胶]
+    C -.->|未通过| R[返工]
+
+    D --> A{上线检查1}
+    A -->|上线| E[超声波焊接]
+    A -.->|未上线| R
+
+    E --> B{上线检查2}
+    B -->|上线| F[允许打包,RFID绑卡]
+    B -.->|未上线| R
+
+    F --> G[产测通过]`
+
+	d, err := ParseAndLayout(src, nil)
+	if err != nil {
+		t.Fatalf("ParseAndLayout failed: %v", err)
+	}
+	assertDiagramBounds(t, d)
+
+	var nodeBoxes []ShapeOp
+	for _, s := range d.Shapes {
+		if s.Role == RoleNode {
+			nodeBoxes = append(nodeBoxes, s)
+		}
+	}
+	if len(nodeBoxes) != 9 {
+		t.Fatalf("expected 9 node shapes, got %d", len(nodeBoxes))
+	}
+	if len(d.Paths) != 10 {
+		t.Fatalf("expected 10 paths, got %d", len(d.Paths))
+	}
+	assertNoOverlap(t, nodeBoxes)
+	assertNoLabelOverlap(t, d.Labels)
+	assertNoEdgeLabelOverlapsNode(t, d)
+	assertNoPathCutsNonEndpointNodes(t, d)
+
+	labelPos := map[string]LabelOp{}
+	for _, lb := range d.Labels {
+		if lb.Role == RoleNode {
+			labelPos[lb.Text] = lb
+		}
+	}
+	for _, want := range []string{
+		"PCB安装底壳", "上夹具测试", "安装底壳,打胶", "返工",
+		"上线检查1", "超声波焊接", "上线检查2", "允许打包,RFID绑卡", "产测通过",
+	} {
+		if _, ok := labelPos[want]; !ok {
+			t.Fatalf("missing node label %q", want)
+		}
+	}
+
+	var edgeLblCount int
+	for _, lb := range d.Labels {
+		if lb.Role == RoleEdgeLabel {
+			edgeLblCount++
+		}
+	}
+	if edgeLblCount != 6 {
+		t.Fatalf("expected 6 edge labels, got %d", edgeLblCount)
+	}
+
+	// Main flow node F ("允许打包,RFID绑卡") should sit above R ("返工"), aligned with G ("产测通过").
+	fLbl, rLbl, gLbl := labelPos["允许打包,RFID绑卡"], labelPos["返工"], labelPos["产测通过"]
+	fCY := fLbl.Y + fLbl.H/2
+	rCY := rLbl.Y + rLbl.H/2
+	gCY := gLbl.Y + gLbl.H/2
+	if fCY >= rCY {
+		t.Fatalf("expected F above R, got F.cy=%.1f R.cy=%.1f", fCY, rCY)
+	}
+	if math.Abs(float64(fCY-gCY)) > 4 {
+		t.Fatalf("expected F and G roughly aligned vertically, got F.cy=%.1f G.cy=%.1f", fCY, gCY)
+	}
+
+	// The 3 dashed edges into R should arrive at distinct Y ports.
+	var rEndYs []float32
+	for _, p := range d.Paths {
+		if p.Style == EdgeDashed {
+			rEndYs = append(rEndYs, p.Points[len(p.Points)-1][1])
+		}
+	}
+	if len(rEndYs) != 3 {
+		t.Fatalf("expected 3 dashed edges into R, got %d", len(rEndYs))
+	}
+	for i := 0; i < len(rEndYs); i++ {
+		for j := i + 1; j < len(rEndYs); j++ {
+			if math.Abs(float64(rEndYs[i]-rEndYs[j])) < 2 {
+				t.Fatalf("expected distinct arrival Y ports on R, got %v", rEndYs)
+			}
+		}
+	}
+}
+
+func TestFlowchartMultiRankAllDirections(t *testing.T) {
+	body := `
+	A[Start] --> B{Check 1}
+	B -->|ok| C[Step 2]
+	B -.->|fail| R[Rework]
+	C --> D{Check 2}
+	D -->|ok| E[Pack]
+	D -.->|retry| R
+	E --> F[Done]
+	D -.-> B
+	subgraph Flow[Main Flow]
+		C
+		D
+	end
+`
+	for _, dir := range []string{"LR", "RL", "TD", "BT"} {
+		t.Run(dir, func(t *testing.T) {
+			d, err := ParseAndLayout("flowchart "+dir+"\n"+body, nil)
+			if err != nil {
+				t.Fatalf("ParseAndLayout %s failed: %v", dir, err)
+			}
+			assertDiagramBounds(t, d)
+			var nodeBoxes []ShapeOp
+			for _, s := range d.Shapes {
+				if s.Role == RoleNode {
+					nodeBoxes = append(nodeBoxes, s)
+				}
+			}
+			assertNoOverlap(t, nodeBoxes)
+			assertNoLabelOverlap(t, d.Labels)
+			assertNoEdgeLabelOverlapsNode(t, d)
+			assertNoPathCutsNonEndpointNodes(t, d)
+		})
+	}
+}
+
 func TestSequenceDiagramFeaturesAndLayout(t *testing.T) {
 	src := `
 sequenceDiagram

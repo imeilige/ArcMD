@@ -5,9 +5,11 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/agentmcp"
+	"github.com/Ciao1019/ArcMD/internal/cliinstall"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/egoist/mygo/ui"
 )
@@ -48,12 +50,12 @@ func (a *App) settingsAI(c *ui.Context, pal settingsLook) {
 			}
 			a.savePrefs()
 		}
-		settingsMenuBtn(c, pal, "presets", i18n.T("常用服务"), func(m *ui.Menu) {
+		a.settingsMenuBtn(c, pal, "presets", i18n.T("常用服务"), func(m *ui.Menu) {
 			for _, p := range agent.Presets {
 				if p.BaseURL == "" {
 					continue
 				}
-				if m.Item(p.Name).Checked(ai.Provider == p.ID).Chosen() {
+				if menuChoiceItem(m, p.Name, ai.Provider == p.ID).Chosen() {
 					ai.Provider, ai.BaseURL = p.ID, p.BaseURL
 					a.savePrefs()
 				}
@@ -168,6 +170,251 @@ func (a *App) refreshAgentSkillsCache() {
 	a.agentSkillTargets = agentmcp.DetectSkillTargets(home)
 	a.agentBinCmd = agentmcp.ResolveBinaryCommand()
 	a.agentSkillsChecked = true
+	a.refreshCLIStatus()
+}
+
+type cliInstallHooks struct {
+	status    func(cliinstall.Options) cliinstall.StatusInfo
+	install   func(string, cliinstall.Options) (cliinstall.StatusInfo, error)
+	uninstall func(cliinstall.Options) (cliinstall.StatusInfo, error)
+	opts      func() cliinstall.Options
+	binPath   func() string
+}
+
+type cliInstallUIState struct {
+	checked bool
+	busy    bool
+	status  cliinstall.StatusInfo
+	hooks   *cliInstallHooks
+}
+
+var (
+	cliStatesMu sync.Mutex
+	cliStates   = map[*App]*cliInstallUIState{}
+)
+
+func (a *App) cliState() *cliInstallUIState {
+	cliStatesMu.Lock()
+	defer cliStatesMu.Unlock()
+	st := cliStates[a]
+	if st == nil {
+		st = &cliInstallUIState{}
+		cliStates[a] = st
+	}
+	return st
+}
+
+func (a *App) setCLIInstallHooks(h *cliInstallHooks) {
+	st := a.cliState()
+	st.hooks = h
+	st.checked = false
+}
+
+func (a *App) clearCLIState() {
+	cliStatesMu.Lock()
+	delete(cliStates, a)
+	cliStatesMu.Unlock()
+}
+
+func (a *App) cliOptions() cliinstall.Options {
+	if h := a.cliState().hooks; h != nil && h.opts != nil {
+		return h.opts()
+	}
+	home, _ := a.resolveAgentHomeDir()
+	return cliinstall.Options{HomeDir: home}
+}
+
+func (a *App) cliBinaryPath() string {
+	if h := a.cliState().hooks; h != nil && h.binPath != nil {
+		return h.binPath()
+	}
+	return ""
+}
+
+func (a *App) cliStatusFn() func(cliinstall.Options) cliinstall.StatusInfo {
+	if h := a.cliState().hooks; h != nil && h.status != nil {
+		return h.status
+	}
+	return cliinstall.Status
+}
+
+func (a *App) cliInstallFn() func(string, cliinstall.Options) (cliinstall.StatusInfo, error) {
+	if h := a.cliState().hooks; h != nil && h.install != nil {
+		return h.install
+	}
+	return cliinstall.Install
+}
+
+func (a *App) cliUninstallFn() func(cliinstall.Options) (cliinstall.StatusInfo, error) {
+	if h := a.cliState().hooks; h != nil && h.uninstall != nil {
+		return h.uninstall
+	}
+	return cliinstall.Uninstall
+}
+
+func (a *App) refreshCLIStatus() {
+	cs := a.cliState()
+	opts := a.cliOptions()
+	statusFn := a.cliStatusFn()
+	if a.win == nil {
+		cs.status = statusFn(opts)
+		cs.checked = true
+		return
+	}
+	cs.checked = true
+	win := a.win
+	go func() {
+		info := statusFn(opts)
+		win.Update(func() {
+			cs.status = info
+		})
+	}()
+}
+
+func (a *App) installCLIAction() {
+	cs := a.cliState()
+	if cs.busy {
+		return
+	}
+	opts := a.cliOptions()
+	binPath := a.cliBinaryPath()
+	installFn := a.cliInstallFn()
+
+	finish := func(info cliinstall.StatusInfo, err error) {
+		cs.busy = false
+		if err != nil {
+			a.notify("注册 arcmd CLI 失败。%v", err)
+			return
+		}
+		cs.status = info
+		cs.checked = true
+		if info.NeedsRestart {
+			a.notify("已注册 arcmd 到 %s，新开终端后生效。", shortPath(info.LinkPath))
+			return
+		}
+		a.notify("已注册 arcmd 到 %s。", shortPath(info.LinkPath))
+	}
+
+	if a.win == nil {
+		info, err := installFn(binPath, opts)
+		finish(info, err)
+		return
+	}
+	cs.busy = true
+	win := a.win
+	go func() {
+		info, err := installFn(binPath, opts)
+		win.Update(func() { finish(info, err) })
+	}()
+}
+
+func (a *App) uninstallCLIAction() {
+	cs := a.cliState()
+	if cs.busy {
+		return
+	}
+	opts := a.cliOptions()
+	uninstallFn := a.cliUninstallFn()
+
+	finish := func(info cliinstall.StatusInfo, err error) {
+		cs.busy = false
+		if err != nil {
+			a.notify("取消注册 arcmd CLI 失败。%v", err)
+			return
+		}
+		cs.status = info
+		cs.checked = true
+		a.notify("已取消注册 arcmd CLI。")
+	}
+
+	if a.win == nil {
+		info, err := uninstallFn(opts)
+		finish(info, err)
+		return
+	}
+	cs.busy = true
+	win := a.win
+	go func() {
+		info, err := uninstallFn(opts)
+		win.Update(func() { finish(info, err) })
+	}()
+}
+
+func (a *App) cliCopyCommand(st cliinstall.StatusInfo) string {
+	if st.Installed || st.InPATH {
+		return "arcmd help"
+	}
+	binCmd := strings.TrimSpace(a.agentCommandPath())
+	if binCmd == "" || binCmd == "arcmd" {
+		return "arcmd help"
+	}
+	if strings.ContainsAny(binCmd, " \t") {
+		return `"` + binCmd + `" help`
+	}
+	return binCmd + " help"
+}
+
+func (a *App) settingsCLIRow(c *ui.Context, pal settingsLook) {
+	cs := a.cliState()
+	if !cs.checked {
+		a.refreshCLIStatus()
+	}
+	st := cs.status
+
+	pillKind := statusWarn
+	pillText := i18n.T("未注册")
+	cliNote := i18n.T("将 arcmd 注册到系统 PATH，便于在终端或本机 Agent 中直接调用")
+	switch {
+	case st.Installed && st.InPATH:
+		pillKind = statusOK
+		pillText = i18n.T("已注册")
+		cliNote = fmt.Sprintf(i18n.T("可在终端直接运行 arcmd（%s）"), shortPath(st.LinkPath))
+	case st.Installed && !st.InPATH && st.NeedsRestart:
+		pillKind = statusWarn
+		pillText = i18n.T("需重启终端")
+		cliNote = fmt.Sprintf(i18n.T("已写入 %s，新开终端窗口后即可直接运行 arcmd"), shortPath(st.LinkPath))
+	case st.Installed && !st.InPATH:
+		pillKind = statusWarn
+		pillText = i18n.T("未在 PATH 中")
+		cliNote = fmt.Sprintf(i18n.T("已注册到 %s，但该目录尚未加入当前 PATH"), shortPath(st.LinkPath))
+	case !st.Installed && st.InPATH:
+		pillKind = statusOK
+		pillText = i18n.T("PATH 中可用")
+		cliNote = fmt.Sprintf(i18n.T("当前 PATH 中已有外部管理的 arcmd（%s）"), shortPath(st.LinkPath))
+	}
+
+	ui.Column(c.Key("agent-cli")).Padding(14, 0).Gap(8).Children(func() {
+		ui.Column(c).Gap(3).Children(func() {
+			ui.Row(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, i18n.T("命令行工具 (arcmd)")).FontSize(13.5).FontWeight(500).TextColor(pal.text)
+				settingsStatusPill(c, pal, "cli-status-pill", pillKind, pillText)
+			})
+			ui.Text(c, cliNote).FontSize(12).LineHeight(1.45).TextColor(pal.muted)
+		})
+		ui.Row(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			regLabel := i18n.T("注册到 PATH")
+			regVariant := sbtnPrimary
+			if st.Installed {
+				regLabel = i18n.T("重新注册")
+				regVariant = sbtnSecondary
+			}
+			if cs.busy {
+				regLabel = i18n.T("处理中…")
+			}
+			if settingsBtn(c, pal, "register-cli", regLabel, regVariant, cs.busy).Clicked() {
+				a.installCLIAction()
+			}
+			if st.Installed {
+				if settingsBtn(c, pal, "unregister-cli", i18n.T("取消注册"), sbtnDanger, cs.busy).Clicked() {
+					a.uninstallCLIAction()
+				}
+			}
+			if settingsBtn(c, pal, "copy-cli-cmd", i18n.T("复制命令"), sbtnSecondary, false).Clicked() {
+				c.WriteClipboard(a.cliCopyCommand(st))
+				a.notify("已复制 CLI 命令。")
+			}
+		})
+	})
 }
 
 func (a *App) installAgentSkillsAction() {
@@ -190,6 +437,8 @@ func (a *App) settingsLocalAgents(c *ui.Context, pal settingsLook, sep func(), r
 	if !a.agentSkillsChecked {
 		a.refreshAgentSkillsCache()
 	}
+	a.settingsCLIRow(c, pal)
+	sep()
 	var detected []string
 	for _, tgt := range a.agentSkillTargets {
 		if tgt.Detected {

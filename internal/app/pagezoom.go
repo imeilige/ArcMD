@@ -82,7 +82,7 @@ func (a *App) pageZoomMenu(m *ui.Menu) {
 	for _, preset := range pageZoomPresets {
 		pct := pageZoomPercent(preset)
 		val := preset
-		if m.Item(fmt.Sprintf("%d%%", pct)).Radio(curPct == pct).Chosen() {
+		if menuChoiceItem(m, fmt.Sprintf("%d%%", pct), curPct == pct).Chosen() {
 			a.setPageZoom(val)
 		}
 	}

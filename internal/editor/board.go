@@ -52,7 +52,7 @@ type BoardOptions struct {
 	ReadOnly          bool
 	WikiSuggest       func(query string) []string
 	OpenWiki          func(name string, split bool)
-	LinkedMentions    func() []string // other documents mentioning this whiteboard
+	LinkedMentions    func() (names []string, loading bool) // other documents mentioning this whiteboard
 	UserLibrary       func() []whiteboard.LibraryItem
 	SaveUserLibrary   func([]whiteboard.LibraryItem)
 	ImportLibraryFile func(onLoad func([]whiteboard.LibraryItem))
@@ -253,7 +253,7 @@ func NewBoard(scene *whiteboard.Scene) *Board {
 		Scene:          scene,
 		History:        whiteboard.NewHistory(),
 		Tool:           ToolSelect,
-		ShowGrid:       true,
+		ShowGrid:       scene.AppState.GridVisible(),
 		StrokeColor:    "ink",
 		FillColor:      "blue",
 		FillStyle:      whiteboard.FillHachure,
@@ -291,6 +291,9 @@ func (b *Board) SceneSnapshot() *whiteboard.Scene {
 	s.AppState.Zoom = b.Zoom
 	s.AppState.ScrollX = b.PanX
 	s.AppState.ScrollY = b.PanY
+	if s.AppState.GridVisible() != b.ShowGrid {
+		s.AppState.GridModeEnabled = new(b.ShowGrid)
+	}
 	return s
 }
 
@@ -303,6 +306,7 @@ func (b *Board) ReplaceScene(scene *whiteboard.Scene, recordUndo bool) {
 		b.History.Record(b.Scene)
 	}
 	b.Scene = scene.Clone()
+	b.ShowGrid = b.Scene.AppState.GridVisible()
 	b.Selected = map[string]bool{}
 	b.editingID = ""
 	b.editingGroupID = ""

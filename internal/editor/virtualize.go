@@ -665,7 +665,7 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 		baseH := []float32{26, 22, 20, 18, 16, 16}[level-1]
 		m.font.Size = baseH * z
 		m.font.LineHeight = []float32{36.4, 30.8, 28, 25.2, 26, 26}[level-1] / baseH
-		m.font.Weight = e.headingWeight()
+		m.font.Weight = e.page.HeadingFontWeight()
 		m.top = []float32{26, 22, 20, 18, 18, 16}[level-1] * z
 		m.bottom = []float32{10, 8, 8, 8, 8, 8}[level-1] * z
 		if len(e.Doc.Blocks) > 0 && e.Doc.Blocks[0].ID == b.ID {
@@ -800,7 +800,7 @@ func (e *Editor) blockSpans(b *document.Block, font ui.Font, header bool, theme 
 			span.Color, span.Strikethrough, span.DecorationColor = pg.TaskDone, true, pg.TaskDone
 		}
 		if style.Link == "" {
-			spans = append(spans, e.wikiSpans(span, run, b.Kind, theme)...)
+			spans = append(spans, e.wikiSpans(span, run, b.Kind, font.Size, theme)...)
 			continue
 		}
 		spans = append(spans, span)

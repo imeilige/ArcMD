@@ -7,6 +7,33 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestNativeSpaceAtLineEnd(t *testing.T) {
+	e, tt := newTester("段末😀\n\n下一段")
+	focus(e, tt)
+	tt.Key(0, ui.KeyEnd)
+	start := e.Caret
+	before, _, _ := e.BoundsForRange(e.Selection().Range)
+	for i, mods := range []ui.Modifiers{0, ui.Shift} {
+		// Native text services receive a printable key only if the editor
+		// leaves it unhandled. Tester.TypeKey always sends both events.
+		if e.input(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeySpace, Mods: mods, Time: tt.Now()}, nil, nil, nil) {
+			t.Fatal("editor consumed the space before native text input")
+		}
+		tt.Type(" ")
+		after, _, ok := e.BoundsForRange(e.Selection().Range)
+		if !ok || e.Caret != start+i+1 || after.X <= before.X || after.Y != before.Y {
+			t.Fatalf("space %d: caret %d, bounds %v -> %v", i+1, e.Caret, before, after)
+		}
+		before = after
+	}
+	if got := e.Text(); got != "段末😀  \n下一段" {
+		t.Fatalf("typed text = %q", got)
+	}
+	if reopened := New(ExportMarkdown(e.Doc)); reopened.Text() != e.Text() {
+		t.Fatalf("reopened text = %q, want %q", reopened.Text(), e.Text())
+	}
+}
+
 func TestSpaceInputKeepsViewport(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

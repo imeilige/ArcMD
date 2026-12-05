@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/bookdoc"
@@ -28,9 +29,12 @@ import (
 type searchState struct {
 	index *search.Index
 	// A pointer move or viewport resize does not change searchable text.
-	liveBase, overlay *search.Index
-	liveDocs          map[*document]liveStamp
-	overlayReady      bool
+	overlay *search.Index
+	// Footers and query results compare revisions so background documents
+	// can reuse their results without keeping old workspace indexes alive.
+	liveRevision uint64
+	liveDocs     map[*document]liveStamp
+	overlayReady bool
 	// busy is set while a refresh runs, again when another was asked for
 	// meanwhile.
 	busy, again bool
@@ -51,10 +55,8 @@ type liveStamp struct {
 }
 
 type hitsKey struct {
-	query string
-	index *search.Index
-	doc   *document
-	rev   uint64
+	query        string
+	liveRevision uint64
 }
 
 // extractText is the plain text a document file is searched by: its
@@ -101,9 +103,10 @@ func extractText(name, content string) (search.Extracted, error) {
 		if err != nil {
 			return search.Extracted{}, err
 		}
-		return search.Extracted{Text: doc.PlainText(), Icon: doc.Icon}, nil
+		text, codeSpans := doc.PlainTextAndCodeSpans()
+		return search.Extracted{Text: text, Icon: doc.Icon, CodeSpans: codeSpans}, nil
 	}
-	text, icon := editor.ExtractMarkdownText(content)
+	text, icon, codeSpans := editor.ExtractMarkdownTextAndCodeSpans(content)
 	if hasFrontmatterHeader(content) {
 		if fm, _, hasFM, _ := database.SplitFrontmatter(content); hasFM && fm != nil && !fm.IsEmpty() {
 			if fmText := extractFrontmatterSearchText(fm); fmText != "" {
@@ -115,7 +118,7 @@ func extractText(name, content string) (search.Extracted, error) {
 			}
 		}
 	}
-	return search.Extracted{Text: text, Icon: icon}, nil
+	return search.Extracted{Text: text, Icon: icon, CodeSpans: codeSpans}, nil
 }
 
 func hasFrontmatterHeader(s string) bool {
@@ -170,10 +173,60 @@ func extractLargeMarkdownFile(fullPath string) (search.Extracted, error) {
 
 	r := bufio.NewReaderSize(f, 64<<10)
 	var b strings.Builder
+	var codeSpans [][2]int
+	addSpan := func(start, end int) {
+		if end <= start {
+			return
+		}
+		if n := len(codeSpans); n > 0 && start <= codeSpans[n-1][1] {
+			if end > codeSpans[n-1][1] {
+				codeSpans[n-1][1] = end
+			}
+			return
+		}
+		codeSpans = append(codeSpans, [2]int{start, end})
+	}
 	var fmBuf strings.Builder
 	inFM := false
 	firstLine := true
 	icon := ""
+
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
+	fenceQuoteDepth := 0
+	fenceSpanStart := -1
+
+	inMath := false
+	mathQuoteDepth := 0
+	mathSpanStart := -1
+
+	flushSpan := func(spanStart *int) {
+		if *spanStart >= 0 {
+			addSpan(*spanStart, b.Len())
+			*spanStart = -1
+		}
+	}
+
+	emitLine := func(s string) int {
+		if s == "" {
+			return b.Len()
+		}
+		rem := maxIndexedPlainBytes - b.Len()
+		if rem <= 0 {
+			return b.Len()
+		}
+		if len(s) > rem {
+			for rem > 0 && !utf8.RuneStart(s[rem]) {
+				rem--
+			}
+			s = s[:rem]
+		}
+		start := b.Len()
+		b.WriteString(s)
+		b.WriteByte('\n')
+		return start
+	}
 
 	for b.Len() < maxIndexedPlainBytes {
 		line, readErr := r.ReadString('\n')
@@ -214,18 +267,91 @@ func extractLargeMarkdownFile(fullPath string) (search.Extracted, error) {
 			}
 
 			cleaned := stripDataURIs(trimmed)
-			if cleaned != "" {
-				rem := maxIndexedPlainBytes - b.Len()
-				if len(cleaned) > rem {
-					for rem > 0 && !utf8.RuneStart(cleaned[rem]) {
-						rem--
+			if inFence {
+				contentLine := cleaned
+				if fenceQuoteDepth > 0 {
+					var gotDepth int
+					gotDepth, contentLine = stripLargeUpToQuotes(cleaned, fenceQuoteDepth)
+					if gotDepth < fenceQuoteDepth {
+						flushSpan(&fenceSpanStart)
+						inFence = false
+						goto normalLargeLine
 					}
-					cleaned = cleaned[:rem]
 				}
-				b.WriteString(cleaned)
-				b.WriteByte('\n')
+				if isLargeClosingFence(contentLine, fenceChar, fenceLen) {
+					flushSpan(&fenceSpanStart)
+					inFence = false
+					goto nextLargeLine
+				}
+				if contentLine != "" {
+					start := emitLine(contentLine)
+					if fenceSpanStart < 0 {
+						fenceSpanStart = start
+					}
+				}
+				goto nextLargeLine
+			}
+			if inMath {
+				contentLine := cleaned
+				if mathQuoteDepth > 0 {
+					var gotDepth int
+					gotDepth, contentLine = stripLargeUpToQuotes(cleaned, mathQuoteDepth)
+					if gotDepth < mathQuoteDepth {
+						flushSpan(&mathSpanStart)
+						inMath = false
+						goto normalLargeLine
+					}
+				}
+				if strings.TrimSpace(contentLine) == "$$" {
+					flushSpan(&mathSpanStart)
+					inMath = false
+					goto nextLargeLine
+				}
+				if contentLine != "" {
+					start := emitLine(contentLine)
+					if mathSpanStart < 0 {
+						mathSpanStart = start
+					}
+				}
+				goto nextLargeLine
+			}
+
+		normalLargeLine:
+			if cleaned != "" {
+				qDepth, afterQuotes := stripLargeQuotePrefixes(cleaned)
+				if ch, n, ok := isLargeOpeningFence(afterQuotes); ok {
+					inFence = true
+					fenceChar = ch
+					fenceLen = n
+					fenceQuoteDepth = qDepth
+					fenceSpanStart = -1
+					goto nextLargeLine
+				}
+				tr := strings.TrimSpace(afterQuotes)
+				if tr == "$$" {
+					inMath = true
+					mathQuoteDepth = qDepth
+					mathSpanStart = -1
+					goto nextLargeLine
+				}
+				start := emitLine(cleaned)
+				emittedLen := b.Len() - start - 1
+				if emittedLen > 0 {
+					if len(tr) >= 4 && strings.HasPrefix(tr, "$$") && strings.HasSuffix(tr, "$$") {
+						addSpan(start, start+emittedLen)
+					} else {
+						for _, sp := range inlineCodeByteSpans(cleaned) {
+							a := min(emittedLen, sp[0])
+							z := min(emittedLen, sp[1])
+							if a < z {
+								addSpan(start+a, start+z)
+							}
+						}
+					}
+				}
 			}
 		}
+	nextLargeLine:
 		if readErr != nil {
 			if readErr == io.EOF {
 				break
@@ -233,7 +359,159 @@ func extractLargeMarkdownFile(fullPath string) (search.Extracted, error) {
 			return search.Extracted{}, readErr
 		}
 	}
-	return search.Extracted{Text: strings.TrimSpace(b.String()), Icon: icon}, nil
+	if inFence {
+		flushSpan(&fenceSpanStart)
+	}
+	if inMath {
+		flushSpan(&mathSpanStart)
+	}
+	raw := b.String()
+	text := strings.TrimSpace(raw)
+	if len(codeSpans) > 0 {
+		leadTrim := len(raw) - len(strings.TrimLeftFunc(raw, unicode.IsSpace))
+		var adjusted [][2]int
+		for _, sp := range codeSpans {
+			a := max(0, sp[0]-leadTrim)
+			z := min(len(text), sp[1]-leadTrim)
+			if a < z {
+				if n := len(adjusted); n > 0 && a <= adjusted[n-1][1] {
+					if z > adjusted[n-1][1] {
+						adjusted[n-1][1] = z
+					}
+				} else {
+					adjusted = append(adjusted, [2]int{a, z})
+				}
+			}
+		}
+		codeSpans = adjusted
+	}
+	return search.Extracted{Text: text, Icon: icon, CodeSpans: codeSpans}, nil
+}
+
+func stripLargeQuotePrefixes(line string) (int, string) {
+	depth := 0
+	s := line
+	for {
+		i := 0
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i < len(s) && s[i] == '>' {
+			depth++
+			s = s[i+1:]
+			continue
+		}
+		return depth, s
+	}
+}
+
+func stripLargeUpToQuotes(line string, maxDepth int) (int, string) {
+	depth := 0
+	s := line
+	for depth < maxDepth {
+		i := 0
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i < len(s) && s[i] == '>' {
+			depth++
+			s = s[i+1:]
+			continue
+		}
+		break
+	}
+	return depth, s
+}
+
+func isLargeOpeningFence(line string) (byte, int, bool) {
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
+		return 0, 0, false
+	}
+	ch := line[i]
+	j := i
+	for j < len(line) && line[j] == ch {
+		j++
+	}
+	n := j - i
+	if n < 3 {
+		return 0, 0, false
+	}
+	if ch == '`' && strings.IndexByte(line[j:], '`') >= 0 {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func isLargeClosingFence(line string, ch byte, minLen int) bool {
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	j := i
+	for j < len(line) && line[j] == ch {
+		j++
+	}
+	if j-i < minLen {
+		return false
+	}
+	return strings.TrimSpace(line[j:]) == ""
+}
+
+func inlineCodeByteSpans(line string) [][2]int {
+	if !strings.ContainsRune(line, '`') && !strings.Contains(line, "$$") {
+		return nil
+	}
+	var out [][2]int
+	for i := 0; i < len(line); {
+		if line[i] == '\\' && i+1 < len(line) && (line[i+1] == '`' || line[i+1] == '$') {
+			i += 2
+			continue
+		}
+		if strings.HasPrefix(line[i:], "$$") {
+			if closeRel := strings.Index(line[i+2:], "$$"); closeRel >= 0 {
+				end := i + 2 + closeRel + 2
+				out = append(out, [2]int{i, end})
+				i = end
+				continue
+			}
+		}
+		if line[i] == '`' {
+			ticks := 1
+			for i+ticks < len(line) && line[i+ticks] == '`' {
+				ticks++
+			}
+			closeRel := -1
+			for k := i + ticks; k < len(line); {
+				if line[k] != '`' {
+					k++
+					continue
+				}
+				m := k
+				for m < len(line) && line[m] == '`' {
+					m++
+				}
+				if m-k == ticks {
+					closeRel = k - (i + ticks)
+					break
+				}
+				k = m
+			}
+			if closeRel >= 0 {
+				end := i + ticks + closeRel + ticks
+				out = append(out, [2]int{i, end})
+				i = end
+				continue
+			}
+			i += ticks
+			continue
+		}
+		i++
+	}
+	return out
 }
 
 func stripDataURIs(line string) string {
@@ -335,6 +613,9 @@ func (a *App) refreshSearch() {
 	cachePath := a.searchCachePath()
 	s.busy = true
 	done := func(ix *search.Index) {
+		if s.index != ix {
+			s.invalidateOverlay()
+		}
 		s.index, s.indexedSeq, s.busy = ix, snapSeq, false
 		if s.again {
 			s.again = false
@@ -363,9 +644,10 @@ func (a *App) refreshSearch() {
 // it is now, edits included.
 func (a *App) textHits(query string) []search.Hit {
 	s := &a.search
-	k := hitsKey{query: query, index: a.liveIndex()}
+	ix := a.liveIndex()
+	k := hitsKey{query: query, liveRevision: s.liveRevision}
 	if k != s.hitsKey {
-		s.hits, s.hitsKey = k.index.SearchMulti(query, nil, searchLimit), k
+		s.hits, s.hitsKey = ix.SearchMulti(query, nil, searchLimit), k
 	}
 	return s.hits
 }
@@ -376,57 +658,67 @@ const searchLimit = 5
 // plainText is the document's text as search sees it, kept for the
 // revision.
 func (d *document) plainText() string {
+	text, _ := d.plainTextAndCodeSpans()
+	return text
+}
+
+func (d *document) plainTextAndCodeSpans() (string, [][2]int) {
 	if d.isPDF() {
 		if !d.plainKnown {
 			if d.pdf != nil && d.pdf.Doc != nil {
 				d.plain = d.pdf.Doc.PlainText(200)
 			}
+			d.plainCodeSpans = nil
 			d.plainKnown = true
 		}
-		return d.plain
+		return d.plain, d.plainCodeSpans
 	}
 	if d.isBook() {
 		if !d.plainKnown {
 			if d.book != nil && d.book.Doc != nil {
 				d.plain = d.book.Doc.PlainText(200)
 			}
+			d.plainCodeSpans = nil
 			d.plainKnown = true
 		}
-		return d.plain
+		return d.plain, d.plainCodeSpans
 	}
 	if d.isMDZ() {
 		if !d.plainKnown {
 			if d.mdz != nil && d.mdz.archive != nil {
 				d.plain = d.mdz.archive.PlainText(2 << 20)
 			}
+			d.plainCodeSpans = nil
 			d.plainKnown = true
 		}
-		return d.plain
+		return d.plain, d.plainCodeSpans
 	}
 	if d.isWhiteboard() {
 		if rev := d.board.Revision(); !d.plainKnown || rev != d.plainRev {
-			d.plain, d.plainRev, d.plainKnown = d.board.Scene.PlainText(), rev, true
+			d.plain, d.plainCodeSpans, d.plainRev, d.plainKnown = d.board.Scene.PlainText(), nil, rev, true
 		}
-		return d.plain
+		return d.plain, d.plainCodeSpans
 	}
 	if d.isDatabase() {
 		if rev := d.dbView.Store.Revision(); !d.plainKnown || rev != d.plainRev {
 			d.plain = databasePlainText(d.dbView.Store)
+			d.plainCodeSpans = nil
 			d.plainRev, d.plainKnown = rev, true
 		}
-		return d.plain
+		return d.plain, d.plainCodeSpans
 	}
 	if d.sourceHasPendingEdits() {
 		if !d.sourcePlainKnown || d.sourcePlainVer != d.sourceVersion {
-			text, _ := editor.ExtractMarkdownText(d.preview)
-			d.sourcePlain, d.sourcePlainVer, d.sourcePlainKnown = text, d.sourceVersion, true
+			text, _, spans := editor.ExtractMarkdownTextAndCodeSpans(d.preview)
+			d.sourcePlain, d.sourcePlainCodeSpans, d.sourcePlainVer, d.sourcePlainKnown = text, spans, d.sourceVersion, true
 		}
-		return d.sourcePlain
+		return d.sourcePlain, d.sourcePlainCodeSpans
 	}
 	if rev := d.ed.Revision(); !d.plainKnown || rev != d.plainRev {
-		d.plain, d.plainRev, d.plainKnown = d.ed.Text(), rev, true
+		text, spans := d.ed.Doc.PlainTextAndCodeSpans()
+		d.plain, d.plainCodeSpans, d.plainRev, d.plainKnown = text, spans, rev, true
 	}
-	return d.plain
+	return d.plain, d.plainCodeSpans
 }
 
 // openAnywhere opens the document at rel of the space with the ID,
@@ -584,6 +876,12 @@ func (a *App) syncSavedSearch(d *document) {
 	a.refreshSearch()
 }
 
+func (s *searchState) invalidateOverlay() {
+	s.overlayReady = false
+	s.liveDocs = nil
+	s.overlay = nil
+}
+
 func (a *App) liveIndex() *search.Index {
 	s := &a.search
 	visible := map[*document]bool{}
@@ -591,7 +889,7 @@ func (a *App) liveIndex() *search.Index {
 		visible[d] = true
 	}
 	var docs []*document
-	unchanged := s.overlayReady && s.liveBase == s.index
+	unchanged := s.overlayReady
 	for _, d := range a.residentDocuments() {
 		if d.loadErr != nil {
 			continue
@@ -614,9 +912,11 @@ func (a *App) liveIndex() *search.Index {
 	live := make([]search.Live, 0, len(docs))
 	for _, d := range docs {
 		s.liveDocs[d] = liveStamp{docSearchRevision(d), place{d.space.ID, d.rel}}
-		live = append(live, search.Live{Space: d.space.ID, Path: d.rel, Text: d.plainText()})
+		text, spans := d.plainTextAndCodeSpans()
+		live = append(live, search.Live{Space: d.space.ID, Path: d.rel, Text: text, CodeSpans: spans})
 	}
-	s.overlay, s.liveBase, s.overlayReady = s.index.WithLive(live), s.index, true
+	s.overlay, s.overlayReady = s.index.WithLive(live), true
+	s.liveRevision++
 	return s.overlay
 }
 

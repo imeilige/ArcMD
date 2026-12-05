@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
@@ -63,6 +64,9 @@ func glassMenuColors(t *ui.Theme, pg Page) glassMenuPalette {
 	onAccent := pg.OnMarker
 	if onAccent.A == 0 || (t.Dark && onAccent == t.Background) {
 		onAccent = white
+	}
+	if pg.MenuAccent.A != 0 {
+		accent, onAccent = pg.MenuAccent, white
 	}
 	dangerFill := ui.RGB(220, 38, 38)
 	dangerInk := t.Danger
@@ -177,13 +181,58 @@ func styleGlassSurface(panel ui.Element, pal glassMenuPalette, drawExtra ...func
 		Transition(popoverTransition)
 }
 
+// glassMenuTransition is how a glass menu's panel comes in: it fades and
+// grows in, but neither slides nor resizes. MyGo shows every submenu of a
+// level in one panel, so moving it smeared one submenu into the next across
+// the rows the pointer passed. It has no Exit: a leaving copy would paint
+// the submenu's DrawOver with an element of a past pass.
+var glassMenuTransition = ui.ElementTransition{
+	Duration: 110 * time.Millisecond,
+	Colors:   true,
+	Enter:    &ui.Motion{Opacity: 0.9, Scale: 0.96, Y: 3},
+}
+
 func styleGlassMenuPanel(panel ui.Element, width float32, pal glassMenuPalette, drawExtra ...func(*ui.Painter, ui.Rect)) {
 	if width > 0 {
 		panel.Width(width)
 	} else {
 		panel.MinWidth(196)
 	}
-	styleGlassSurface(panel.Padding(6).Gap(2), pal, drawExtra...)
+	styleGlassSurface(panel.Padding(6).Gap(2), pal, drawExtra...).Transition(glassMenuTransition)
+}
+
+// Metrics of every glass menu, for hosts that build their own panels.
+const (
+	GlassMenuRadius    = contextMenuRadius
+	GlassMenuRowRadius = contextRowRadius
+	GlassMenuRowHeight = contextRowHeight
+)
+
+// GlassMenuLook is the palette every glass menu shares, for hosts that
+// build their own menu panels (the app's "⋯" menu) to match the menus
+// built here.
+type GlassMenuLook struct {
+	Text, Icon, Muted, Disabled, Separator ui.Color
+	// Accent fills the highlighted row, OnAccent and OnAccentMuted are its
+	// label and its shortcut; Hover is the fill of a row under the pointer
+	// that is not highlighted, as an open submenu's parent.
+	Accent, OnAccent, OnAccentMuted, Hover ui.Color
+}
+
+// GlassMenuLookOf is the palette of the glass menus on t with pg.
+func GlassMenuLookOf(t *ui.Theme, pg Page) GlassMenuLook {
+	pal := glassMenuColors(t, pg)
+	return GlassMenuLook{
+		Text: pal.text, Icon: pal.icon, Muted: pal.muted, Disabled: pal.disabled, Separator: pal.sep,
+		Accent: pal.accent, OnAccent: pal.onAccent, OnAccentMuted: pal.onAccentMuted, Hover: t.SurfaceHover,
+	}
+}
+
+// StyleGlassMenuPanel gives panel the surface of every glass menu (glass,
+// rim, shadow, corners, padding and entrance) on t with pg; drawExtra
+// paints over it, as a sliding highlight. The caller sets the width.
+func StyleGlassMenuPanel(panel ui.Element, t *ui.Theme, pg Page, drawExtra ...func(*ui.Painter, ui.Rect)) ui.Element {
+	return styleGlassSurface(panel.Padding(6).Gap(2), glassMenuColors(t, pg), drawExtra...).Transition(glassMenuTransition)
 }
 
 // glassPopover styles a custom overlay menu panel with the same Liquid Glass
@@ -287,7 +336,7 @@ func glassPopoverMenuOptions(t *ui.Theme, pg Page, preferLeftSubmenus bool) ui.P
 			pillSt := ui.Local(panel, glassMenuPillKey{}, func() glassMenuPillState { return glassMenuPillState{} })
 			styleGlassMenuPanel(panel, 0, pal, func(pt *ui.Painter, r ui.Rect) {
 				childHi := level+1 < len(levels) && levels[level+1].hasHi
-				tgt := frame.resolveTarget(r, childHi, t.Accent, pal.dangerFill, t.SurfaceHover)
+				tgt := frame.resolveTarget(r, childHi, pal.accent, pal.dangerFill, t.SurfaceHover)
 				paintGlassMenuPill(pt, r, contextMenuRadius, pillSt, tgt)
 			})
 			if panelLevel > 0 {
@@ -395,7 +444,7 @@ func GlassEditMenuOptions(t *ui.Theme, pg Page) ui.PopoverMenuOptions {
 			frame = f
 			pillSt := ui.Local(panel, glassMenuPillKey{}, func() glassMenuPillState { return glassMenuPillState{} })
 			styleGlassMenuPanel(panel, 204, pal, func(pt *ui.Painter, r ui.Rect) {
-				tgt := f.resolveTarget(r, false, t.Accent, pal.dangerFill, t.SurfaceHover)
+				tgt := f.resolveTarget(r, false, pal.accent, pal.dangerFill, t.SurfaceHover)
 				paintGlassMenuPill(pt, r, contextMenuRadius, pillSt, tgt)
 			})
 		},
@@ -517,7 +566,6 @@ func glassMenuItemContent(icon *ui.SVG, tint ui.Color, label string, reserveIcon
 			if danger && mc.Highlighted && !mc.Disabled {
 				textCol = white
 			}
-			accent := mc.Context.Theme().Accent
 			if icon != nil {
 				iconCol := textCol
 				switch {
@@ -525,8 +573,6 @@ func glassMenuItemContent(icon *ui.SVG, tint ui.Color, label string, reserveIcon
 					iconCol = textCol
 				case tint.A != 0:
 					iconCol = tint
-				case checked:
-					iconCol = accent
 				case danger:
 					iconCol = textCol
 				default:
@@ -538,12 +584,10 @@ func glassMenuItemContent(icon *ui.SVG, tint ui.Color, label string, reserveIcon
 			}
 			txt := ui.Text(mc.Context, label).FontSize(13).TextColor(textCol).SingleLine().MinWidth(0)
 			if checked {
+				// The check is in the label's color, as macOS draws it, so
+				// that no menu shows a second accent beside its highlight.
 				txt.Grow(1)
-				checkCol := accent
-				if mc.Highlighted || mc.Disabled {
-					checkCol = textCol
-				}
-				ui.Icon(mc.Context, iconCheck).FontSize(13.5).TextColor(checkCol).Shrink(0)
+				ui.Icon(mc.Context, iconCheck).FontSize(13.5).TextColor(textCol).Shrink(0)
 			}
 		})
 	}
@@ -562,6 +606,13 @@ func GlassMenuItem(m *ui.Menu, icon *ui.SVG, label string) *ui.MenuItem {
 // gutter across every row of an icon-bearing menu.
 func GlassCheckMenuItem(m *ui.Menu, icon *ui.SVG, label string, checked bool) *ui.MenuItem {
 	return m.Item(label).Content(glassMenuItemContent(icon, ui.Color{}, label, true, false, checked))
+}
+
+// GlassChoiceItem adds a text-only item, with the trailing check of
+// GlassCheckMenuItem while checked, for menus whose items have no icons:
+// its label starts at the row's edge instead of after an icon's room.
+func GlassChoiceItem(m *ui.Menu, label string, checked bool) *ui.MenuItem {
+	return m.Item(label).Content(glassMenuItemContent(nil, ui.Color{}, label, false, false, checked))
 }
 
 // GlassDangerMenuItem adds a destructive menu item that shows red text/icon at
@@ -599,8 +650,9 @@ func GlassSubmenuItem(m *ui.Menu, icon *ui.SVG, label string, build func(*ui.Men
 }
 
 // GlassColorMenuItem adds a menu item with a circular color dot (or a hollow
-// neutral ring when none is true) beside label.
-func GlassColorMenuItem(m *ui.Menu, fill ui.Color, none bool, label string) *ui.MenuItem {
+// neutral ring when none is true) beside label, and the trailing check of
+// GlassCheckMenuItem while checked.
+func GlassColorMenuItem(m *ui.Menu, fill ui.Color, none bool, label string, checked bool) *ui.MenuItem {
 	return m.Item(label).Content(func(mc ui.MenuItemContent) {
 		ui.Row(mc.Context).AlignItems(ui.Center).Gap(8).MinWidth(0).Children(func() {
 			dot := ui.Box(mc.Context).Size(10, 10).Radius(5).Shrink(0)
@@ -617,7 +669,11 @@ func GlassColorMenuItem(m *ui.Menu, fill ui.Color, none bool, label string) *ui.
 				}
 				dot.Background(fill).Border(0.75, borderCol)
 			}
-			ui.Text(mc.Context, label).FontSize(13).TextColor(mc.Text).SingleLine().MinWidth(0)
+			txt := ui.Text(mc.Context, label).FontSize(13).TextColor(mc.Text).SingleLine().MinWidth(0)
+			if checked {
+				txt.Grow(1)
+				ui.Icon(mc.Context, iconCheck).FontSize(13.5).TextColor(mc.Text).Shrink(0)
+			}
 		})
 	})
 }
@@ -701,15 +757,57 @@ type glassBodySubState struct {
 	subHi   bool
 }
 
-func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() string, write func(string)) {
+type inlineImageContext struct {
+	active bool
+	at     int
+	image  document.InlineImage
+	link   string
+	res    ImageResource
+	origin ui.Rect
+}
+
+type bodyMenuRowOpts struct {
+	iconTint ui.Color
+	shortcut string
+	disabled bool
+	submenu  bool
+	danger   bool
+	checked  bool
+}
+
+func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, o Options, read func() string, write func(string)) {
 	wasOpen := e.ctxMenuOpen
 	m := ui.ContextMenuBase(c, surface, &e.ctxMenuOpen)
 	if !wasOpen && e.ctxMenuOpen {
 		DismissNativeIME()
 		e.UnmarkText()
 		e.closeTransientPopupsForContextMenu()
+		e.ctxInlineImg = inlineImageContext{}
+		if obj, r, ok := e.inlineImageAtPoint(e.pointer.X, e.pointer.Y); ok {
+			at := r.leaf.Start + obj.start
+			selA, selZ := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
+			hasMultiSel := len(e.blocks.ids) > 0 || (selA != selZ && !(selA == at && selZ == r.leaf.Start+obj.end))
+			if !hasMultiSel {
+				surfB := surface.Bounds()
+				origin := ui.Rect{
+					X: surfB.X + r.x + obj.rect.X,
+					Y: surfB.Y + r.y + obj.rect.Y - e.Scroll.Y,
+					W: obj.rect.W,
+					H: obj.rect.H,
+				}
+				e.ctxInlineImg = inlineImageContext{
+					active: true,
+					at:     at,
+					image:  obj.image,
+					link:   obj.imageLink,
+					res:    obj.imageRes,
+					origin: origin,
+				}
+			}
+		}
 	}
 	if !m.Open() {
+		e.ctxInlineImg = inlineImageContext{}
 		return
 	}
 
@@ -751,10 +849,10 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 	curSubOpen := -1
 	curSubHi := false
 
-	menuRow := func(item ui.Element, icon *ui.SVG, iconTint ui.Color, label, shortcut string, disabled, submenu bool) (ui.Element, int) {
+	menuRowOpts := func(item ui.Element, icon *ui.SVG, label string, opts bodyMenuRowOpts) (ui.Element, int) {
 		item.Height(contextRowHeight).Padding(0, 10).Radius(contextRowRadius).
-			AlignItems(ui.Center).Gap(10).Label(label).Disabled(disabled).Shrink(0)
-		if !disabled {
+			AlignItems(ui.Center).Gap(10).Label(label).Disabled(opts.disabled).Shrink(0)
+		if !opts.disabled {
 			item.Cursor(ui.CursorPointer)
 		}
 		var rowID int
@@ -762,18 +860,22 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 			rowID = curPanelFrame.rowCount
 			curPanelFrame.rowCount++
 		}
-		fg, ic, mut := pal.text, iconTint, pal.muted
-		if ic.A == 0 {
+		fg, ic, mut := pal.text, opts.iconTint, pal.muted
+		if opts.danger {
+			fg, ic = pal.dangerInk, pal.dangerInk
+		} else if ic.A == 0 {
 			ic = pal.icon
 		}
-		holdSub := submenu && subState != nil && curPanelFrame != nil && curPanelFrame.level == 0 && subState.openRow == rowID
+		holdSub := opts.submenu && subState != nil && curPanelFrame != nil && curPanelFrame.level == 0 && subState.openRow == rowID
 		switch {
-		case disabled:
+		case opts.disabled:
 			fg, ic, mut = pal.disabled, pal.disabled, pal.disabled
-		case curHover.ItemActive(item, rowID, disabled, holdSub):
+		case curHover.ItemActive(item, rowID, opts.disabled, holdSub):
 			dimmed := holdSub && subState.subHi
 			pillCol := pal.accent
-			if dimmed {
+			if opts.danger {
+				pillCol = pal.dangerFill
+			} else if dimmed {
 				pillCol = t.SurfaceHover
 			}
 			if curPanelFrame != nil {
@@ -781,11 +883,16 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 				curPanelFrame.hiItem = item
 				curPanelFrame.hiRow = rowID
 				curPanelFrame.hiColor = pillCol
+				curPanelFrame.hiDanger = opts.danger
 			} else {
 				item.Background(pillCol)
 			}
 			if !dimmed {
-				fg, ic, mut = pal.onAccent, pal.onAccent, pal.onAccentMuted
+				if opts.danger {
+					fg, ic, mut = pal.onDanger, pal.onDanger, pal.onDanger
+				} else {
+					fg, ic, mut = pal.onAccent, pal.onAccent, pal.onAccentMuted
+				}
 			}
 		}
 		item.Children(func() {
@@ -793,14 +900,25 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 				ui.Icon(c, icon).FontSize(15).TextColor(ic)
 			}
 			ui.Text(c, label).FontSize(13).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
-			if shortcut != "" {
-				ui.Text(c, shortcut).FontSize(11.5).TextColor(mut).NoWrap().Shrink(0).MarginStart(12)
+			if opts.shortcut != "" {
+				ui.Text(c, opts.shortcut).FontSize(11.5).TextColor(mut).NoWrap().Shrink(0).MarginStart(12)
 			}
-			if submenu {
+			if opts.checked {
+				ui.Icon(c, iconCheck).FontSize(13).TextColor(fg).Shrink(0)
+			}
+			if opts.submenu {
 				ui.Icon(c, iconChevronRight).FontSize(13).TextColor(mut).Shrink(0)
 			}
 		})
 		return item, rowID
+	}
+	menuRow := func(item ui.Element, icon *ui.SVG, iconTint ui.Color, label, shortcut string, disabled, submenu bool) (ui.Element, int) {
+		return menuRowOpts(item, icon, label, bodyMenuRowOpts{
+			iconTint: iconTint,
+			shortcut: shortcut,
+			disabled: disabled,
+			submenu:  submenu,
+		})
 	}
 
 	m.Popup(func(panel ui.Element) {
@@ -814,6 +932,249 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 			tgt := mainFrame.resolveTarget(r, dimParent, pal.accent, pal.dangerFill, t.SurfaceHover)
 			paintGlassMenuPill(pt, r, contextMenuRadius, mainPill, tgt)
 		})
+
+		if e.ctxInlineImg.active {
+			imgCtx := e.ctxInlineImg
+			src := imgCtx.image.URL
+			isRemote := !imgCtx.res.Local && isRemoteHTTPImageURL(src)
+			hasVisual := imgCtx.res.HasVisual()
+			// Sync the latest inline image fields if the document still holds it.
+			liveImg := imgCtx.image
+			if img, _, ok := e.singleInlineImageInRange(ui.TextInputRange{Start: imgCtx.at, End: imgCtx.at + 1}); ok && img.URL == src {
+				liveImg = img
+			}
+
+			openSubmenu := func(trigger ui.Element, rowID int, build func()) {
+				m.Submenu(trigger, func(subPanel ui.Element) {
+					curSubOpen = rowID
+					savedFrame := curPanelFrame
+					savedHover := curHover
+					subFrame := &glassMenuPanelFrame{level: 1}
+					curPanelFrame = subFrame
+					curHover = LocalGlassMenuHover(subPanel)
+					defer func() {
+						curPanelFrame = savedFrame
+						curHover = savedHover
+					}()
+					subPill := ui.Local(subPanel, glassMenuPillKey{}, func() glassMenuPillState { return glassMenuPillState{} })
+					styleGlassMenuPanel(subPanel, contextSubMenuWidth, pal, func(pt *ui.Painter, r ui.Rect) {
+						tgt := subFrame.resolveTarget(r, false, pal.accent, pal.dangerFill, t.SurfaceHover)
+						paintGlassMenuPill(pt, r, contextMenuRadius, subPill, tgt)
+					})
+					subPanel.AttachEdgeMargin(15).Margin(-7, 0, 0, 0).MarginStart(contextSubMenuOffset)
+					build()
+					curSubHi = subFrame.hasHi
+				})
+			}
+
+			// 1. View & size.
+			hasViewGroup := false
+			if hasVisual {
+				hasViewGroup = true
+				zoomIt, _ := menuRow(m.Item(), iconMaximize, ui.Color{}, i18n.T("放大查看"), "", false, false)
+				if zoomIt.Clicked() {
+					name := strings.TrimSpace(liveImg.Alt)
+					if name == "" {
+						name = imageName(src)
+					}
+					e.openImageLightbox(c, name, imgCtx.res, imgCtx.origin, src, o)
+				}
+			} else if isRemote && o.ReloadImage != nil {
+				hasViewGroup = true
+				reloadIt, _ := menuRow(m.Item(), iconRefreshCW, ui.Color{}, i18n.T("重新加载"), "", false, false)
+				if reloadIt.Clicked() {
+					o.ReloadImage(src)
+				}
+			}
+			if !e.ReadOnly && hasVisual {
+				hasViewGroup = true
+				sizeTrig, sizeRowID := menuRow(m.SubmenuItem(), iconFit, ui.Color{}, i18n.T("调整大小"), "", false, true)
+				openSubmenu(sizeTrig, sizeRowID, func() {
+					for _, sz := range []struct {
+						label string
+						w     float32
+					}{
+						{i18n.T("原始尺寸"), 0},
+						{i18n.T("宽 64px"), 64},
+						{i18n.T("宽 120px"), 120},
+						{i18n.T("宽 240px"), 240},
+						{i18n.T("宽 400px"), 400},
+					} {
+						checked := false
+						if sz.w == 0 {
+							checked = liveImg.Width == 0 && liveImg.Height == 0
+						} else {
+							checked = liveImg.Width == sz.w && liveImg.Height == 0
+						}
+						it, _ := menuRowOpts(m.Item(), nil, sz.label, bodyMenuRowOpts{checked: checked})
+						if it.Clicked() {
+							e.Engine.SetInlineImageSize(imgCtx.at, sz.w, 0)
+							e.ready = false
+							e.sync()
+						}
+					}
+				})
+			}
+
+			// 2. Copy & export.
+			absPath := ""
+			if imgCtx.res.Local && o.ResolveImagePath != nil {
+				absPath = o.ResolveImagePath(src)
+			}
+			mdText := inlineImageMarkdown(liveImg, imgCtx.link)
+			if (hasVisual && (o.CopyImage != nil || o.SaveImageAs != nil)) || src != "" || absPath != "" || mdText != "" {
+				if hasViewGroup {
+					glassMenuSeparator(c, pal)
+				}
+				if hasVisual && o.CopyImage != nil {
+					cpImg, _ := menuRow(m.Item(), iconCopy, ui.Color{}, i18n.T("复制图片"), "", false, false)
+					if cpImg.Clicked() {
+						o.CopyImage(src)
+					}
+				}
+				if src != "" || absPath != "" || mdText != "" {
+					cpMoreTrig, cpMoreRowID := menuRow(m.SubmenuItem(), iconLink, ui.Color{}, i18n.T("复制更多"), "", false, true)
+					openSubmenu(cpMoreTrig, cpMoreRowID, func() {
+						if src != "" {
+							it, _ := menuRow(m.Item(), iconLink, ui.Color{}, imageCopyLinkLabel(src), "", false, false)
+							if it.Clicked() {
+								write(src)
+							}
+						}
+						if absPath != "" {
+							it, _ := menuRow(m.Item(), iconFolderOpen, ui.Color{}, i18n.T("复制绝对路径"), "", false, false)
+							if it.Clicked() {
+								write(absPath)
+							}
+						}
+						if mdText != "" {
+							it, _ := menuRow(m.Item(), iconFileCode, ui.Color{}, i18n.T("复制 Markdown"), "", false, false)
+							if it.Clicked() {
+								write(mdText)
+							}
+						}
+					})
+				}
+				if hasVisual && o.SaveImageAs != nil {
+					saveIt, _ := menuRow(m.Item(), iconDownload, ui.Color{}, i18n.T("另存为…"), "", false, false)
+					if saveIt.Clicked() {
+						o.SaveImageAs(src)
+					}
+				}
+			}
+
+			// 3. Edit & replace.
+			canTransform := !e.ReadOnly && o.TransformImage != nil && imgCtx.res.Local && imgCtx.res.Bitmap != nil && len(imgCtx.res.Frames) == 0
+			if !e.ReadOnly && (imgCtx.link != "" || canTransform || o.ReplaceInlineImage != nil) {
+				glassMenuSeparator(c, pal)
+				if imgCtx.link != "" {
+					editLinkIt, _ := menuRow(m.Item(), iconPencil, ui.Color{}, i18n.T("编辑链接与说明…"), "", false, false)
+					if editLinkIt.Clicked() {
+						e.openLinkSpan(linkSpan{url: imgCtx.link, start: imgCtx.at, end: imgCtx.at + 1})
+					}
+				}
+				if canTransform {
+					rotTrig, rotRowID := menuRow(m.SubmenuItem(), iconRotateCw, ui.Color{}, i18n.T("旋转与翻转"), "", false, true)
+					openSubmenu(rotTrig, rotRowID, func() {
+						if it, _ := menuRow(m.Item(), iconRotateCw, ui.Color{}, i18n.T("顺时针旋转 90°"), "", false, false); it.Clicked() {
+							o.TransformImage("", imgCtx.at, src, ImageRotateCW)
+						}
+						if it, _ := menuRow(m.Item(), iconRotateCcw, ui.Color{}, i18n.T("逆时针旋转 90°"), "", false, false); it.Clicked() {
+							o.TransformImage("", imgCtx.at, src, ImageRotateCCW)
+						}
+						if it, _ := menuRow(m.Item(), iconRefreshCW, ui.Color{}, i18n.T("旋转 180°"), "", false, false); it.Clicked() {
+							o.TransformImage("", imgCtx.at, src, ImageRotate180)
+						}
+						glassMenuSeparator(c, pal)
+						if it, _ := menuRow(m.Item(), iconFlipHorizontal, ui.Color{}, i18n.T("水平翻转"), "", false, false); it.Clicked() {
+							o.TransformImage("", imgCtx.at, src, ImageFlipH)
+						}
+						if it, _ := menuRow(m.Item(), iconFlipVertical, ui.Color{}, i18n.T("垂直翻转"), "", false, false); it.Clicked() {
+							o.TransformImage("", imgCtx.at, src, ImageFlipV)
+						}
+					})
+				}
+				if o.ReplaceInlineImage != nil {
+					repIt, _ := menuRow(m.Item(), iconImage, ui.Color{}, i18n.T("重新选择图片…"), "", false, false)
+					if repIt.Clicked() {
+						o.ReplaceInlineImage(imgCtx.at, src)
+					}
+				}
+			}
+
+			// 4. File & cloud actions.
+			canUpload := !e.ReadOnly && o.UploadImageToHost != nil && imgCtx.res.Local && !isAbsoluteImageURL(src)
+			canDownload := !e.ReadOnly && o.DownloadImageLocal != nil && isRemote
+			hasTargetLink := imgCtx.link != "" && o.OpenLink != nil && safeLinkURL(imgCtx.link)
+			hasFileGroup := (imgCtx.res.Local && (o.RevealImage != nil || o.OpenImageExternal != nil || canUpload)) ||
+				(isRemote && (o.OpenImageExternal != nil || canDownload)) || hasTargetLink
+			if hasFileGroup {
+				glassMenuSeparator(c, pal)
+				if imgCtx.res.Local {
+					if o.RevealImage != nil {
+						revIt, _ := menuRow(m.Item(), iconExternalLink, ui.Color{}, i18n.T("在文件夹中显示"), "", false, false)
+						if revIt.Clicked() {
+							o.RevealImage(src)
+						}
+					}
+					if o.OpenImageExternal != nil {
+						openExtIt, _ := menuRow(m.Item(), iconFolderOpen, ui.Color{}, i18n.T("用默认应用打开"), "", false, false)
+						if openExtIt.Clicked() {
+							o.OpenImageExternal(src)
+						}
+					}
+					if canUpload {
+						upIt, _ := menuRow(m.Item(), iconUploadCloud, ui.Color{}, i18n.T("上传到图床"), "", false, false)
+						if upIt.Clicked() {
+							o.UploadImageToHost("", imgCtx.at, src)
+						}
+					}
+				} else if isRemote {
+					if o.OpenImageExternal != nil {
+						openBrIt, _ := menuRow(m.Item(), iconGlobe, ui.Color{}, i18n.T("在浏览器中打开"), "", false, false)
+						if openBrIt.Clicked() {
+							o.OpenImageExternal(src)
+						}
+					}
+					if canDownload {
+						dlIt, _ := menuRow(m.Item(), iconDownload, ui.Color{}, i18n.T("下载到本地附件"), "", false, false)
+						if dlIt.Clicked() {
+							o.DownloadImageLocal("", imgCtx.at, src)
+						}
+					}
+				}
+				if hasTargetLink {
+					linkIt, _ := menuRow(m.Item(), iconExternalLink, ui.Color{}, i18n.T("打开目标链接"), "", false, false)
+					if linkIt.Clicked() {
+						o.OpenLink(strings.TrimSpace(imgCtx.link))
+					}
+				}
+			}
+
+			// 5. Delete.
+			if !e.ReadOnly {
+				glassMenuSeparator(c, pal)
+				delIt, _ := menuRowOpts(m.Item(), iconTrash, i18n.T("删除"), bodyMenuRowOpts{danger: true})
+				if delIt.Clicked() {
+					e.Engine.DeleteInlineImage(imgCtx.at)
+					e.ready = false
+					e.sync()
+					e.RequestFocus = true
+				}
+				if imgCtx.res.Local && o.CanTrashImage != nil && o.TrashImageFile != nil && o.CanTrashImage(src) {
+					trashIt, _ := menuRowOpts(m.Item(), iconTrash, i18n.T("删除并移至废纸篓"), bodyMenuRowOpts{danger: true})
+					if trashIt.Clicked() {
+						if e.Engine.DeleteInlineImage(imgCtx.at) {
+							o.TrashImageFile(src)
+							e.ready = false
+							e.sync()
+						}
+						e.RequestFocus = true
+					}
+				}
+			}
+			return
+		}
 
 		if e.canInlineFormat() {
 			style := e.Engine.CurrentStyle()
@@ -921,6 +1282,50 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 			if pastePlain.Clicked() {
 				e.command("pasteAndMatchStyle", read, write)
 				e.RequestFocus = true
+			}
+		}
+
+		if o.OnAskAssistant != nil {
+			glassMenuSeparator(c, pal)
+			selText := e.SelectedText()
+			if strings.TrimSpace(selText) != "" {
+				assistTrig, assistRowID := menuRow(m.SubmenuItem(), iconLaser, ui.Color{}, i18n.T("交给助手"), "", false, true)
+				m.Submenu(assistTrig, func(subPanel ui.Element) {
+					curSubOpen = assistRowID
+					savedFrame := curPanelFrame
+					savedHover := curHover
+					subFrame := &glassMenuPanelFrame{level: 1}
+					curPanelFrame = subFrame
+					curHover = LocalGlassMenuHover(subPanel)
+					defer func() {
+						curPanelFrame = savedFrame
+						curHover = savedHover
+					}()
+					subPill := ui.Local(subPanel, glassMenuPillKey{}, func() glassMenuPillState { return glassMenuPillState{} })
+					styleGlassMenuPanel(subPanel, max(contextSubMenuWidth, 180), pal, func(pt *ui.Painter, r ui.Rect) {
+						tgt := subFrame.resolveTarget(r, false, pal.accent, pal.dangerFill, t.SurfaceHover)
+						paintGlassMenuPill(pt, r, contextMenuRadius, subPill, tgt)
+					})
+					subPanel.AttachEdgeMargin(15).Margin(-7, 0, 0, 0).MarginStart(contextSubMenuOffset)
+					addAssist := func(action, label string, icon *ui.SVG) {
+						it, _ := menuRow(m.Item(), icon, ui.Color{}, label, "", false, false)
+						if it.Clicked() {
+							o.OnAskAssistant(action, selText)
+						}
+					}
+					addAssist("polish", i18n.T("润色选区"), iconLaser)
+					addAssist("rewrite", i18n.T("改写表达"), iconPencil)
+					addAssist("translate", i18n.T("翻译选区"), iconGlobe)
+					addAssist("summarize", i18n.T("总结选区"), iconFileDoc)
+					glassMenuSeparator(c, pal)
+					addAssist("ask", i18n.T("向助手提问…"), iconMessageCircle)
+					curSubHi = subFrame.hasHi
+				})
+			} else {
+				askItem, _ := menuRow(m.Item(), iconLaser, ui.Color{}, i18n.T("向助手提问…"), "", false, false)
+				if askItem.Clicked() {
+					o.OnAskAssistant("ask", "")
+				}
 			}
 		}
 

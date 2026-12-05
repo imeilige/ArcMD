@@ -174,12 +174,12 @@ func (a *App) ctlWhiteboardWrite(raw []byte) (any, error) {
 	} else {
 		prevDisk, _ := readFile(sp, boardRel)
 		if prevDisk != "" {
-			_ = history.Record(sp.Root, boardRel, prevDisk, time.Now().Add(-time.Second), true)
+			_ = history.Record(a.historyRoot(sp), boardRel, prevDisk, time.Now().Add(-time.Second), true)
 		}
 		if err := vault.Write(sp.Root, boardRel, encoded); err != nil {
 			return nil, err
 		}
-		_ = history.Record(sp.Root, boardRel, encoded, time.Now(), false)
+		_ = history.Record(a.historyRoot(sp), boardRel, encoded, time.Now(), false)
 	}
 	clear(a.wbCache)
 	a.wbOrder = nil
@@ -630,13 +630,13 @@ func (a *App) saveDBStoreForControl(sp *space.Space, rel string, st *database.St
 	}
 	prevDisk, _ := readFile(sp, rel)
 	if !sp.IsExternal() && prevDisk != "" {
-		_ = history.Record(sp.Root, rel, prevDisk, time.Now().Add(-time.Second), true)
+		_ = history.Record(a.historyRoot(sp), rel, prevDisk, time.Now().Add(-time.Second), true)
 	}
 	if err := writeFile(sp, rel, md); err != nil {
 		return err
 	}
 	if !sp.IsExternal() {
-		_ = history.Record(sp.Root, rel, md, time.Now(), false)
+		_ = history.Record(a.historyRoot(sp), rel, md, time.Now(), false)
 	}
 	a.noteExternalWrite(sp, rel)
 	return nil

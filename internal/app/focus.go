@@ -67,7 +67,9 @@ func (a *App) toggleSidebar() {
 func (a *App) toggleFocus() {
 	a.finishSpaceEdit()
 	a.focus = !a.focus
-	if a.doc != nil {
+	if a.updates.whatsNewOpen && a.updates.whatsNewEd != nil {
+		a.updates.whatsNewEd.RequestFocus = true
+	} else if a.doc != nil {
 		if a.doc.isWhiteboard() {
 			a.doc.board.RequestFocus = true
 		} else if a.doc.isPDF() {
@@ -93,6 +95,13 @@ func (a *App) toggleTypewriter() {
 	a.savePrefs()
 }
 
+// toggleMinimap shows or hides the document overview strip at the editor's
+// right edge.
+func (a *App) toggleMinimap() {
+	a.prefs.Minimap = !a.prefs.Minimap
+	a.savePrefs()
+}
+
 // setOutline opens or collapses the outline beside the page, in every
 // document.
 func (a *App) setOutline(open bool) {
@@ -114,6 +123,10 @@ func (a *App) setOutlineWidth(width float32) {
 
 // toggleOutline opens or collapses the outline of the document in front.
 func (a *App) toggleOutline() {
+	if a.updates.whatsNewOpen && a.updates.whatsNewEd != nil {
+		a.updates.whatsNewEd.ToggleOutline()
+		return
+	}
 	if a.doc == nil || a.doc.loadErr != nil {
 		return
 	}
@@ -147,6 +160,9 @@ func (a *App) toggleOutline() {
 
 // outlineOpen reports whether the document in front shows its outline.
 func (a *App) outlineOpen() bool {
+	if a.updates.whatsNewOpen && a.updates.whatsNewEd != nil {
+		return a.updates.whatsNewEd.OutlineOpen()
+	}
 	if a.doc == nil || a.doc.isWhiteboard() || a.doc.isDatabase() {
 		return false
 	}
@@ -185,18 +201,30 @@ func (a *App) focusView(c *ui.Context) {
 		show := inside && py < 60
 		top.Children(func() {
 			ui.Spacer(c)
-			if a.doc != nil {
+			if a.updates.whatsNewOpen {
+				words := ui.Text(c, a.whatsNewTitle()).FontSize(12).TextColor(t.TextMuted).SingleLine()
+				words.Opacity(words.Animate("shown", b2f(show), 150*time.Millisecond))
+			} else if a.doc != nil {
 				words := ui.Text(c, a.doc.title()).FontSize(12).TextColor(t.TextMuted).SingleLine()
 				words.Opacity(words.Animate("shown", b2f(show), 150*time.Millisecond))
 			}
 			ui.Spacer(c)
-			if a.showPageZoomButton(a.doc) {
-				zb := a.pageZoomButton(c, a.doc)
-				zb.Opacity(zb.Animate("shown", b2f(show || zb.Focused()), 150*time.Millisecond))
-			}
-			if a.canAdjustPageWidth(a.doc) {
-				pw := a.pageWidthButton(c, a.doc)
+			if a.updates.whatsNewOpen {
+				if a.pageZoom() != prefs.DefaultPageZoom {
+					zb := a.pageZoomButton(c, nil)
+					zb.Opacity(zb.Animate("shown", b2f(show || zb.Focused()), 150*time.Millisecond))
+				}
+				pw := a.pageWidthButton(c, nil)
 				pw.Opacity(pw.Animate("shown", b2f(show || pw.Focused()), 150*time.Millisecond))
+			} else {
+				if a.showPageZoomButton(a.doc) {
+					zb := a.pageZoomButton(c, a.doc)
+					zb.Opacity(zb.Animate("shown", b2f(show || zb.Focused()), 150*time.Millisecond))
+				}
+				if a.canAdjustPageWidth(a.doc) {
+					pw := a.pageWidthButton(c, a.doc)
+					pw.Opacity(pw.Animate("shown", b2f(show || pw.Focused()), 150*time.Millisecond))
+				}
 			}
 			exit := iconButton(c, "focus-exit", iconMinimize, i18n.T("退出专注模式"), a.withKey(i18n.T("退出专注模式"), "focus"), false)
 			exit.Opacity(exit.Animate("shown", b2f(show || exit.Focused()), 150*time.Millisecond))
@@ -207,10 +235,15 @@ func (a *App) focusView(c *ui.Context) {
 		card := ui.Themed(c.Key("card"), a.documentTheme(a.paperDark)).Grow(1).MinHeight(0).Radius(10).
 			Shadow(0, 1, 4, 0, cardShadow(t)).Border(1, t.Border.Alpha(0.35)).Clip()
 		card.Children(func() {
+			if a.updates.whatsNewOpen {
+				w, _ := c.Size()
+				a.whatsNewDocumentView(c, w-18)
+				return
+			}
 			if a.doc == nil || a.doc.loadErr != nil {
 				ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
 					ui.Text(c, i18n.T("专注模式下没有可编辑的文档。")).TextColor(c.Theme().TextMuted)
-					if ui.Button(c.Key("focus-leave"), i18n.T("退出专注模式")).Clicked() {
+					if a.button(c, "focus-leave", i18n.T("退出专注模式"), sbtnSecondary, false).Clicked() {
 						a.toggleFocus()
 					}
 				})
@@ -281,41 +314,61 @@ func (a *App) editorOptionsFor(c *ui.Context, width float32, focus bool, d *docu
 		}
 	}
 
+	var uploadToHost func(id string, inlineAt int, url string)
+	if p, _ := a.activeImageHost(); p != nil {
+		uploadToHost = func(id string, inlineAt int, url string) { a.uploadSingleImageToHost(d, id, inlineAt, url) }
+	}
+
 	return editor.Options{
-		FontSize:              a.prefs.ReadingSize(),
-		LineHeight:            a.prefs.ReadingLine(),
-		Zoom:                  a.pageZoom(),
-		OnZoom:                a.setPageZoom,
-		FontFamily:            a.prefs.BodyFamily(),
-		DocTitle:              docTitle,
-		HideFrontmatter:       hasDB,
-		Column:                a.prefs.Column(),
-		FullWidth:             a.prefs.FullWidth(),
-		NoAutoPair:            a.prefs.NoAutoPair,
-		AutoSpace:             a.prefs.AutoSpace,
-		CopyPlainText:         a.prefs.CopyPlainText,
-		CodeNoWrap:            a.prefs.CodeNoWrap,
-		CodeMaxHeight:         a.prefs.CodeMaxHeight,
-		ImageMaxHeight:        a.prefs.ImageMaxHeight,
-		EmojiSuggest:          suggestEmoji,
-		Resizing:              a.splitResizing || a.qa.resizing || a.dockSliding,
-		Width:                 width,
-		Theme:                 c.Theme(),
-		Page:                  a.pageStyle(a.paperDark),
-		OnCustomizeToolbar:    a.openCustomToolbar,
-		Attach:                func() { run(a.pickImages) },
-		DropFiles:             func(paths []string, at int) { run(func() { a.handleEditorFileDrop(paths, at) }) },
-		PasteImage:            func(data []byte) { run(func() { a.pasteImage(data) }) },
-		LoadImage:             func(url string) editor.ImageResource { return a.imageResourceFor(d, url) },
-		ProbeImage:            func(url string) editor.ImageResource { return a.probeImageResourceFor(d, url) },
-		TrimImages:            d.trimImages,
-		LoadRawImage:          d.rawImage,
-		LoadNoteSection:       func(ref string) (editor.NoteSection, error) { return a.loadNoteSectionFor(d, ref) },
-		OpenNoteSection:       func(ref string) { a.openNoteSectionFrom(d, ref) },
-		RevealNoteSection:     func(ref string) { a.revealNoteSectionFrom(d, ref) },
-		ReplaceImage:          func(id, url string) { a.pickReplacementImage(d, id, url) },
-		RevealImage:           func(url string) { a.revealImage(d, url) },
-		CropImage:             func(id, url string, r image.Rectangle) { a.cropImage(d, id, url, r) },
+		FontSize:           a.prefs.ReadingSize(),
+		LineHeight:         a.prefs.ReadingLine(),
+		Zoom:               a.pageZoom(),
+		OnZoom:             a.setPageZoom,
+		FontFamily:         a.prefs.BodyFamily(),
+		DocTitle:           docTitle,
+		HideFrontmatter:    hasDB,
+		Column:             a.prefs.Column(),
+		FullWidth:          a.prefs.FullWidth(),
+		NoAutoPair:         a.prefs.NoAutoPair,
+		AutoSpace:          a.prefs.AutoSpace,
+		CopyPlainText:      a.prefs.CopyPlainText,
+		CodeNoWrap:         a.prefs.CodeNoWrap,
+		CodeMaxHeight:      a.prefs.CodeMaxHeight,
+		ImageMaxHeight:     a.prefs.ImageMaxHeight,
+		EmojiSuggest:       suggestEmoji,
+		Resizing:           a.splitResizing || a.qa.resizing || a.dockSliding,
+		Width:              width,
+		Theme:              c.Theme(),
+		Page:               a.pageStyleFor(d, a.paperDark),
+		OnCustomizeToolbar: a.openCustomToolbar,
+		OnAskAssistant:     func(action, selection string) { run(func() { a.handleEditorAskAssistant(action, selection) }) },
+		Attach:             func() { run(a.pickImages) },
+		DropFiles:          func(paths []string, at int) { run(func() { a.handleEditorFileDrop(paths, at) }) },
+		PasteImage:         func(data []byte) { run(func() { a.pasteImage(data) }) },
+		LoadImage:          func(url string) editor.ImageResource { return a.imageResourceFor(d, url) },
+		ProbeImage:         func(url string) editor.ImageResource { return a.probeImageResourceFor(d, url) },
+		TrimImages:         d.trimImages,
+		LoadRawImage:       d.rawImage,
+		LoadNoteSection:    func(ref string) (editor.NoteSection, error) { return a.loadNoteSectionFor(d, ref) },
+		OpenNoteSection:    func(ref string) { a.openNoteSectionFrom(d, ref) },
+		RevealNoteSection:  func(ref string) { a.revealNoteSectionFrom(d, ref) },
+		ReplaceImage:       func(id, url string) { a.pickReplacementImage(d, id, url) },
+		ReplaceInlineImage: func(at int, url string) { a.pickReplacementInlineImage(d, at, url) },
+		RevealImage:        func(url string) { a.revealImage(d, url) },
+		CropImage:          func(id, url string, r image.Rectangle, overwrite bool) { a.cropImage(d, id, url, r, overwrite) },
+		TransformImage: func(id string, inlineAt int, url string, op editor.ImageTransform) {
+			a.transformImage(d, id, inlineAt, url, op)
+		},
+		CanOverwriteImage:     func(url string) bool { _, _, ok := a.canSafelyMutateSpaceImage(d, url); return ok },
+		CopyImage:             func(url string) { a.copyImageToClipboard(d, url) },
+		SaveImageAs:           func(url string) { a.saveImageAs(d, url) },
+		OpenImageExternal:     func(url string) { a.openImageExternal(d, url) },
+		ResolveImagePath:      func(url string) string { return a.resolveImageAbsPath(d, url) },
+		ReloadImage:           func(url string) { a.reloadImage(d, url) },
+		DownloadImageLocal:    func(id string, inlineAt int, url string) { a.downloadRemoteImageToLocal(d, id, inlineAt, url) },
+		UploadImageToHost:     uploadToHost,
+		CanTrashImage:         func(url string) bool { _, _, ok := a.canSafelyMutateSpaceImage(d, url); return ok },
+		TrashImageFile:        func(url string) bool { return a.trashImageFile(d, url) },
 		OpenLink:              func(url string) { a.navigateInPane(d, func() { a.followLink(url) }) },
 		OpenWiki:              func(name string) { a.navigateInPane(d, func() { a.openWiki(name) }) },
 		OpenTag:               func(tag string) { run(func() { a.openTag(tag) }) },
@@ -334,6 +387,7 @@ func (a *App) editorOptionsFor(c *ui.Context, width float32, focus bool, d *docu
 		SetOutlineWidth:       a.setOutlineWidth,
 		OutlineDensity:        a.prefs.OutlineDensity,
 		OutlineRight:          a.prefs.OutlineOnRight(),
+		Minimap:               a.prefs.Minimap,
 		Bookmarks:             a.marksOf(d),
 		LoadWhiteboard:        func(url string) (*whiteboard.Scene, uint64, error) { return a.loadWhiteboardFor(d, url) },
 		CreateWhiteboard:      func(scene *whiteboard.Scene) (string, error) { return a.createWhiteboardAssetFor(d, scene) },

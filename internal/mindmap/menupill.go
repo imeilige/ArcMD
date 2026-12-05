@@ -8,15 +8,20 @@ import (
 )
 
 const (
-	mmMenuPillDuration        = 90 * time.Millisecond
-	mmMenuPillMaxDuration     = 140 * time.Millisecond
+	mmMenuPillDuration        = 80 * time.Millisecond
+	mmMenuPillMaxDuration     = 120 * time.Millisecond
 	mmMenuPillFadeInDuration  = 55 * time.Millisecond
 	mmMenuPillFadeOutDuration = 45 * time.Millisecond
-	mmMenuPillLongDist        = float32(64)
-	mmMenuPillReattachDist    = float32(48)
-	mmMenuPillEntryAlpha      = float32(0.78)
-	mmMenuPillReanchorThresh  = float32(24)
-	mmMenuRowRadius           = float32(8)
+	// mmMenuPillLead is how far into a move the capsule already is on the
+	// frame the highlight moves: the row's label changes color in that frame,
+	// so the capsule must be most of the way under it, and it keeps up with a
+	// pointer sweeping the rows instead of trailing behind it.
+	mmMenuPillLead           = 0.25
+	mmMenuPillLongDist       = float32(64)
+	mmMenuPillReattachDist   = float32(48)
+	mmMenuPillEntryAlpha     = float32(0.78)
+	mmMenuPillReanchorThresh = float32(24)
+	mmMenuRowRadius          = float32(8)
 )
 
 type mmMenuPillKey struct{}
@@ -215,8 +220,8 @@ func (st *mmMenuPillState) step(now time.Time, panelPos ui.Point, tgt mmMenuPill
 			st.fromA = st.curA
 			st.targetCol = tgt.color
 			st.toA = 1
-			st.start = now
 			st.dur = mmMenuPillDuration
+			st.start = now.Add(-time.Duration(float64(st.dur) * mmMenuPillLead))
 			st.quartic = false
 			st.moving = true
 		}
@@ -230,6 +235,8 @@ func (st *mmMenuPillState) step(now time.Time, panelPos ui.Point, tgt mmMenuPill
 		st.beginMove(now, tgt)
 	}
 
+	// A move begun this frame shows its lead at once.
+	st.advance(now)
 	if st.curA <= 0.005 || st.curRect.W <= 0 || st.curRect.H <= 0 {
 		return ui.Rect{}, ui.Color{}, 0, false, st.moving
 	}
@@ -246,7 +253,6 @@ func (st *mmMenuPillState) beginMove(now time.Time, tgt mmMenuPillTarget) {
 	st.curRect = st.fromRect
 	st.curCol = st.fromCol
 	st.curA = st.fromA
-	st.start = now
 	dur := mmMenuPillDuration
 	if dist > mmMenuPillLongDist {
 		extra := (dist - mmMenuPillLongDist) / 360
@@ -259,6 +265,7 @@ func (st *mmMenuPillState) beginMove(now time.Time, tgt mmMenuPillTarget) {
 		st.quartic = false
 	}
 	st.dur = dur
+	st.start = now.Add(-time.Duration(float64(dur) * mmMenuPillLead))
 	st.moving = true
 }
 

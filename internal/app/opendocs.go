@@ -140,6 +140,7 @@ func (a *App) followOpen(fromID, from, toID, to string) {
 		d.syncMovedPath()
 		a.openDocs[place{toID, rel}] = d
 	}
+	a.followReadingPositions(fromID, from, toID, to)
 }
 
 // closeOpen closes the open pinned document at rel of the space sp and
@@ -177,6 +178,7 @@ func (a *App) closeOpen(sp *space.Space, rel string) {
 		} else if !a.confirmLeaveDocs([]*document{closed}, func() { a.closeOpen(sp, rel) }) {
 			return
 		}
+		a.rememberReadingPosition(closed)
 		delete(a.openDocs, p)
 		a.collapseClosedDatabase(sp, rel)
 		a.bounce = bounce{p, a.now}
@@ -187,6 +189,7 @@ func (a *App) closeOpen(sp *space.Space, rel string) {
 		return
 	}
 	closed := a.doc
+	a.rememberReadingPosition(closed)
 	delete(a.openDocs, p)
 	a.collapseClosedDatabase(sp, rel)
 	a.bounce = bounce{p, a.now}

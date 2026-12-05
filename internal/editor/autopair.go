@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -12,6 +13,7 @@ import (
 type autoPair struct {
 	start, end  int
 	open, close string
+	image       *imagePairSnapshot
 }
 
 var bracketPairs = map[string][2]string{
@@ -93,7 +95,7 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 					return true
 				}
 				e.SetSelection(p.end+clLen, p.end+clLen)
-				e.pairs = append(e.pairs[:i], e.pairs[i+1:]...)
+				e.pairs = slices.Delete(e.pairs, i, i+1)
 				e.smartBack = smartRollback{}
 				if text == "$" {
 					e.tryCompileDisplayMathParagraph()
@@ -112,6 +114,10 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 		}
 	}
 	pair, ok := bracketPairs[text]
+	inImage := e.inImageDestination(target.Start, target.End)
+	if inImage && text != "(" {
+		ok = false
+	}
 	if utf8.RuneCountInString(text) != 1 {
 		ok = false
 	}
@@ -122,7 +128,7 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 		ok = false
 	}
 	if !ok {
-		if e.trySmartInput(r, text) {
+		if !inImage && e.trySmartInput(r, text) {
 			return true
 		}
 		e.smartBack = smartRollback{}
@@ -140,8 +146,17 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 		return true
 	}
 	open, close := pair[0], pair[1]
+	var image *imagePairSnapshot
 	if target.Start > l.Start {
 		before := e.slice(l.Start, target.Start)
+		if text == "(" && strings.HasSuffix(before, "]") {
+			if i := imageLabelStart(before); i >= 0 {
+				z, ok := scanMarkdownBracketSpan(before, i+1)
+				if ok && z == len(before)-1 {
+					image = &imagePairSnapshot{}
+				}
+			}
+		}
 		prev, _ := utf8.DecodeLastRuneInString(before)
 		if text == "$" && prev == '$' && e.mark == nil && r == nil && target.Start == target.End && target.Start == l.End && l.Block.Kind == "paragraph" && l.Parent != nil {
 			e.smartBack = smartRollback{}
@@ -150,7 +165,7 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 			e.tryCompileDisplayMathParagraph()
 			return true
 		}
-		if prev == '\\' || (text == "'" || text == "\"") && (unicode.IsLetter(prev) || unicode.IsDigit(prev)) || text == "$" && prev == '$' || strings.Contains(before, "://") {
+		if prev == '\\' || (text == "'" || text == "\"") && (unicode.IsLetter(prev) || unicode.IsDigit(prev)) || text == "$" && prev == '$' || !inImage && image == nil && strings.Contains(before, "://") {
 			e.pairs = nil
 			return false
 		}
@@ -186,7 +201,7 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 		e.SetSelection(a+nOpen, a+nOpen)
 	}
 	end := a + nOpen + document.Len(selected)
-	e.pairs = append(e.pairs, autoPair{a, end, open, close})
+	e.pairs = append(e.pairs, autoPair{start: a, end: end, open: open, close: close, image: image})
 	e.pairRevision = e.Revision()
 	return true
 }
@@ -206,6 +221,7 @@ func (e *Editor) shiftPairs(r ui.TextInputRange, inserted int) {
 		}
 		kept = append(kept, p)
 	}
+	clear(e.pairs[len(kept):])
 	e.pairs = kept
 }
 
@@ -218,7 +234,7 @@ func (e *Editor) deletePair() bool {
 		nOpen, nClose := document.Len(p.open), document.Len(p.close)
 		if e.Caret == p.end && p.end == p.start+nOpen && e.slice(p.start, p.end+nClose) == p.open+p.close {
 			r := ui.TextInputRange{Start: p.start, End: p.end + nClose}
-			e.pairs = append(e.pairs[:i], e.pairs[i+1:]...)
+			e.pairs = slices.Delete(e.pairs, i, i+1)
 			e.shiftPairs(r, 0)
 			e.Buffer.ReplaceText(&r, "")
 			e.pairRevision = e.Revision()
@@ -257,9 +273,12 @@ func (e *Editor) tabOutPair() bool {
 		return false
 	}
 	after := p.end + document.Len(p.close)
-	e.pairs = append(e.pairs[:idx], e.pairs[idx+1:]...)
+	e.pairs = slices.Delete(e.pairs, idx, idx+1)
 	e.SetSelection(after, after)
 	e.smartBack = smartRollback{}
+	if p.close == ")" {
+		e.compileTypedImage(after)
+	}
 	e.reveal = true
 	return true
 }

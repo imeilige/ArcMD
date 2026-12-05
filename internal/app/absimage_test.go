@@ -222,7 +222,7 @@ func TestAbsoluteLocalImageDisplayAndSecurityBoundaries(t *testing.T) {
 	if firstImg.Kind != "image" || firstImg.URL != hyphenPath {
 		t.Fatalf("unexpected first image block: %+v", firstImg)
 	}
-	a.cropImage(a.doc, firstImg.ID, hyphenPath, image.Rect(10, 10, 110, 70))
+	a.cropImage(a.doc, firstImg.ID, hyphenPath, image.Rect(10, 10, 110, 70), true)
 	croppedURL := a.doc.ed.Doc.Blocks[1].URL
 	if croppedURL == hyphenPath || !strings.HasPrefix(croppedURL, "assets/") {
 		t.Fatalf("cropImage should write cropped PNG inside Space assets/, got %q", croppedURL)

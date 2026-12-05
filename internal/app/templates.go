@@ -16,6 +16,7 @@ import (
 
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/templates"
@@ -70,7 +71,7 @@ func (a *App) newFromTemplate(dir string, t templates.Template) {
 		a.notify("模板「%s」无法使用。%v", t.Name, err)
 		return
 	}
-	text := editor.ExportMarkdown(doc)
+	text := a.exportNewMarkdown(doc)
 	rel, err := vault.CreateFile(sp.Root, dir, untitled, ".md", text)
 	if err != nil {
 		a.notify("从模板新建文档失败。%v", err)
@@ -100,7 +101,7 @@ func (a *App) saveAsTemplate() {
 	doc.ImportSource = ""
 	err := doc.Validate()
 	if err == nil {
-		text := editor.ExportMarkdown(doc)
+		text := a.exportNewMarkdown(doc)
 		name := docTitle(doc)
 		if name == "" {
 			name = vault.Title(d.rel)
@@ -136,44 +137,11 @@ func (a *App) openDaily() {
 	if sp == nil || sp.IsExternal() || !a.flush() {
 		return
 	}
-	now := today()
-	templates.English = i18n.English()
-	rel := templates.PathFor(now)
-	full, err := vault.Resolve(sp.Root, rel)
+	rel, _, err := a.ensureDailyNote(sp, today(), "")
 	if err != nil {
 		a.notify("打开今日笔记失败。%v", err)
 		return
 	}
-	if _, err := os.Stat(full); errors.Is(err, fs.ErrNotExist) {
-		legacyRel := strings.TrimSuffix(rel, ".md") + ".arcmd"
-		if legacyFull, lerr := vault.Resolve(sp.Root, legacyRel); lerr == nil {
-			if _, serr := os.Stat(legacyFull); serr == nil {
-				rel = legacyRel
-				goto openNote
-			}
-		}
-		var tmpl *model.Document
-		if t, ok := templates.Find(a.spaceTemplates(sp), templates.DailyTemplate); ok {
-			if tmpl, err = readTemplate(sp, t); err != nil {
-				a.notify("模板「%s」无法读取，今日笔记从空白开始。%v", t.Name, err)
-				tmpl = nil
-			}
-		}
-		dailyDoc := templates.Daily(tmpl, now)
-		err = dailyDoc.Validate()
-		if err == nil {
-			text := editor.ExportMarkdown(dailyDoc)
-			rel, err = vault.CreateFile(sp.Root, templates.Folder(), templates.DailyName(now), ".md", text)
-		}
-		if err != nil {
-			a.notify("新建今日笔记失败。%v", err)
-			return
-		}
-	} else if err != nil {
-		a.notify("打开今日笔记失败。%v", err)
-		return
-	}
-openNote:
 	sp.SetExpanded(templates.Folder(), true)
 	a.refreshTree()
 	a.open(rel)
@@ -183,6 +151,74 @@ openNote:
 		d.ed.SetSelection(end, end)
 		d.ed.RequestFocus = true
 	}
+}
+
+// ensureDailyNote resolves the same canonical journal for the editor and the desk.
+// Include the initial capture in the exclusive creation so another creator can win safely.
+func (a *App) ensureDailyNote(sp *space.Space, now time.Time, entry string) (rel string, created bool, err error) {
+	templates.English = i18n.English()
+	rel = templates.PathFor(now)
+	for _, candidate := range []string{rel, strings.TrimSuffix(rel, ".md") + ".arcmd"} {
+		full, err := vault.Resolve(sp.Root, candidate)
+		if err != nil {
+			return "", false, err
+		}
+		info, err := os.Stat(full)
+		if err == nil {
+			if !info.Mode().IsRegular() {
+				return "", false, &os.PathError{Op: "open", Path: full, Err: fs.ErrInvalid}
+			}
+			return candidate, false, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", false, err
+		}
+		if a.residentDocument(sp.ID, candidate) != nil {
+			return "", false, errMissing
+		}
+	}
+	var tmpl *model.Document
+	if t, ok := templates.Find(a.spaceTemplates(sp), templates.DailyTemplate); ok {
+		if tmpl, err = readTemplate(sp, t); err != nil {
+			a.notify("模板「%s」无法读取，今日笔记从空白开始。%v", t.Name, err)
+			tmpl = nil
+		}
+	}
+	doc := templates.Daily(tmpl, now)
+	if err := doc.Validate(); err != nil {
+		return "", false, err
+	}
+	body := editor.ExportMarkdown(doc)
+	if entry != "" {
+		body = strings.TrimRight(body, "\r\n") + "\n\n" + entry + "\n"
+	}
+	created, err = a.createCaptureFile(sp, rel, body)
+	return rel, created, err
+}
+
+func (a *App) createCaptureFile(sp *space.Space, rel, body string) (bool, error) {
+	full, err := vault.Resolve(sp.Root, rel)
+	if err != nil {
+		return false, err
+	}
+	info, err := os.Stat(full)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return false, &os.PathError{Op: "open", Path: full, Err: fs.ErrInvalid}
+		}
+		return false, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	if a.residentDocument(sp.ID, rel) != nil {
+		return false, errMissing
+	}
+	err = fsutil.CreateFileAtomic(full, []byte(a.formatNewMarkdown(body)), 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // templateMenu adds 从模板新建 ▸ to a menu: the active space's templates,
@@ -263,10 +299,10 @@ Drag documents into favorites or the pinned section to keep them at hand; right-
 `
 
 // writeStarter writes the starter page at rel of the folder root.
-func writeStarter(root, rel string) error {
+func (a *App) writeStarter(root, rel string) error {
 	text := starter
 	if i18n.English() {
 		text = starterEnglish
 	}
-	return vault.Write(root, rel, text)
+	return vault.Write(root, rel, a.formatNewMarkdown(text))
 }

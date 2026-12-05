@@ -65,6 +65,9 @@ type motionState struct {
 	resizing   bool
 	ready      bool
 	moving     bool
+
+	// Anchors are kept even when still; only nonzero table offsets need lookups.
+	tableSliding bool
 }
 
 func (e *Editor) motionWindow() (top, bottom float32) {
@@ -152,7 +155,7 @@ func (m *motionState) reset(doc *document.Document, width, padding, bodyWidth, z
 	m.bodyWidth = bodyWidth
 	m.zoom = zoom
 	m.at = now
-	m.moving = false
+	m.moving, m.tableSliding = false, false
 }
 
 // updateMotion reconciles canonical post-layout block positions with smoothed
@@ -228,7 +231,7 @@ func (e *Editor) updateMotion(now time.Time, o Options) {
 	if dt > 0 {
 		decay = float32(math.Exp(-dt / blockSlideTau))
 	}
-	m.moving = false
+	m.moving, m.tableSliding = false, false
 
 	unfold := e.unfoldPending
 	e.unfoldPending = false
@@ -441,7 +444,7 @@ func (e *Editor) stepMotion(now time.Time) {
 	}
 	m.at = now
 	decay := float32(math.Exp(-dt / blockSlideTau))
-	m.moving = false
+	m.moving, m.tableSliding = false, false
 	for id, b := range m.blocks {
 		if b.dy != 0 {
 			b.dy *= decay
@@ -470,7 +473,7 @@ func (e *Editor) stepMotion(now time.Time) {
 			if math.Abs(float64(tr.dy)) < motionEpsilon {
 				tr.dy = 0
 			} else {
-				m.moving = true
+				m.moving, m.tableSliding = true, true
 			}
 			m.tableRows[id] = tr
 		}
@@ -481,7 +484,7 @@ func (e *Editor) stepMotion(now time.Time) {
 			if math.Abs(float64(tc.dx)) < motionEpsilon {
 				tc.dx = 0
 			} else {
-				m.moving = true
+				m.moving, m.tableSliding = true, true
 			}
 			m.tableCols[id] = tc
 		}
@@ -706,7 +709,7 @@ func (e *Editor) recordTableRowAnchors(snap bool, decay float32) {
 				dy = -min(18, h*0.45)
 			}
 			if dy != 0 {
-				m.moving = true
+				m.moving, m.tableSliding = true, true
 			}
 			m.tableRows[tr.ID] = blockSlide{laidY: y, dy: dy}
 		}
@@ -749,7 +752,7 @@ func (e *Editor) recordTableColAnchors(snap bool, decay float32) {
 				dx = -min(18, w*0.35)
 			}
 			if dx != 0 {
-				m.moving = true
+				m.moving, m.tableSliding = true, true
 			}
 			m.tableCols[cell.ID] = blockSlide{laidX: x, dx: dx}
 		}
@@ -900,7 +903,8 @@ func (e *Editor) visualOffset(r row) (dx, dy float32) {
 	if ind, ok := m.indents[blockID]; ok {
 		dx += ind.dx
 	}
-	if blockID != ownerID && r.leaf.Block.Kind == "cell" {
+	if blockID != ownerID && r.leaf.Block.Kind == "cell" &&
+		(m.tableSliding || e.tableDrag.active && e.tableDrag.id == ownerID || e.tableColDrag.active && e.tableColDrag.id == ownerID) {
 		if _, rowIdx, colIdx, ok := e.Doc.CellAt(blockID); ok {
 			dy += e.tableRowVisualDY(ownerID, rowIdx)
 			if e.tableDrag.active && e.tableDrag.id == ownerID && e.tableDrag.from == rowIdx {
@@ -936,13 +940,12 @@ func (e *Editor) tableRowVisualDY(tableID string, rowIdx int) float32 {
 	if e.printing || e.reduceMotion {
 		return 0
 	}
-	var dy float32
-	if b := e.blockByID(tableID); b != nil && rowIdx >= 0 && rowIdx < len(b.Children) {
-		if slide, ok := e.motion.tableRows[b.Children[rowIdx].ID]; ok {
-			dy += slide.dy
+	dy := e.tableDragShift(tableID, rowIdx)
+	if e.motion.tableSliding {
+		if b := e.blockByID(tableID); b != nil && rowIdx >= 0 && rowIdx < len(b.Children) {
+			dy += e.motion.tableRows[b.Children[rowIdx].ID].dy
 		}
 	}
-	dy += e.tableDragShift(tableID, rowIdx)
 	return dy
 }
 
@@ -950,13 +953,12 @@ func (e *Editor) tableColVisualDX(tableID string, colIdx int) float32 {
 	if e.printing || e.reduceMotion {
 		return 0
 	}
-	var dx float32
-	if b := e.blockByID(tableID); b != nil && len(b.Children) > 0 && colIdx >= 0 && colIdx < len(b.Children[0].Children) {
-		if slide, ok := e.motion.tableCols[b.Children[0].Children[colIdx].ID]; ok {
-			dx += slide.dx
+	dx := e.tableColDragShift(tableID, colIdx)
+	if e.motion.tableSliding {
+		if b := e.blockByID(tableID); b != nil && len(b.Children) > 0 && colIdx >= 0 && colIdx < len(b.Children[0].Children) {
+			dx += e.motion.tableCols[b.Children[0].Children[colIdx].ID].dx
 		}
 	}
-	dx += e.tableColDragShift(tableID, colIdx)
 	return dx
 }
 

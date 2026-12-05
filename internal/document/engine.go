@@ -360,6 +360,11 @@ func (e *Engine) replace(a, z int, text string) {
 		split := splitRunsByNewline(runs)
 		if len(split) > 1 {
 			splitBlocks = true
+			if first.Block.Kind == "heading" && normText == "\n" {
+				// The new paragraph takes its bold state from the text moved
+				// into it. An empty body starts in regular type.
+				style.Bold = len(after) > 0 && after[0].Style.Bold
+			}
 			var splitComments [][]InlineComment
 			if len(mergedComments) > 0 {
 				splitComments = SplitCommentsByNewline(blockText(runs), mergedComments)
@@ -669,6 +674,18 @@ func (e *Engine) Enter(soft bool) {
 	}
 	if b := leaf.Block; b.Kind == "toggle" && e.Anchor == e.Caret && e.Caret == leaf.End && leaf.Owner == b.ID {
 		e.enterToggle(b)
+		return
+	}
+	// Inserting a sibling keeps the heading's text, marks and bookmark ID together.
+	if leaf.Block.Kind == "heading" && e.Anchor == e.Caret && e.Caret == leaf.Start && leaf.Start < leaf.End {
+		e.Edit(func() {
+			p := NewBlock("paragraph", "")
+			p.Indent = leaf.Block.Indent
+			*leaf.Parent = slices.Insert(*leaf.Parent, leaf.Index, p)
+			// The new paragraph may now belong to a preceding folded section.
+			e.Reveal(p.ID)
+			e.SetSelection(leaf.Start, leaf.Start)
+		})
 		return
 	}
 	// On a fresh title-only page (e.g. Cmd+N's [heading, empty paragraph]),

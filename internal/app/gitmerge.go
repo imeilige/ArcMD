@@ -47,6 +47,7 @@ type persistedConflict struct {
 
 type persistedBaseline struct {
 	Version int                             `json:"version"`
+	Target  string                          `json:"target,omitempty"`
 	Files   map[string]persistedBaselineRow `json:"files"`
 }
 
@@ -330,6 +331,8 @@ func markBaselineResolvedAgainstRemote(stateDir, spaceID, rel string, rSize int6
 		pb = persistedBaseline{Version: 1, Files: map[string]persistedBaselineRow{}}
 	}
 	row := pb.Files[rel]
+	row.LocalSize = -1
+	row.LocalModNano = 0
 	row.LocalSHA256 = "resolved-pending-upload"
 	row.RemoteSize = rSize
 	row.RemoteETag = rETag
@@ -646,7 +649,8 @@ func (a *App) refreshGitChanges() {
 			if !ok {
 				continue
 			}
-			vers, err := history.List(sp.Root, rel)
+			histRoot := a.historyRoot(sp)
+			vers, err := history.List(histRoot, rel)
 			if err != nil || len(vers) == 0 {
 				continue
 			}
@@ -658,7 +662,7 @@ func (a *App) refreshGitChanges() {
 					break
 				}
 			}
-			oldText, rerr := history.Read(sp.Root, rel, pickVer)
+			oldText, rerr := history.Read(histRoot, rel, pickVer)
 			if rerr != nil || oldText == curText {
 				continue
 			}
@@ -844,6 +848,10 @@ func (a *App) commitThreeWayMerge() {
 			}
 		})
 	} else {
+		if !vault.IsDatabase(ms.rel) && !vault.IsWhiteboard(ms.rel) && !strings.EqualFold(path.Ext(ms.rel), ".arcmd") {
+			prevDisk, _ := vault.Read(sp.Root, ms.rel)
+			mergedText = editor.NormalizeLineEndings(mergedText, editor.ResolveLineEnding(a.lineEndingPref(), prevDisk))
+		}
 		if err := vault.Write(sp.Root, ms.rel, mergedText); err != nil {
 			a.notify("保存合并结果失败。%v", err)
 			return
@@ -880,8 +888,9 @@ func (a *App) commitThreeWayMerge() {
 	stateDir := a.cloudSyncStateDir()
 	if hasRemoteMeta {
 		markBaselineResolvedAgainstRemote(stateDir, sp.ID, mergedRel, rSize, rETag, rModUnix)
+	} else {
+		writeCloudBaseSnapshot(stateDir, sp.ID, mergedRel, mergedText)
 	}
-	writeCloudBaseSnapshot(stateDir, sp.ID, mergedRel, mergedText)
 
 	delete(a.pageTrees, sp.ID)
 	a.saveState()
@@ -909,27 +918,37 @@ func (a *App) commitThreeWayMerge() {
 	}
 }
 
-// spaceModal opens a Space-themed frosted glass modal dialog instead of a generic
-// pure-white / pure-black surface, keeping buttons, inputs, and scrollbars tinted
-// to the active Space's palette.
+// spaceModal is every dialog: a Space-themed frosted glass panel instead of a
+// generic pure-white / pure-black surface, keeping buttons, inputs, and
+// scrollbars tinted to the active Space's palette, over the dimmed window
+// (styleModalBackdrop). Clicking outside it or pressing Escape sets
+// *open to false. It returns the panel, or nil while closed.
 func (a *App) spaceModal(c *ui.Context, key string, open *bool, fn func(mt *ui.Theme)) ui.Element {
+	if !*open {
+		return ui.Element{}
+	}
 	look := a.look
-	mt := spaceModalTheme(c.Theme(), look)
+	base := c.Theme()
+	mt := spaceModalTheme(base, look)
+	shadow := settingsColors(base, look).shadow
+	w, h := c.Size()
 	const radius float32 = 16
-	panel := ui.Modal(c.Key(key), open, func() {
+	return ui.DialogBase(c.Key(key), open, func(backdrop, panel ui.Element) {
+		styleModalBackdrop(backdrop, base, look)
+		panel.Padding(20).Gap(12).Radius(radius).MaxWidth(w-40).MaxHeight(h-40).
+			Background(ui.Transparent).
+			Material(uiglass.Blur{Radius: 22}).
+			BorderWidth(1).
+			BorderLinearGradient(pluginCardRimGradient(mt)).
+			Shadow(0, 24, 64, -12, shadow).
+			Draw(func(pt *ui.Painter, r ui.Rect) {
+				paintSpaceModal(pt, r, radius, mt, look)
+			}).
+			Transition(modalTransition)
 		ui.Themed(c, mt).Background(ui.Transparent).Children(func() {
 			fn(mt)
 		})
 	})
-	panel.Radius(radius).
-		Background(ui.Transparent).
-		Material(uiglass.Blur{Radius: 22}).
-		BorderWidth(1).
-		BorderLinearGradient(pluginCardRimGradient(mt)).
-		Draw(func(pt *ui.Painter, r ui.Rect) {
-			paintSpaceModal(pt, r, radius, mt, look)
-		})
-	return panel
 }
 
 // syncConflictBarFor renders a top banner on documents that have an unresolved
@@ -979,10 +998,10 @@ func (a *App) syncConflictBarFor(c *ui.Context, d *document) {
 		Background(dl.conflictBadgeBg).Role(ui.RoleStatus).Children(func() {
 		ui.Icon(c, iconGitMerge).FontSize(15).TextColor(dl.conflictInk)
 		ui.Text(c, msg).FontSize(13).Grow(1).MinWidth(0)
-		if ui.Button(c.Key("view-diff"), i18n.T("查看差异")).Clicked() {
+		if a.button(c, "view-diff", i18n.T("查看差异"), sbtnSecondary, false).Clicked() {
 			a.openGitChanges()
 		}
-		if ui.PrimaryButton(c.Key("open-3way"), i18n.T("三栏合并…")).Clicked() {
+		if a.button(c, "open-3way", i18n.T("三栏合并…"), sbtnPrimary, false).Clicked() {
 			if fresh, ok2 := a.findConflictForDoc(d); ok2 {
 				cf = fresh
 			}
@@ -1073,7 +1092,7 @@ func (a *App) gitChangesView(c *ui.Context) {
 				}
 				if p := a.findInstalledPlugin(cloudSyncPluginID); p != nil && p.Enabled {
 					st := a.pluginRunState(cloudSyncPluginID)
-					if ui.PrimaryButton(c.Key("git-sync-now"), i18n.T("立即同步")).Disabled(st.busy).Clicked() {
+					if a.button(c, "git-sync-now", i18n.T("立即同步"), sbtnPrimary, st.busy).Clicked() {
 						a.runPluginCommand(p, "sync-now", nil, false)
 						a.refreshGitChanges()
 					}
@@ -1200,7 +1219,7 @@ func (a *App) gitCollapsibleDiffCard(c *ui.Context, idx int, dl gitDiffLook) {
 			}
 
 			if item.Status == merge.StatusConflict {
-				if ui.PrimaryButton(c.Key("merge-btn"), i18n.T("三栏合并…")).Clicked() {
+				if a.button(c, "merge-btn", i18n.T("三栏合并…"), sbtnPrimary, false).Clicked() {
 					if strings.HasPrefix(item.Key, "disk-conflict:") {
 						for _, d := range a.residentDocuments() {
 							if d.space != nil && d.space.ID == item.SpaceID && d.rel == item.Path && d.conflict {
@@ -1231,7 +1250,7 @@ func (a *App) gitCollapsibleDiffCard(c *ui.Context, idx int, dl gitDiffLook) {
 					}
 				}
 			} else if item.Status != merge.StatusDeleted {
-				if ui.Button(c.Key("open-doc"), i18n.T("打开")).Clicked() {
+				if a.button(c, "open-doc", i18n.T("打开"), sbtnSecondary, false).Clicked() {
 					if sp := a.state.Get(item.SpaceID); sp != nil {
 						gc.open = false
 						a.openIn(sp, item.Path)
@@ -1456,15 +1475,15 @@ func (a *App) mergeView(c *ui.Context) {
 				ui.Spacer(c)
 
 				if ms.editMode == 0 {
-					if ui.Button(c.Key("auto-non-conflict"), i18n.T("自动合并非冲突项")).Disabled(pending == 0).Clicked() {
+					if a.button(c, "auto-non-conflict", i18n.T("自动合并非冲突项"), sbtnSecondary, pending == 0).Clicked() {
 						sess.ApplyNonConflicting()
 						ms.rawResult = sess.ResultText()
 					}
-					if ui.Button(c.Key("accept-all-left"), i18n.T("全部采用本地")).Clicked() {
+					if a.button(c, "accept-all-left", i18n.T("全部采用本地"), sbtnSecondary, false).Clicked() {
 						sess.AcceptAllLeft()
 						ms.rawResult = sess.ResultText()
 					}
-					if ui.Button(c.Key("accept-all-right"), i18n.T("全部采用云端")).Clicked() {
+					if a.button(c, "accept-all-right", i18n.T("全部采用云端"), sbtnSecondary, false).Clicked() {
 						sess.AcceptAllRight()
 						ms.rawResult = sess.ResultText()
 					}
@@ -1494,10 +1513,10 @@ func (a *App) mergeView(c *ui.Context) {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, i18n.T("点击中间连接带上的 » / « 采纳对应修改（冲突处连续点两侧可同时保留两段）；单击中间任意行可直接微调文字。")).
 					FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-				if ui.Button(c.Key("cancel-merge"), i18n.T("取消")).Clicked() {
+				if a.button(c, "cancel-merge", i18n.T("取消"), sbtnSecondary, false).Clicked() {
 					ms.open = false
 				}
-				if ui.PrimaryButton(c.Key("apply-merge"), i18n.T("完成合并并保存")).Clicked() {
+				if a.button(c, "apply-merge", i18n.T("完成合并并保存"), sbtnPrimary, false).Clicked() {
 					a.commitThreeWayMerge()
 				}
 			})

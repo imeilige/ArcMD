@@ -75,3 +75,56 @@ func TestExtractMarkdownTextFastPathSemantics(t *testing.T) {
 		t.Fatalf("wiki.TagNames(plain) = %+v", tags)
 	}
 }
+
+func TestExtractMarkdownTextAndCodeSpans(t *testing.T) {
+	src := "# 26 - 如何提高 JSON 解析的性能?\n\n" +
+		"```cpp\n" +
+		"#include \"simdjson/jsonparser.h\"\n" +
+		"[[CodeLink]]\n" +
+		"```\n\n" +
+		"行内代码 `#define FOO` 与双反引号 `` `nested` #not-tag `` 与 <kbd>#shortcut</kbd>。\n\n" +
+		"> 引用内代码块：\n" +
+		"> ```c\n" +
+		"> #pragma once\n" +
+		"> ```\n" +
+		"> 引用正文 #quote-tag\n\n" +
+		"- 列表内代码块：\n" +
+		"  ~~~bash\n" +
+		"  #shell-tag\n" +
+		"  ~~~\n\n" +
+		"$$\n#math-block\n$$\n\n" +
+		"行内公式 $$#inline-math$$ 后接 `#code`#after 与 #before`code` 还有 #性能优化 [[RealLink]]。\n"
+
+	plain, _, codeSpans := ExtractMarkdownTextAndCodeSpans(src)
+	for _, want := range []string{
+		"simdjson/jsonparser.h",
+		"#include",
+		"#define FOO",
+		"#shortcut",
+		"#pragma once",
+		"#shell-tag",
+		"#math-block",
+		"#inline-math",
+		"#性能优化",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("ExtractMarkdownTextAndCodeSpans missing searchable token %q in:\n%s", want, plain)
+		}
+	}
+
+	gotTags := wiki.TagNamesExcluding(plain, codeSpans)
+	wantTags := []string{"quote-tag", "after", "before", "性能优化"}
+	if len(gotTags) != len(wantTags) {
+		t.Fatalf("TagNamesExcluding = %q, want %q\nplain:\n%s\nspans:%v", gotTags, wantTags, plain, codeSpans)
+	}
+	for i := range wantTags {
+		if gotTags[i] != wantTags[i] {
+			t.Fatalf("TagNamesExcluding = %q, want %q", gotTags, wantTags)
+		}
+	}
+
+	gotLinks := wiki.LinksExcluding(plain, codeSpans)
+	if len(gotLinks) != 1 || gotLinks[0].Target != "RealLink" {
+		t.Fatalf("LinksExcluding = %+v, want [RealLink]", gotLinks)
+	}
+}

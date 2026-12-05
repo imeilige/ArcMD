@@ -61,7 +61,7 @@ func (a *App) setPageWidth(page string) {
 
 // toggleFullWidth switches between full viewport width and the previous column width.
 func (a *App) toggleFullWidth() {
-	if a.doc != nil && !a.canAdjustPageWidth(a.doc) {
+	if !a.updates.whatsNewOpen && a.doc != nil && !a.canAdjustPageWidth(a.doc) {
 		return
 	}
 	if a.prefs.FullWidth() {

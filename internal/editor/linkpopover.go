@@ -76,6 +76,10 @@ func (e *Editor) inlineImageAtPoint(x, y float32) (inlineObject, row, bool) {
 }
 
 func (e *Editor) pointInTextRange(x, y float32, start, end int) bool {
+	return e.pointInTextRangePad(x, y, start, end, 0)
+}
+
+func (e *Editor) pointInTextRangePad(x, y float32, start, end int, padX float32) bool {
 	if start >= end {
 		return false
 	}
@@ -90,13 +94,13 @@ func (e *Editor) pointInTextRange(x, y float32, start, end int) bool {
 	localA, localZ := start-r.leaf.Start, end-r.leaf.Start
 	for _, o := range r.layout.objects {
 		if o.hasImage && o.start >= localA && o.end <= localZ {
-			if px >= o.rect.X && px <= o.rect.X+o.rect.W && py >= o.rect.Y && py <= o.rect.Y+o.rect.H {
+			if px >= o.rect.X-padX && px <= o.rect.X+o.rect.W+padX && py >= o.rect.Y && py <= o.rect.Y+o.rect.H {
 				return true
 			}
 		}
 	}
 	for _, rect := range r.layout.SelectionRects(ui.TextInputRange{Start: localA, End: localZ}) {
-		if px >= rect.X && px <= rect.X+rect.W && py >= rect.Y && py <= rect.Y+rect.H {
+		if px >= rect.X-padX && px <= rect.X+rect.W+padX && py >= rect.Y && py <= rect.Y+rect.H {
 			return true
 		}
 	}

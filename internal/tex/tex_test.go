@@ -752,3 +752,21 @@ func TestNegatedSymbolsAndExtensibleArrows(t *testing.T) {
 		t.Fatalf("expected shaft + 2 heads for xleftrightarrow, got %d paths", kinds(bi, "path"))
 	}
 }
+
+func TestTagNestingDepthLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{"nested textbf", `x \tag{` + strings.Repeat(`\textbf{`, 80) + "a" + strings.Repeat("}", 81)},
+		{"braceless textbf", `x \tag{` + strings.Repeat(`\textbf `, 80) + "a}"},
+		{"nested braces", `x \tag{` + strings.Repeat("{", 80) + "a" + strings.Repeat("}", 81)},
+		{"inline math in deep tag", `x \tag{` + strings.Repeat("{", 30) + `$` + strings.Repeat("{", 40) + `y` + strings.Repeat("}", 40) + `$` + strings.Repeat("}", 31)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Layout(tc.src, 20, fixed); err == nil || !strings.Contains(err.Error(), "nested too deeply") {
+				t.Fatalf("expected nesting depth error, got %v", err)
+			}
+		})
+	}
+}

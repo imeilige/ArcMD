@@ -10,6 +10,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -69,12 +70,20 @@ func (a *App) setPaperPreset(id string) {
 	if !prefs.IsValidPaperPreset(id) {
 		id = ""
 	}
-	if a.prefs.PaperPreset == id {
+	preferPreset := a.hasCustomPaper()
+	if a.prefs.PaperPreset == id && a.prefs.PreferPresetPaper == preferPreset {
 		return
 	}
 	a.prefs.PaperPreset = id
+	a.prefs.PreferPresetPaper = preferPreset
 	a.styleCfg.mergedValid = false
 	a.savePrefs()
+}
+
+func (a *App) hasCustomPaper() bool {
+	a.ensureStyleConfigLoaded()
+	cfg := a.styleCfg.active
+	return cfg != nil && (cfg.Light.Paper != "" || cfg.Dark.Paper != "")
 }
 
 func paperPresetSwatchColors(id string, dark bool) (paper, ink, border ui.Color) {
@@ -195,7 +204,13 @@ func (a *App) activeStyleConfig() *prefs.StyleConfig {
 	if a.styleCfg.mergedValid && a.styleCfg.mergedPreset == preset && a.styleCfg.mergedFile == fileCfg {
 		return a.styleCfg.merged
 	}
-	merged := prefs.MergeStyleConfig(prefs.BuiltinPaperStyle(preset), fileCfg)
+	override := fileCfg
+	if fileCfg != nil && a.prefs != nil && a.prefs.PreferPresetPaper {
+		custom := *fileCfg
+		custom.Light.Paper, custom.Dark.Paper = "", ""
+		override = &custom
+	}
+	merged := prefs.MergeStyleConfig(prefs.BuiltinPaperStyle(preset), override)
 	a.styleCfg.mergedPreset = preset
 	a.styleCfg.mergedFile = fileCfg
 	a.styleCfg.merged = merged
@@ -228,7 +243,29 @@ func (a *App) pageStyle(dark bool) editor.Page {
 		a.styleCfg.cachedPage[idx] = pageStyleWith(dark, cfg)
 		a.styleCfg.pageValid[idx] = true
 	}
-	return a.styleCfg.cachedPage[idx]
+	p := a.withMenuAccent(a.styleCfg.cachedPage[idx])
+	p.Tags = a.tagBadges(dark)
+	if len(p.Tags) > 0 {
+		p.TagFill = p.Tags[0].Fill
+	}
+	return p
+}
+
+func (a *App) pageStyleFor(d *document, dark bool) editor.Page {
+	p := a.pageStyle(dark)
+	if d != nil && d.space != nil && a.inWindow(d) {
+		docTh := a.documentTheme(dark)
+		p.Tags = spaceTagBadges(lookOf(space.ThemeOf(d.space), dark), docTh.Background, docTh.Text, dark)
+		p.TagFill = p.Tags[0].Fill
+	}
+	return p
+}
+
+// withMenuAccent gives p the space's accent for the highlight of its menus,
+// as the chrome's menus have; it changes with the look, so it is not cached.
+func (a *App) withMenuAccent(p editor.Page) editor.Page {
+	p.MenuAccent = accentFill(a.look)
+	return p
 }
 
 // styleConfigTick lazily loads style.json on the first frame and polls its

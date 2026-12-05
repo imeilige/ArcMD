@@ -525,6 +525,7 @@ func (a *App) sourcePreviewOptions(c *ui.Context, d *document, width float32) ed
 	opts.Width = width
 	opts.Outline = false
 	opts.SetOutline = nil
+	opts.Minimap = false
 	opts.Footer = nil
 	opts.Typewriter = false
 	opts.DisableFind = true

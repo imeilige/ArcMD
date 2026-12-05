@@ -389,57 +389,37 @@ func LoadStyleFile(path string) (*StyleConfig, error) {
 	return ParseStyle(data)
 }
 
-// DefaultStyleTemplateJSON returns a formatted starter style.json populated
-// with ArcMD's Feishu light and dark paper defaults so users can edit any
-// token immediately.
+// DefaultStyleTemplateJSON leaves the color fields empty so opening the
+// starter file keeps both halves of the current paper preset.
 func DefaultStyleTemplateJSON() []byte {
-	tpl := StyleConfig{
-		BoldWeight:       600,
-		HeadingWeight:    500,
-		TableAlign:       "left",
-		TableHeaderAlign: "left",
-		Light: StylePalette{
-			Paper:           "#FFFFFF",
-			Text:            "#1F2329",
-			Muted:           "#646A73",
-			HeadingText:     "#1F2329",
-			BoldText:        "#1F2329",
-			Accent:          "#336DF4",
-			TableHeader:     "#F2F3F5",
-			TableHeaderText: "#1F2329",
-			TableLine:       "#DEE0E3",
-			Highlight:       "#FFF67ACC",
-			CodeFill:        "#F5F6F7",
-			CodeBorder:      "#DEE0E3",
-			CodeText:        "#2B2F36",
-			InlineCodeFill:  "#F2F3F5",
-			InlineCodeText:  "#2B2F36",
-			QuoteBar:        "#BBBFC4",
-		},
-		Dark: StylePalette{
-			Paper:           "#1F2023",
-			Text:            "#E3E4E7",
-			Muted:           "#A2A5AB",
-			HeadingText:     "#E3E4E7",
-			BoldText:        "#E3E4E7",
-			Accent:          "#4C88FF",
-			TableHeader:     "#28292D",
-			TableHeaderText: "#E3E4E7",
-			TableLine:       "#393B40",
-			Highlight:       "#FFE92873",
-			CodeFill:        "#27282C",
-			CodeBorder:      "#36383D",
-			CodeText:        "#D5D7DB",
-			InlineCodeFill:  "#303136",
-			InlineCodeText:  "#D5D7DB",
-			QuoteBar:        "#9A9FA8",
-		},
-	}
-	data, err := json.MarshalIndent(tpl, "", "  ")
-	if err != nil {
-		return []byte("{}\n")
-	}
-	return append(data, '\n')
+	const palette = `{
+    "paper": "",
+    "text": "",
+    "muted": "",
+    "headingText": "",
+    "boldText": "",
+    "accent": "",
+    "tableHeader": "",
+    "tableHeaderText": "",
+    "tableLine": "",
+    "tableStripe": "",
+    "highlight": "",
+    "codeFill": "",
+    "codeBorder": "",
+    "codeText": "",
+    "inlineCodeFill": "",
+    "inlineCodeText": "",
+    "quoteBar": ""
+  }`
+	return []byte(`{
+  "boldWeight": 600,
+  "headingWeight": 400,
+  "tableAlign": "left",
+  "tableHeaderAlign": "left",
+  "light": ` + palette + `,
+  "dark": ` + palette + `
+}
+`)
 }
 
 // BuiltinPaperStyle returns a fresh StyleConfig for a built-in paper color

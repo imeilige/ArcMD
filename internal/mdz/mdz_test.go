@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -418,15 +419,78 @@ func TestNFCPathMatchingAndSecuritySpec54And13(t *testing.T) {
 		}
 	})
 
-	t.Run("reject_symlink", func(t *testing.T) {
+	t.Run("skip_symlink_never_followed", func(t *testing.T) {
 		z := makeRawZIP(t, []rawEntry{
 			{name: "index.md", data: []byte("/etc/passwd"), mode: fs.ModeSymlink | 0o777},
 		})
-		_, err := OpenBytes(z)
-		if !errors.Is(err, ErrPathInvalid) {
+		arc, err := OpenBytes(z)
+		if !errors.Is(err, ErrEntryPointUnresolved) {
+			t.Fatalf("err = %v, want ErrEntryPointUnresolved (the only Markdown entry is a skipped symlink)", err)
+		}
+		if arc.HasFile("index.md") || len(arc.Files()) != 0 {
+			t.Fatalf("symlink entry is listed: %v", arc.Files())
+		}
+		if _, err := arc.ReadFile("index.md"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("ReadFile(symlink) err = %v, want os.ErrNotExist", err)
+		}
+	})
+
+	t.Run("reject_unsafe_symlink_name", func(t *testing.T) {
+		z := makeRawZIP(t, []rawEntry{
+			{name: "index.md", data: []byte("# Home")},
+			{name: "../escape.md", data: []byte("/etc/passwd"), mode: fs.ModeSymlink | 0o777},
+		})
+		if _, err := OpenBytes(z); !errors.Is(err, ErrPathInvalid) {
 			t.Fatalf("err = %v, want ErrPathInvalid", err)
 		}
 	})
+}
+
+// TestSymlinkEntriesT017 mirrors the shared fixture symlink-entries.mdz
+// (test T-017, Spec §13.1): the archive opens, symbolic link entries are
+// skipped and reported, and no link resolves to or through them.
+func TestSymlinkEntriesT017(t *testing.T) {
+	link := fs.ModeSymlink | 0o777
+	z := makeRawZIP(t, []rawEntry{
+		{name: "manifest.json", data: []byte(`{"spec":{"version":"1.2.0"},"title":"Symbolic link entries"}`)},
+		{name: "index.md", data: []byte("# Symbolic link entries\n")},
+		{name: "notes.md", data: []byte("# Notes\n")},
+		{name: "docs/page.md", data: []byte("# Page\n")},
+		{name: "shortcut.md", data: []byte("notes.md"), mode: link},
+		{name: "linked", data: []byte("docs"), mode: link},
+		{name: "escape.md", data: []byte("../../outside-the-archive.md"), mode: link},
+		{name: "fifo", mode: fs.ModeNamedPipe | 0o644},
+	})
+	arc, err := OpenBytes(z)
+	if err != nil {
+		t.Fatalf("OpenBytes: %v", err)
+	}
+	if got := arc.EntryPoint(); got != "index.md" {
+		t.Fatalf("EntryPoint = %q, want index.md", got)
+	}
+	wantFiles := []string{"docs/page.md", "index.md", "manifest.json", "notes.md"}
+	if got := arc.Files(); !slices.Equal(got, wantFiles) {
+		t.Fatalf("Files = %v, want %v", got, wantFiles)
+	}
+
+	for href, want := range map[string]string{"notes.md": "notes.md", "docs/page.md": "docs/page.md"} {
+		r := arc.ResolveLink("index.md", href)
+		if r.Kind != LinkInternal || !r.Found || r.Path != want {
+			t.Errorf("ResolveLink(%q) = %+v, want internal %q", href, r, want)
+		}
+	}
+	for _, href := range []string{"shortcut.md", "linked/page.md", "escape.md", "linked"} {
+		if r := arc.ResolveLink("index.md", href); r.Found || r.Kind != LinkUnresolved {
+			t.Errorf("ResolveLink(%q) = %+v, want unresolved", href, r)
+		}
+	}
+
+	warnings := strings.Join(arc.Warnings(), "\n")
+	for _, name := range []string{"shortcut.md", "linked", "escape.md", "fifo"} {
+		if !strings.Contains(warnings, `"`+name+`"`) {
+			t.Errorf("Warnings do not report %q:\n%s", name, warnings)
+		}
+	}
 }
 
 func TestResolveLinkSpec93(t *testing.T) {

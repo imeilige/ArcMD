@@ -151,12 +151,16 @@ type Element struct {
 
 // AppState stores lightweight persisted canvas state compatible with Excalidraw.
 type AppState struct {
+	GridModeEnabled     *bool   `json:"gridModeEnabled,omitempty"`
 	ViewBackgroundColor string  `json:"viewBackgroundColor,omitempty"`
 	GridSize            int     `json:"gridSize,omitempty"`
 	Zoom                float32 `json:"zoom,omitempty"`
 	ScrollX             float32 `json:"scrollX,omitempty"`
 	ScrollY             float32 `json:"scrollY,omitempty"`
 }
+
+// GridVisible preserves the dotted default for scenes saved before the option existed.
+func (s AppState) GridVisible() bool { return s.GridModeEnabled == nil || *s.GridModeEnabled }
 
 // Scene is the complete persisted whiteboard document.
 type Scene struct {
@@ -322,6 +326,9 @@ func (s *Scene) Clone() *Scene {
 		Source:   s.Source,
 		AppState: s.AppState,
 		Elements: make([]*Element, len(s.Elements)),
+	}
+	if s.AppState.GridModeEnabled != nil {
+		out.AppState.GridModeEnabled = new(*s.AppState.GridModeEnabled)
 	}
 	for i, el := range s.Elements {
 		out.Elements[i] = el.Clone()

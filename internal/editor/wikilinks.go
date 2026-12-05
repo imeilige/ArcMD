@@ -39,7 +39,7 @@ type wikiState struct {
 
 // wikiSpans splits a run's span where it holds [[links]] and #tags, which
 // show as links and as tags; code shows them as written.
-func (e *Editor) wikiSpans(span ui.Span, run document.Run, kind string, t *ui.Theme) []ui.Span {
+func (e *Editor) wikiSpans(span ui.Span, run document.Run, kind string, baseSize float32, t *ui.Theme) []ui.Span {
 	text := run.Text
 	if run.Style.Code || run.Style.Kbd || kind == "code" || kind == "raw" || kind == "math" || !strings.ContainsAny(text, "[#") {
 		return []ui.Span{span}
@@ -47,10 +47,11 @@ func (e *Editor) wikiSpans(span ui.Span, run document.Run, kind string, t *ui.Th
 	type mark struct {
 		start, end int
 		tag        bool
+		name       string
 	}
 	var marks []mark
 	for _, l := range wiki.Links(text) {
-		marks = append(marks, mark{l.Start, l.End, false})
+		marks = append(marks, mark{start: l.Start, end: l.End})
 	}
 	for _, tg := range wiki.Tags(text) {
 		inside := false
@@ -60,7 +61,7 @@ func (e *Editor) wikiSpans(span ui.Span, run document.Run, kind string, t *ui.Th
 			}
 		}
 		if !inside {
-			marks = append(marks, mark{tg.Start, tg.End, true})
+			marks = append(marks, mark{start: tg.Start, end: tg.End, tag: true, name: tg.Name})
 		}
 	}
 	if len(marks) == 0 {
@@ -83,8 +84,17 @@ func (e *Editor) wikiSpans(span ui.Span, run document.Run, kind string, t *ui.Th
 	for _, m := range marks {
 		piece(text[last:m.start], nil)
 		if m.tag {
+			badge := e.page.TagBadge(m.name, t)
 			piece(text[m.start:m.end], func(s *ui.Span) {
-				s.Color, s.Background, s.Radius = t.Accent, e.page.TagFill, 4
+				if s.Size == 0 && baseSize > 0 {
+					s.Size = baseSize * 0.86
+				}
+				s.Color = badge.Text
+				s.Background = badge.Fill
+				s.Radius = 5
+				s.Weight = max(s.Weight, 500)
+				s.PaddingX = inlineTagPadX
+				s.PaddingY = 1.5
 			})
 		} else {
 			bracket := func(s *ui.Span) { s.Color = e.page.Caption }
@@ -169,6 +179,8 @@ func (e *Editor) wikiAtPoint(x, y float32) string {
 	return ""
 }
 
+const inlineTagPadX = float32(5.5)
+
 func (e *Editor) tagAtPoint(x, y float32) string {
 	at, ok := e.IndexForPoint(ui.Point{X: x, Y: y})
 	if !ok {
@@ -180,7 +192,7 @@ func (e *Editor) tagAtPoint(x, y float32) string {
 	}
 	for _, tg := range wiki.Tags(text) {
 		a, z := start+document.Len(text[:tg.Start]), start+document.Len(text[:tg.End])
-		if at >= a && at <= z && e.pointInTextRange(x, y, a, z) {
+		if at >= a && at <= z && e.pointInTextRangePad(x, y, a, z, inlineTagPadX) {
 			return tg.Name
 		}
 	}

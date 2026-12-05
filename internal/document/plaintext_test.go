@@ -37,3 +37,68 @@ func TestHasKind(t *testing.T) {
 		t.Fatal("nested footnote not found")
 	}
 }
+
+func TestPlainTextAndCodeSpans(t *testing.T) {
+	table := Table(1, 2)
+	table.Children[0].Children[0].Runs = []Run{
+		{Text: "prose "},
+		{Text: "#cellcode", Style: Style{Code: true}},
+	}
+	table.Children[0].Children[1].Runs = []Run{
+		{Text: "#celltag"},
+	}
+
+	callout := &Block{
+		ID:   NewID(),
+		Kind: "callout",
+		Children: []*Block{
+			NewBlock("code", "#in-callout-code"),
+			NewBlock("paragraph", "#in-callout-prose"),
+		},
+	}
+
+	p := &Block{
+		ID:   NewID(),
+		Kind: "paragraph",
+		Runs: []Run{
+			{Text: "before "},
+			{Text: "#code1", Style: Style{Code: true}},
+			{Text: "#kbd1", Style: Style{Kbd: true}},
+			{Text: " #prose-tag"},
+		},
+	}
+
+	d := &Document{Blocks: []*Block{
+		NewBlock("code", "#include \"simdjson/jsonparser.h\""),
+		NewBlock("raw", "<div>#rawtag</div>"),
+		NewBlock("math", "#mathvar"),
+		p,
+		callout,
+		table,
+	}}
+
+	plain, spans := d.PlainTextAndCodeSpans()
+	if plain != d.PlainText() {
+		t.Fatalf("PlainTextAndCodeSpans text mismatch:\ngot:  %q\nwant: %q", plain, d.PlainText())
+	}
+	var got []string
+	for _, sp := range spans {
+		got = append(got, plain[sp[0]:sp[1]])
+	}
+	want := []string{
+		"#include \"simdjson/jsonparser.h\"",
+		"<div>#rawtag</div>",
+		"#mathvar",
+		"#code1#kbd1",
+		"#in-callout-code",
+		"#cellcode",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("code spans = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("span[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}

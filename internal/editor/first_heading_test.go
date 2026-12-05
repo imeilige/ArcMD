@@ -12,6 +12,56 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestHeadingWeightWithInlineBold(t *testing.T) {
+	const title = "整机负载清单 balabala"
+	e, tt := newTester("# " + title + "\n\n## " + title)
+	focus(e, tt)
+	checkWeights := func(block int, want []int) {
+		t.Helper()
+		b := e.Doc.Blocks[block]
+		font := e.blockMetrics(b, 800, false).font
+		var got []int
+		for _, sp := range e.blockSpans(b, font, false, ui.LightTheme()) {
+			weight := sp.Weight
+			if weight == 0 {
+				weight = font.Weight
+			}
+			got = append(got, weight)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("H%d weights = %v, want %v", b.Level, got, want)
+		}
+	}
+	for i, leaf := range e.Doc.Leaves() {
+		checkWeights(i, []int{400})
+		// Select across scripts, leaving regular text on both sides.
+		e.SetSelection(leaf.Start+2, leaf.End-2)
+		tt.Key(ui.Cmd, ui.KeyB)
+		checkWeights(i, []int{400, 600, 400})
+		tt.Key(ui.Cmd, ui.KeyB)
+		checkWeights(i, []int{400})
+	}
+}
+
+func TestEnterAfterManuallyBoldHeading(t *testing.T) {
+	e, tt := newTester("## ")
+	focus(e, tt)
+	tt.Key(ui.Cmd, ui.KeyB)
+	tt.Type("标题 Title")
+	tt.Key(ui.Shift, ui.KeyEnter)
+	if len(e.Doc.Blocks) != 1 || e.Doc.Blocks[0].Text() != "标题 Title\u2028" || !e.CurrentStyle().Bold {
+		t.Fatal("soft break did not continue the bold heading")
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Key(0, ui.KeyEnter)
+	tt.Type("正文")
+
+	const want = "## **标题 Title**\n\n正文\n"
+	if got := ExportMarkdown(e.Doc); got != want || ExportMarkdown(ImportMarkdown(got)) != want {
+		t.Fatalf("bold heading followed by regular text exported as %q, want %q", got, want)
+	}
+}
+
 func TestHeadingDefaultAndCustomBindings(t *testing.T) {
 	defs := DefaultBindings()
 	for i, k := range []ui.Key{ui.Key0, ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6} {

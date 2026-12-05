@@ -123,6 +123,7 @@ type PDFViewer struct {
 	searchDone    chan pdfSearchResult
 
 	pendingJumpPage int // >= 0 when waiting for layout geometry to scroll
+	pendingJumpFrac float32
 	pendingInstant  bool
 	suppressSyncTil time.Time
 
@@ -263,6 +264,36 @@ func (v *PDFViewer) FindText(query string) {
 	v.runSearchSync(query)
 }
 
+// Position returns the active 0-based page and the scroll fraction within that page.
+func (v *PDFViewer) Position() (page int, frac float32) {
+	if v == nil || v.Doc == nil || v.Doc.PageCount() == 0 {
+		return 0, 0
+	}
+	if v.pendingJumpPage >= 0 {
+		return min(max(v.pendingJumpPage, 0), v.Doc.PageCount()-1), min(max(v.pendingJumpFrac, 0), 0.98)
+	}
+	p := min(max(v.CurrentPage, 0), v.Doc.PageCount()-1)
+	if p < len(v.slots) && v.slots[p].rect.H > 0 {
+		baseY := max(0, v.slots[p].rect.Y-pdfOuterPad)
+		if v.Scroll.Y > baseY {
+			frac = min(max((v.Scroll.Y-baseY)/v.slots[p].rect.H, 0), 0.98)
+		}
+	}
+	return p, frac
+}
+
+// RestorePosition restores the 0-based page and within-page fraction immediately once layout is ready.
+func (v *PDFViewer) RestorePosition(page int, frac float32) {
+	if v == nil || v.Doc == nil || v.Doc.PageCount() == 0 {
+		return
+	}
+	page = min(max(page, 0), v.Doc.PageCount()-1)
+	v.CurrentPage = page
+	v.pendingJumpPage = page
+	v.pendingJumpFrac = min(max(frac, 0), 0.98)
+	v.pendingInstant = true
+}
+
 // GoToPage scrolls smoothly (or immediately when instant is true) to 0-based page p.
 func (v *PDFViewer) GoToPage(p int, instant bool) {
 	if v == nil || v.Doc == nil || v.Doc.PageCount() == 0 {
@@ -271,6 +302,7 @@ func (v *PDFViewer) GoToPage(p int, instant bool) {
 	p = min(max(p, 0), v.Doc.PageCount()-1)
 	v.CurrentPage = p
 	v.pendingJumpPage = p
+	v.pendingJumpFrac = 0
 	v.pendingInstant = instant
 }
 
@@ -827,12 +859,15 @@ func PDFView(c *ui.Context, v *PDFViewer, opts PDFOptions) ui.Element {
 
 		// Apply pending page jump once layout geometry and scroll bounds are ready.
 		if v.pendingJumpPage >= 0 && v.pendingJumpPage < len(v.slots) {
-			if stageBounds.W <= 0 || (v.pendingJumpPage > 0 && v.Scroll.MaxY <= 0 && v.totalContent > availH+4) {
+			if stageBounds.W <= 0 || ((v.pendingJumpPage > 0 || v.pendingJumpFrac > 0) && v.Scroll.MaxY <= 0 && v.totalContent > availH+4) {
 				c.After(0)
 			} else {
 				v.CurrentPage = v.pendingJumpPage
 				targetSlot := v.slots[v.pendingJumpPage]
-				targetY := max(0, targetSlot.rect.Y-pdfOuterPad)
+				targetY := max(0, targetSlot.rect.Y-pdfOuterPad) + v.pendingJumpFrac*targetSlot.rect.H
+				if v.Scroll.MaxY > 0 {
+					targetY = min(targetY, v.Scroll.MaxY)
+				}
 				v.suppressSyncTil = c.Now().Add(320 * time.Millisecond)
 				if v.pendingInstant || c.Preferences().ReduceMotion {
 					v.Scroll.Y = targetY
@@ -840,6 +875,7 @@ func PDFView(c *ui.Context, v *PDFViewer, opts PDFOptions) ui.Element {
 					v.Scroll.ScrollTo(v.Scroll.X, targetY, ui.Animation{Duration: 240 * time.Millisecond})
 				}
 				v.pendingJumpPage = -1
+				v.pendingJumpFrac = 0
 				v.pendingInstant = false
 			}
 		}

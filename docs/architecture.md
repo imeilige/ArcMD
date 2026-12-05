@@ -20,7 +20,7 @@ cmd/arcmd ──▶ internal/app ──▶ internal/space       spaces and space
     ├──▶ internal/clipper      browser Web Clipper Native Messaging framing, host manifests & image validation
     ├──▶ internal/sysproxy     system proxy auto-detection for HTTP transports
     ▼
-github.com/egoist/mygo v0.10.0 (mygo, ui)
+github.com/egoist/mygo v0.11.1 (mygo, ui)
 ```
 
 The domain packages never import MyGo, so they test without a window and serve
@@ -127,6 +127,19 @@ input and undo path. Their column widths are stored in the model. Narrow
 windows stack columns vertically. Toolbars, slash commands and block gestures
 invoke the same engine operations as the command palette.
 
+The outline and the optional document minimap reserve room beside the text
+column before layout: the outline takes its room first, on the chosen side,
+then the minimap takes 64 DIP at the right edge and hides when less than 560
+DIP would remain for the page. The minimap does not shape a second document.
+It derives a normalized 600-row profile from the top-level block geometry the
+layout already keeps (scaled to the full scroll height so short pages, footers
+and typewriter padding stay aligned with the viewport thumb), caches it against
+the document, revision, width, height, content end, total height, block count
+and lazy-Y state, and paints at most 600 bars per frame plus an accent viewport
+thumb. This keeps its cost independent of document length; materialization and lazy-Y offsets are read through the same
+indexed geometry as hit-testing. Clicking or dragging the strip maps the
+pointer to the scroll offset without stealing editor focus.
+
 The engine indexes leaf IDs and keeps UTF-16 and UTF-8 lengths in two Fenwick
 trees. Text edits update lengths in logarithmic time; absolute positions are
 resolved on demand instead of rewriting every following leaf. Input range
@@ -134,7 +147,7 @@ conversion and word navigation read only intersecting leaves. A flattened
 display string is materialized only for consumers that need the whole value.
 The writing surface supplies its accessibility value through MyGo's lazy
 `Access` callback, retaining the full display text, including preedit. MyGo
-v0.10.0 keeps that callback's node type internal; a small generic bridge infers
+v0.11.1 keeps that callback's node type internal; a small generic bridge infers
 the type and sets its exported `Value` field through reflection, without unsafe
 access or a toolkit fork.
 
@@ -334,7 +347,7 @@ Versions 1–8 migrate in memory; older versions claiming newer attributes are
 rejected. Footnote definitions keep styled text, references stay lossless in
 runs, and numbering follows first reference order. Jump/return remembers the
 originating reference. Scripts use native inline objects per grapheme because
-MyGo v0.10.0 measures baseline shifts while inline script objects preserve exact displacement.
+MyGo v0.11.1 measures baseline shifts while inline script objects preserve exact displacement.
 The layout mapping preserves selection boundaries and the PDF text layer.
 
 `linkpopover.go` edits a captured range beside the link. A revision check

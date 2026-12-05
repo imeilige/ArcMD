@@ -161,7 +161,7 @@ func NewFolderSpaces(spaces []SpaceSnapshot, dirty map[SpaceFileKey]bool, trashF
 			continue
 		}
 		byID[sp.ID] = sp
-		order = append(order, SpaceInfo{ID: sp.ID, Name: sp.Name})
+		order = append(order, SpaceInfo{ID: sp.ID, Name: sp.Name, AttachmentsDir: sp.AttachmentsDir})
 	}
 	dirtyCopy := make(map[SpaceFileKey]bool, len(dirty))
 	for k, v := range dirty {
@@ -220,7 +220,15 @@ func (f *FolderSpaces) Touched() []SpaceFileKey {
 
 // ListSpaces lists all snapshotted spaces in order.
 func (f *FolderSpaces) ListSpaces() []SpaceInfo {
-	return slices.Clone(f.order)
+	out := slices.Clone(f.order)
+	if f.AttachmentsDir != "" {
+		for i := range out {
+			if out[i].AttachmentsDir == "" {
+				out[i].AttachmentsDir = f.AttachmentsDir
+			}
+		}
+	}
+	return out
 }
 
 // ListFiles lists sync-eligible files inside spaceID.

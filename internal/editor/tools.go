@@ -118,31 +118,34 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 	toolButton(c, "more", iconFormat, i18n.T("更多格式"), false).PopoverMenuButton(func(m *ui.Menu) {
 		style := e.Engine.CurrentStyle()
 		GlassSubmenuItem(m, iconType, i18n.T("文字"), func(sub *ui.Menu) {
-			if sub.Item(i18n.T("上标")).Checked(style.Script == "sup").Chosen() {
+			if GlassChoiceItem(sub, i18n.T("上标"), style.Script == "sup").Chosen() {
 				e.SetScript("sup")
 			}
-			if sub.Item(i18n.T("下标")).Checked(style.Script == "sub").Chosen() {
+			if GlassChoiceItem(sub, i18n.T("下标"), style.Script == "sub").Chosen() {
 				e.SetScript("sub")
 			}
-			if sub.Item(i18n.T("键盘按键")).Checked(style.Kbd).Chosen() {
+			if GlassChoiceItem(sub, i18n.T("键盘按键"), style.Kbd).Chosen() {
 				e.Wrap("<kbd>")
 			}
 		})
 		GlassSubmenuItem(m, iconPencil, i18n.T("手绘标注"), func(sub *ui.Menu) {
 			for _, name := range document.Annotations {
-				if sub.Item(i18n.T(AnnotationNames[name])).Checked(style.Annotation == name).Chosen() {
+				if GlassChoiceItem(sub, i18n.T(AnnotationNames[name]), style.Annotation == name).Chosen() {
 					e.Annotate(name, style.AnnotationColor)
 				}
 			}
 			sub.Separator()
-			if sub.Item(i18n.T("移除标注")).Disabled(style.Annotation == "").Chosen() {
+			if GlassChoiceItem(sub, i18n.T("移除标注"), false).Disabled(style.Annotation == "").Chosen() {
 				e.Annotate("", "")
 			}
 		})
 		GlassSubmenuItem(m, iconParagraph, i18n.T("段落"), func(sub *ui.Menu) {
-			for _, a := range []struct{ name, value string }{{i18n.T("左对齐"), "left"}, {i18n.T("居中"), "center"}, {i18n.T("右对齐"), "right"}} {
+			for _, a := range []struct {
+				icon        *ui.SVG
+				name, value string
+			}{{iconAlignLeft, i18n.T("左对齐"), "left"}, {iconAlignCenter, i18n.T("居中"), "center"}, {iconAlignRight, i18n.T("右对齐"), "right"}} {
 				on := leaf.Block.Align == a.value || a.value == "left" && leaf.Block.Align == ""
-				if sub.Item(a.name).Radio(on).Chosen() {
+				if GlassCheckMenuItem(sub, a.icon, a.name, on).Chosen() {
 					e.Engine.Align(a.value)
 					e.RequestFocus = true
 				}
@@ -162,7 +165,7 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 						if name != "" {
 							label = ColorName(name, true)
 						}
-						if GlassColorMenuItem(bg, e.highlightDotColor(name), name == "", label).Checked(leaf.Block.Background == name).Chosen() {
+						if GlassColorMenuItem(bg, e.highlightDotColor(name), name == "", label, leaf.Block.Background == name).Chosen() {
 							e.Engine.SetBlockBackground(leaf.Block.ID, name)
 							e.RequestFocus = true
 						}
@@ -197,7 +200,7 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 			m.Separator()
 			GlassSubmenuItem(m, iconPalette, i18n.T("高亮块颜色"), func(sub *ui.Menu) {
 				for _, tone := range document.CalloutColors {
-					if GlassColorMenuItem(sub, e.calloutDotColor(tone), false, CalloutName(tone)).Checked(leaf.Block.Color == tone).Chosen() {
+					if GlassColorMenuItem(sub, e.calloutDotColor(tone), false, CalloutName(tone), leaf.Block.Color == tone).Chosen() {
 						e.Engine.SetColor(leaf.Block.ID, tone)
 						e.RequestFocus = true
 					}
@@ -207,7 +210,7 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 			if !isWhiteboardBlock(leaf.Block) {
 				m.Separator()
 				if !isMermaidBlock(leaf.Block) {
-					if GlassMenuItem(m, iconWrapText, i18n.T("自动换行")).Checked(!e.isCodeNoWrap(leaf.Block)).Chosen() {
+					if GlassCheckMenuItem(m, iconWrapText, i18n.T("自动换行"), !e.isCodeNoWrap(leaf.Block)).Chosen() {
 						e.ToggleCodeWrap(leaf.Block.ID)
 						e.RequestFocus = true
 					}
@@ -226,7 +229,7 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 							if name != "" {
 								label = ColorName(name, true)
 							}
-							if GlassColorMenuItem(fill, e.highlightDotColor(name), name == "", label).Checked(leaf.Block.Background == name).Chosen() {
+							if GlassColorMenuItem(fill, e.highlightDotColor(name), name == "", label, leaf.Block.Background == name).Chosen() {
 								e.Engine.SetCellBackground(table.ID, document.CellRange{Row0: row, Col0: col, Row1: row, Col1: col}, name)
 							}
 						}
@@ -834,7 +837,7 @@ func (e *Editor) wordButton(c *ui.Context) {
 		m.Separator()
 		GlassSubmenuItem(m, iconTarget, i18n.T("字数目标"), func(sub *ui.Menu) {
 			for _, n := range goalPresets {
-				if GlassMenuItem(sub, nil, fmt.Sprintf(i18n.T("%d 字"), n)).Checked(goal == n).Chosen() {
+				if GlassCheckMenuItem(sub, nil, fmt.Sprintf(i18n.T("%d 字"), n), goal == n).Chosen() {
 					e.Engine.SetGoal(n)
 				}
 			}

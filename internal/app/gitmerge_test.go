@@ -253,6 +253,32 @@ func TestThreeWayMergeCloudSyncConflict(t *testing.T) {
 	}
 }
 
+func TestMarkBaselineResolvedPreservesTargetAndResetsLocalStat(t *testing.T) {
+	stateDir := t.TempDir()
+	baseFile := filepath.Join(stateDir, "baseline_sp1.json")
+	initial := `{"version":1,"target":"s3|https://s3.example.com|bkt|ArcMD/Work","files":{"Note.md":{"localSize":42,"localModNano":123456789,"localSha256":"abc","remoteSize":50,"remoteEtag":"e1","remoteModUnix":100}}}`
+	if err := os.WriteFile(baseFile, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	markBaselineResolvedAgainstRemote(stateDir, "sp1", "Note.md", 99, "e2", 200)
+
+	pb, ok := readCloudBaseline(stateDir, "sp1")
+	if !ok {
+		t.Fatal("readCloudBaseline returned ok=false")
+	}
+	if pb.Target != "s3|https://s3.example.com|bkt|ArcMD/Work" {
+		t.Fatalf("Target was lost: %q", pb.Target)
+	}
+	row := pb.Files["Note.md"]
+	if row.LocalSize != -1 || row.LocalModNano != 0 || row.LocalSHA256 != "resolved-pending-upload" {
+		t.Fatalf("unexpected row after resolve: %+v", row)
+	}
+	if row.RemoteSize != 99 || row.RemoteETag != "e2" || row.RemoteModUnix != 200 {
+		t.Fatalf("unexpected remote fields: %+v", row)
+	}
+}
+
 func TestThreeWayMergeDiskConflict(t *testing.T) {
 	a, tt, w := watchApp(t)
 	// Base is initial Welcome.md. Make an unsaved edit in editor, and write conflicting edit on disk.

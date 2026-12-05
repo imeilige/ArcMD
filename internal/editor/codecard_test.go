@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
 	"github.com/egoist/mygo/ui"
 )
@@ -26,6 +27,47 @@ func findCodeDecoration(t *testing.T, e *Editor, id string) decoration {
 func doubleClickAt(tt *ui.Tester, x, y float32) {
 	tt.ClickAt(x, y)
 	tt.ClickAt(x, y)
+}
+
+func TestCodeCardLabelGeometryFollowsLocaleAndZoom(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })
+	for _, locale := range []string{"zh-Hans", "en", "zh-Hans"} {
+		i18n.SetLanguage(locale)
+		for _, zoom := range []float32{1, 1.75, 1} {
+			font := ui.Font{Family: "system-ui", Size: 11.5 * zoom, Weight: 500}
+			copyW, _ := ui.ShapeText(i18n.T("复制"), font, 0).Size()
+			copiedW, _ := ui.ShapeText(i18n.T("已复制"), font, 0).Size()
+			want := max(58*zoom, max(copyW, copiedW)+12*zoom+4*zoom+16*zoom)
+			if got := codeCopyPillWidth(zoom); got != want {
+				t.Fatalf("%s at zoom %g: copy pill width = %g, want %g", locale, zoom, got, want)
+			}
+		}
+	}
+}
+
+func TestCodeCardWrapButtonTracksLayoutMode(t *testing.T) {
+	ed, tt := newTester("```go\nvar x = 1\n```\n\nParagraph after code")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	id := ed.Doc.Blocks[0].ID
+	for _, noWrap := range []bool{false, true} {
+		d := findCodeDecoration(t, ed, id)
+		if d.codeNoWrap != noWrap || ed.isCodeNoWrap(ed.Doc.Blocks[0]) != noWrap {
+			t.Fatalf("code wrap mode after layout: decoration=%v, want %v", d.codeNoWrap, noWrap)
+		}
+		button := wrapButton(d)
+		body, ok := tt.Find("文档")
+		if !ok || button.W <= 0 {
+			t.Fatal("missing code wrap button bounds")
+		}
+		x, y := body.X+button.X+button.W/2, body.Y+button.Y+button.H/2
+		tt.Move(x, y)
+		tt.ClickAt(x, y)
+		tt.Frame()
+		if findCodeDecoration(t, ed, id).codeNoWrap == noWrap || ed.isCodeNoWrap(ed.Doc.Blocks[0]) == noWrap {
+			t.Fatalf("click did not change code wrap mode from %v", noWrap)
+		}
+	}
 }
 
 func TestCodeCardFoldChevronPreviewBadgeAndHeaderDoubleClick(t *testing.T) {
@@ -363,8 +405,7 @@ func TestCodeCardCursorFeedback(t *testing.T) {
 	checkCursor("language pill", lb.X+lb.W/2, lb.Y+lb.H/2, ui.CursorPointer)
 	cb := copyButton(d)
 	checkCursor("copy pill", cb.X+cb.W/2, cb.Y+cb.H/2, ui.CursorPointer)
-	if canShowWrapButton(d) {
-		wb := wrapButton(d)
+	if wb := wrapButton(d); wb.W > 0 {
 		checkCursor("wrap pill", wb.X+wb.W/2, wb.Y+wb.H/2, ui.CursorPointer)
 	}
 	if codeHasWindowDots(d) {

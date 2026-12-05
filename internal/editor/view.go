@@ -64,6 +64,7 @@ type databaseResourceState struct {
 }
 
 type Editor struct {
+	noteSectionRows []int
 	noteSections    map[string]*noteSectionCache
 	loadNoteSection func(string) (NoteSection, error)
 	openNoteSection func(string)
@@ -180,6 +181,8 @@ type Editor struct {
 	linkOpened                bool
 	pendingLink               linkSpan
 	pendingLinkDown           ui.Point
+	pendingToggleID           string
+	pendingToggleDown         ui.Point
 	inlineEditing, laidInline string
 	notes                     map[string]noteTarget
 	noteReturn                int
@@ -200,6 +203,7 @@ type Editor struct {
 	laidFM                    frontmatterLayoutKey
 	outline                   []outlineItem
 	outlineState              outlineState
+	minimap                   minimapState
 	pointer                   ui.Point
 	pointerInside             bool
 	clickSeq                  uint64
@@ -248,8 +252,10 @@ type Editor struct {
 	typewriter, dim bool
 	// header is the page's icon and cover (header.go).
 	header headerState
-	// mathEditing is the math block the caret is in, which shows its TeX;
-	// the others show the formula (math.go).
+	// A preview click can select the formula or just position its context
+	// menu. Neither opens TeX until the user activates the source.
+	mathPreviewID               string
+	mathPreviewSelected         bool
 	mathEditing, laidMath       string
 	mermaidEditing, laidMermaid string
 	boardEditing, laidBoard     string
@@ -361,10 +367,12 @@ type Editor struct {
 	goalEditing bool
 	goalText    string
 	// cropper is the crop dialog (crop.go); cropImage the host's cut.
-	cropper      imageCropper
-	cropImage    func(id, url string, r image.Rectangle)
-	probeImage   func(string) ImageResource
-	loadRawImage func(string) image.Image
+	cropper           imageCropper
+	cropImage         func(id, url string, r image.Rectangle, overwrite bool)
+	canOverwriteImage func(url string) bool
+	probeImage        func(string) ImageResource
+	loadRawImage      func(string) image.Image
+	ctxInlineImg      inlineImageContext
 
 	motion          motionState
 	dragStartY      float32
@@ -739,6 +747,16 @@ type cachedShape struct {
 	lastUsed uint64
 }
 
+type ImageTransform uint8
+
+const (
+	ImageRotateCW ImageTransform = iota + 1
+	ImageRotateCCW
+	ImageRotate180
+	ImageFlipH
+	ImageFlipV
+)
+
 type Options struct {
 	// Resizing keeps offscreen shaping cached during an interactive resize.
 	// Hosts must clear it on release; the final layout is always exact.
@@ -766,12 +784,24 @@ type Options struct {
 	LoadRawImage func(string) image.Image
 	// ReplaceImage selects a new file for a stable block ID. RevealImage
 	// opens its local file (or nearest existing folder) in the file manager.
-	ReplaceImage func(id, url string)
-	RevealImage  func(url string)
+	ReplaceImage       func(id, url string)
+	ReplaceInlineImage func(at int, url string)
+	RevealImage        func(url string)
 	// CropImage, when set, lets a picture be cropped: the host keeps the
-	// part r, in the picture's pixels, as a new file and points the
-	// picture id at it.
-	CropImage func(id, url string, r image.Rectangle)
+	// part r, in the picture's pixels, either overwriting in place or as a new file.
+	CropImage         func(id, url string, r image.Rectangle, overwrite bool)
+	TransformImage    func(id string, inlineAt int, url string, op ImageTransform)
+	CanOverwriteImage func(url string) bool
+	// Image context menu actions provided by the host.
+	CopyImage          func(url string)
+	SaveImageAs        func(url string)
+	OpenImageExternal  func(url string)
+	ResolveImagePath   func(url string) string
+	ReloadImage        func(url string)
+	DownloadImageLocal func(id string, inlineAt int, url string)
+	UploadImageToHost  func(id string, inlineAt int, url string)
+	CanTrashImage      func(url string) bool
+	TrashImageFile     func(url string) bool
 	// Attach, when set, lets the slash menu insert images: the host picks
 	// them and inserts them at the caret.
 	Attach func()
@@ -823,6 +853,10 @@ type Options struct {
 	// keys; a command left out keeps its default.
 	Bindings           map[string]Combo
 	OnCustomizeToolbar func()
+	// OnAskAssistant invokes the Space Assistant from the editor context menu.
+	// action is one of "polish", "rewrite", "translate", "summarize", or "ask";
+	// selection is the editor's current SelectedText() (empty when collapsed).
+	OnAskAssistant func(action, selection string)
 	// Outline opens the outline beside the page; SetOutline, when set,
 	// shows the outline's buttons and keeps what the reader picks. Without
 	// it the page has no outline, as in thumbnails.
@@ -832,6 +866,9 @@ type Options struct {
 	SetOutlineWidth func(width float32)
 	OutlineDensity  string
 	OutlineRight    bool
+	// Minimap draws a scaled overview of the document at the editor's right
+	// edge, with a thumb for the viewport, when there is room beside the page.
+	Minimap bool
 	// Bookmarks are the top-level blocks bookmarked, by ID, with the label
 	// the reader gave each ("" for none). ToggleBookmark, when set, shows
 	// them: a mark beside each, which takes it away, and a section of the
@@ -902,6 +939,35 @@ func newEditorWithBuffer(buf *Buffer) *Editor {
 	return &Editor{Buffer: buf, cache: make(map[string]cachedShape), images: make(map[string]ImageResource), dropIndex: -1, lastAnnotation: "wavy",
 		wiki: wikiState{dismissed: -1}, complete: completion{dismissed: -1}}
 }
+
+// SelectedText returns the plain text of the current non-empty selection
+// (supporting single-block, multi-block, table cell range, and block selection),
+// or "" when the selection is collapsed or empty.
+func (e *Editor) SelectedText() string {
+	if e == nil || e.Buffer == nil || e.Engine == nil {
+		return ""
+	}
+	e.sync()
+	if len(e.blocks.ids) > 0 {
+		fragment := e.Engine.BlocksFragment(e.BlockSelection())
+		if fragment == nil {
+			return ""
+		}
+		fragment.ImportSource = ""
+		return exportFragmentPlainText(fragment)
+	}
+	r := e.Selection().Range
+	if r.Start == r.End {
+		return ""
+	}
+	slice := strings.ReplaceAll(e.slice(r.Start, r.End), "\u2028", "\n")
+	fragment := e.Engine.Fragment()
+	if fragment == nil {
+		return slice
+	}
+	fragment.ImportSource = ""
+	return e.selectionPlainText(r, fragment, slice)
+}
 func (e *Editor) insertParagraphAfterLeaf(leaf document.Leaf) {
 	if leaf.Parent == nil {
 		return
@@ -948,6 +1014,7 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 		return
 	}
 	e.readOnlySpace = false
+	e.mathPreviewID = ""
 	e.revealFoldedCodeForEdit(r)
 	if !e.Composing() && r == nil && e.Anchor == e.Caret && text != "" {
 		if leaf := e.Engine.LeafAt(e.Caret); isAtomicVisualBlock(leaf.Block) {
@@ -968,6 +1035,9 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 	if !e.skipNoteSectionCloser(r, text) && !e.pairInput(r, text) {
 		e.Buffer.ReplaceText(r, text)
 	}
+	if strings.HasSuffix(text, ")") {
+		e.compileTypedImage(e.Caret)
+	}
 	e.promoteNoteSection()
 	e.reveal, e.vertical = true, false
 	leaf := e.Engine.LeafAt(e.Caret)
@@ -982,6 +1052,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		return
 	}
 	e.readOnlySpace = false
+	e.mathPreviewID = ""
 	e.revealFoldedCodeForEdit(r)
 	if !e.Composing() && r == nil && e.Anchor == e.Caret && text != "" {
 		if leaf := e.Engine.LeafAt(e.Caret); isAtomicVisualBlock(leaf.Block) {
@@ -989,12 +1060,35 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		}
 	}
 	e.editImageCaption()
+	// The IME edits the visible preedit range before it commits. Keep a
+	// surrounding auto-pair at its new offsets during each replacement.
+	trackPairs := len(e.pairs) > 0 && e.pairRevision == e.Revision()
+	if trackPairs {
+		if _, ok := e.pendingImagePair(); ok && !e.Composing() {
+			// Capture the committed path before the IME displays its preedit.
+			e.Committed()
+		}
+		target := e.Selection().Range
+		if e.mark != nil {
+			target = *e.mark
+		}
+		if r != nil {
+			target = e.validRange(*r)
+		}
+		e.shiftPairs(target, document.Len(text))
+	}
 	e.Buffer.SetMarkedText(r, text, selected)
+	if trackPairs && e.Composing() {
+		e.pairRevision = e.Revision()
+	}
 	e.reveal = true
 }
 
 func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	e.services = c.Services()
+	if p, ok := e.pendingImagePair(); ok && (e.Caret <= p.start || e.Caret > p.end) {
+		e.compileTypedImage(p.end + 1)
+	}
 	e.promoteIdleNoteSection(c)
 	e.asyncPDF = o.AsyncPDF && !c.Instant()
 	// Native window drags do not go through a split divider or the host's
@@ -1010,12 +1104,20 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 		o.DropFiles = nil
 		o.PasteImage = nil
 		o.ReplaceImage = nil
+		o.ReplaceInlineImage = nil
 		o.PickCover = nil
 		o.CropImage = nil
+		o.TransformImage = nil
+		o.CanOverwriteImage = nil
+		o.DownloadImageLocal = nil
+		o.UploadImageToHost = nil
+		o.CanTrashImage = nil
+		o.TrashImageFile = nil
 	}
 	e.page = pageOf(o.Page, o.Theme)
 	e.attach = o.Attach
 	e.cropImage = o.CropImage
+	e.canOverwriteImage = o.CanOverwriteImage
 	e.probeImage = o.ProbeImage
 	e.loadRawImage = o.LoadRawImage
 	e.dropFiles, e.pasteImage = o.DropFiles, o.PasteImage
@@ -1080,6 +1182,13 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	if reserve != e.outlineState.target || e.outlineState.resizing {
 		o.Resizing = true
 	}
+	// The minimap takes room right of the page, after the outline: the
+	// outline keeps its priority and the strip hides when the page left
+	// between them is too narrow.
+	minimapRoom := e.minimapReserve(o)
+	if minimapRoom > 0 {
+		o.Width -= minimapRoom
+	}
 	e.reduceMotion = c.Preferences().ReduceMotion
 	if e.viewport <= 0 {
 		_, e.viewport = c.Size()
@@ -1136,15 +1245,28 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 		if rightReserve > 0 {
 			scroll.MarginEnd(rightReserve)
 		}
+		if minimapRoom > 0 {
+			// The minimap is the vertical indicator; its own thumb replaces
+			// the native bar at the right edge.
+			scroll.ScrollbarAxes(true, false)
+		}
 		// Bounds are the last frame's: none yet in the first frame of a new
 		// document, where the window's height stands in, or painting would
 		// cull every row as out of view and nothing would draw until
 		// another frame came.
 		// The box as laid out, before transforms: a scaled thumbnail shows all
 		// its rows.
+		prevViewport := e.viewport
 		e.viewport = scroll.LayoutBounds().H
 		if e.viewport <= 0 {
 			_, e.viewport = c.Size()
+		}
+		if e.viewport != prevViewport && e.viewport > 0 {
+			height := e.scrollContentHeight(o.Footer != nil)
+			e.outlineState.scrollMax = max(0, max(height, e.viewport)-e.viewport)
+			if e.shouldVirtualize() {
+				c.After(0)
+			}
 		}
 		e.scrollBounds = scroll.Bounds()
 		e.surfaceReserve = leftReserve
@@ -1178,7 +1300,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 					} else if e.bookBrowsing != "" {
 						e.bookFocusPending = true
 					} else {
-						surface.Focus()
+						surface.Focus(ui.FocusOptions{PreventScroll: true})
 						e.lastInput = c.Now()
 					}
 					e.RequestFocus = false
@@ -1237,7 +1359,9 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 						hoveredDirectLink = true
 					}
 				}
-				_, hoveredGap := e.hoveredGap()
+				_, hoveredEndParagraph := e.hoveredEndParagraph()
+				_, hoveredFold := e.foldControlAt(px, py)
+				hoveredToggle := hoveredFold || e.hoveredToggleSummary(px, py)
 				switch {
 				case e.dragging:
 					// Keep the text cursor while dragging a text selection across margins.
@@ -1245,12 +1369,11 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 					surface.Cursor(ui.CursorResizeEW)
 				case e.dragID != "" || e.tableDrag.holding || e.tableColDrag.holding || e.blocks.marquee || e.codeBarDrag != "" || e.codeVBarDrag != "":
 					surface.Cursor(ui.CursorDefault)
-				case hoveredDirectLink:
+				case hoveredDirectLink || hoveredToggle:
 					surface.Cursor(ui.CursorPointer)
 				case !e.ReadOnly && e.hoveredNumberedMarker() != nil:
 					surface.Cursor(ui.CursorPointer)
-				case hoveredGap:
-					// A click here adds a paragraph rather than placing the caret.
+				case hoveredEndParagraph:
 					surface.Cursor(ui.CursorPointer)
 				case inside && !e.inInlineMathPopover(px, py):
 					if cur, ok := e.codeCardCursor(px, py); ok {
@@ -1270,7 +1393,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				surface.HandleInput(func(ev ui.InputEvent) bool {
 					return e.input(ev, services.ReadClipboard, services.WriteClipboard, o.OpenLink)
 				})
-				e.bodyContextMenu(c, surface, services.ReadClipboard, services.WriteClipboard)
+				e.bodyContextMenu(c, surface, o, services.ReadClipboard, services.WriteClipboard)
 				caret := !e.ReadOnly && e.focused && (c.Now().Sub(e.lastInput) < time.Second || c.Now().UnixMilli()/530%2 == 0)
 				if e.focused {
 					c.After(530 * time.Millisecond)
@@ -1301,6 +1424,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				}
 			})
 		})
+		e.minimapView(c, pane, o.Theme, rightReserve)
 		e.outlineView(c, pane, reserve, paneWidth)
 		if !e.disableFind {
 			e.findBox(c)
@@ -1542,6 +1666,12 @@ func (e *Editor) layout(o Options) {
 	e.handles = e.handles[:0]
 	e.resizers = e.resizers[:0]
 	hidden, foldable := inputs.hidden, inputs.foldable
+	wantLazyY := e.shouldVirtualize()
+	if cap(e.rows) == 0 && wantLazyY && len(hidden) == 0 {
+		// Lazy shaping still records geometry for offscreen leaves. Allocate
+		// that space once instead of copying increasingly large row slices.
+		e.rows = make([]row, 0, e.Engine.LeafCount())
+	}
 	reindexed := !wasReady
 	leafOf := func(id string) document.Leaf {
 		if l, ok := e.Engine.LeafByID(id); ok {
@@ -1562,7 +1692,6 @@ func (e *Editor) layout(o Options) {
 	e.outline = e.outline[:0]
 	e.foldButtons = e.foldButtons[:0]
 	e.handleEnds = e.handleEnds[:0]
-	wantLazyY := e.shouldVirtualize()
 	for i, b := range e.Doc.Blocks {
 		if hidden[b.ID] != "" {
 			continue
@@ -1657,9 +1786,15 @@ func (e *Editor) layout(o Options) {
 		e.rowIDs = make(map[string]int, len(e.rows))
 	}
 	clear(e.rowIDs)
-	for i, r := range e.rows {
+	// Text-only relayout preserves row order and cannot add or remove embeds.
+	e.noteSectionRows = e.noteSectionRows[:0]
+	for i := range e.rows {
+		r := &e.rows[i]
 		if r.leaf.Block != nil {
 			e.rowIDs[r.leaf.Block.ID] = i
+		}
+		if r.noteSection != nil {
+			e.noteSectionRows = append(e.noteSectionRows, i)
 		}
 	}
 	for id := range e.cache {
@@ -1667,20 +1802,7 @@ func (e *Editor) layout(o Options) {
 			delete(e.cache, id)
 		}
 	}
-	usedSections := map[string]bool{}
-	for _, r := range e.rows {
-		if r.noteSection != nil {
-			usedSections[r.noteSectionKey] = true
-		}
-	}
-	for cacheKey, cached := range e.noteSections {
-		if !usedSections[cacheKey] {
-			if cached.editor != nil {
-				cached.editor.ClearImages()
-			}
-			delete(e.noteSections, cacheKey)
-		}
-	}
+	e.pruneNoteSections()
 	if len(e.heightHints) > len(e.rows)+cacheTrimHysteresis {
 		for id := range e.heightHints {
 			if _, hasDec := e.decorationIDs[id]; !hasDec && !e.Engine.HasLeaf(id) {
@@ -2304,7 +2426,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	e.paintBlockSelection(p, bounds, t)
 	if !e.printing {
 		e.paintHoverControls(p, bounds, t)
-		e.paintGap(p, bounds, t)
+		e.paintEndParagraph(p, bounds)
 		e.paintTables(p, bounds)
 		e.paintColumnsResizers(p, bounds)
 		e.paintMatches(p, bounds)
@@ -2349,7 +2471,9 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					// The source well is a background, below the selection and TeX.
 					e.paintMath(p, bounds, r, t)
 				}
-				if (e.focused || e.ctxMenuOpen || e.selMenuOpen()) && len(e.blocks.ids) == 0 && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID {
+				previewSelected := e.mathPreviewSelected && r.mathHidden && r.math != nil && r.leaf.Block.ID == e.mathPreviewID && (e.focused || e.ctxMenuOpen) && !e.ReadOnly && !e.printing
+				textSelected := (e.focused || e.ctxMenuOpen || e.selMenuOpen()) && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID
+				if len(e.blocks.ids) == 0 && (previewSelected || textSelected) {
 					if r.mathHidden && r.math != nil {
 						w, h := r.math.W*r.mathScale, (r.math.Ascent+r.math.Descent)*r.mathScale
 						p.Fill(ui.Rect{X: bounds.X + r.rect.X + dx + (r.rect.W-w)/2 - 3, Y: bounds.Y + r.rect.Y + dy + r.mathTop - 2, W: w + 6, H: h + 4}, t.Selection, 3)
@@ -2556,7 +2680,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	inlineCaretDoc, hasInlineCaret := e.paintInlineMathPopover(p, bounds, t)
 	caretMoving := false
 	caretBlock := e.Engine.LeafAt(e.Caret).Block
-	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) {
+	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.mathPreviewID != caretBlock.ID {
 		var targetDoc ui.Rect
 		hasTarget := false
 		if hasInlineCaret {
@@ -2628,16 +2752,48 @@ func (e *Editor) paintCodeCardOverlays(p *ui.Painter, bounds ui.Rect, t *ui.Them
 	}
 }
 
-// hoverControl runs the hover control under a press, if any.
-func (e *Editor) hoverControl(x, y float32, clicks int) bool {
-	in := func(r ui.Rect) bool { return x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H }
+func (e *Editor) foldControlAt(x, y float32) (foldButton, bool) {
 	fs, fe := e.visibleFoldRange(y-24, y+24)
 	for i := fs; i < fe; i++ {
 		f := *e.indexedFold(i)
-		if (f.folded || f.always || f.id == e.hoverID) && in(ui.Rect{X: f.rect.X - 2, Y: f.rect.Y - 2, W: f.rect.W + 4, H: f.rect.H + 4}) {
-			e.toggleFold(f.id)
-			return true
+		if (f.folded || f.always || f.id == e.hoverID) &&
+			x >= f.rect.X-3 && x <= f.rect.X+f.rect.W+3 &&
+			y >= f.rect.Y-3 && y <= f.rect.Y+f.rect.H+3 {
+			return f, true
 		}
+	}
+	return foldButton{}, false
+}
+
+func (e *Editor) clickFoldControl(x, y float32) bool {
+	if f, ok := e.foldControlAt(x, y); ok {
+		e.toggleFold(f.id)
+		return true
+	}
+	return false
+}
+
+func (e *Editor) hoveredToggleSummary(x, y float32) bool {
+	if !e.ReadOnly {
+		return false
+	}
+	left, right := e.contentSpanAt(y)
+	if x < left || x > right {
+		return false
+	}
+	at, ok := e.IndexForPoint(ui.Point{X: x, Y: y})
+	if !ok {
+		return false
+	}
+	r := e.rowAt(at)
+	return r != nil && r.leaf.Block != nil && r.leaf.Block.Kind == "toggle" && e.Doc.CanFold(r.leaf.Block.ID)
+}
+
+// hoverControl runs the hover control under a press, if any.
+func (e *Editor) hoverControl(x, y float32, clicks int) bool {
+	in := func(r ui.Rect) bool { return x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H }
+	if e.clickFoldControl(x, y) {
+		return true
 	}
 	for i := range e.decorationSpace.between(y-28, y+28) {
 		d := *e.indexedDecoration(i)
@@ -2742,7 +2898,7 @@ func (e *Editor) paintHint(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) {
 	line := r.layout.Caret(0)
 	span := ui.Span{Text: hint, Size: size * e.zoomFactor(), Color: e.page.Placeholder}
 	if b.Kind == "heading" {
-		span.Weight = e.headingWeight()
+		span.Weight = e.page.HeadingFontWeight()
 	}
 	_, h := p.MeasureText(0, span)
 	dx, dy := e.visualOffset(r)
@@ -2777,19 +2933,20 @@ func (e *Editor) paintMarker(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 			p.Fill(ui.Rect{X: x - 19.75*z, Y: cy - sq/2, W: sq, H: sq}, pg.Marker, 0)
 		}
 	case "numbered":
-		indent := r.leaf.Block.Indent
-		if e.mapListNumber > 0 {
-			indent = e.mapListIndent
-		}
-		label := listNumber(max(1, r.number), indent) + "."
+		label := e.numberedMarkerLabel(r)
 		fg := pg.Marker
 		if !e.printing && !e.ReadOnly {
-			mr := e.numberedMarkerRect(r)
-			mr.X += dx
-			mr.Y += dy
-			if e.hovered(mr, 0) || (e.listNumOpen && e.listNumID == r.leaf.Block.ID) {
-				p.Fill(ui.Rect{X: mr.X + bounds.X, Y: mr.Y + bounds.Y, W: mr.W, H: mr.H}, e.page.Hover, 4)
-				fg = t.Accent
+			marker := numberedMarkerLine(r, line, z)
+			open := e.listNumOpen && e.listNumID == r.leaf.Block.ID
+			py := marker.Y + dy
+			if open || (e.pointerInside && !e.dragging && e.dragID == "" && e.pointer.X <= marker.X+dx && e.pointer.Y >= py && e.pointer.Y <= py+marker.H) {
+				mr := numberedMarkerBox(marker, label, z)
+				mr.X += dx
+				mr.Y = py
+				if open || e.hovered(mr, 0) {
+					p.Fill(ui.Rect{X: mr.X + bounds.X, Y: mr.Y + bounds.Y, W: mr.W, H: mr.H}, e.page.Hover, 4)
+					fg = t.Accent
+				}
 			}
 		}
 		span := ui.Span{Text: label, Size: 16 * z, Color: fg, Features: "tnum"}
@@ -2919,8 +3076,7 @@ func (e *Editor) paintGutterLineNumbers(p *ui.Painter, bounds ui.Rect, d decorat
 	drawNums()
 }
 
-// insertAfter opens a new paragraph below block id with the slash menu
-// open in it, as Notion's add button does; an empty paragraph is reused.
+// insertAfter opens the block menu's insertion picker in a paragraph below id.
 func (e *Editor) insertAfter(id string) {
 	end := -1
 	for _, leaf := range e.Doc.Leaves() {
@@ -2969,6 +3125,9 @@ func (e *Editor) toggleTask(at int, x float32) bool {
 func (e *Editor) structuralPointer(ev ui.InputEvent) bool {
 	if e.ReadOnly {
 		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+			if e.clickFoldControl(ev.X, ev.Y) {
+				return true
+			}
 			in := func(r ui.Rect) bool { return ev.X >= r.X && ev.X <= r.X+r.W && ev.Y >= r.Y && ev.Y <= r.Y+r.H }
 			for i := range e.decorationSpace.between(ev.Y-28, ev.Y+28) {
 				d := *e.indexedDecoration(i)
@@ -3001,8 +3160,8 @@ func (e *Editor) structuralPointer(ev ui.InputEvent) bool {
 		if e.hoverControl(ev.X, ev.Y, ev.Clicks) {
 			return true
 		}
-		if g, ok := e.gapAt(ev.X, ev.Y); ok && ev.Mods == 0 {
-			e.fillGap(g)
+		if r, ok := e.endParagraphRect(); ok && ev.Mods == 0 && r.Contains(ev.X, ev.Y) {
+			e.insertEmptyParagraphAt(len(e.Doc.Blocks))
 			return true
 		}
 		e.colorOpen, e.langOpen = false, false
@@ -3029,8 +3188,10 @@ func (e *Editor) structuralPointer(ev ui.InputEvent) bool {
 		hs, he := e.visibleHandleRange(ev.Y-64, ev.Y+64)
 		for hi := hs; hi < he; hi++ {
 			h := *e.indexedHandle(hi)
-			if p := h.plus(); ev.X >= p.X && ev.X <= p.X+p.W && ev.Y >= p.Y && ev.Y <= p.Y+p.H {
-				e.insertAfter(h.id)
+			if p := h.plus(); p.Contains(ev.X, ev.Y) {
+				if h.index >= 0 && h.index < len(e.Doc.Blocks) && e.Doc.Blocks[h.index].ID == h.id {
+					e.insertEmptyParagraphAt(h.index + 1)
+				}
 				return true
 			}
 			if ev.X >= h.rect.X && ev.X <= h.rect.X+h.rect.W && ev.Y >= h.rect.Y && ev.Y <= h.rect.Y+h.rect.H {
@@ -3188,6 +3349,9 @@ func (e *Editor) inInlineMathPopover(x, y float32) bool {
 // dismissing transient block, formula, and menu states.
 func (e *Editor) blur() {
 	e.UnmarkText()
+	if p, ok := e.pendingImagePair(); ok {
+		e.compileTypedImage(p.end + 1)
+	}
 	e.FlushNoteSection()
 	if e.Anchor != e.Caret {
 		e.SetSelection(e.Caret, e.Caret)
@@ -3196,11 +3360,12 @@ func (e *Editor) blur() {
 	e.blocks.marquee, e.blocks.marqueeArm = false, false
 	e.dragging = false
 	e.pendingLink = linkSpan{}
+	e.pendingToggleID = ""
 	e.inlineEditing = ""
 	e.inlineMath = inlineMathEdit{}
 	e.inlinePopRect = ui.Rect{}
 	e.inlinePopLayout = nil
-	e.mathEditing = ""
+	e.mathPreviewID, e.mathEditing = "", ""
 	e.mermaidEditing = ""
 	e.slashOpen = false
 	e.resetSlashSub()

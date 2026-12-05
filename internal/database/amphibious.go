@@ -97,6 +97,19 @@ func EncodeDatabaseMarkdownRelative(dbDir string, db *Database, snapshot *QueryR
 	return out.String(), nil
 }
 
+// SnapshotMarkdown returns the generated GFM table between the snapshot markers.
+func SnapshotMarkdown(raw string) string {
+	start := strings.LastIndex(raw, snapshotStartMarker)
+	if start < 0 {
+		return ""
+	}
+	table, _, ok := strings.Cut(raw[start+len(snapshotStartMarker):], snapshotEndMarker)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(table)
+}
+
 // DecodeDatabaseMarkdown parses an amphibious .db.md document into a validated Database.
 func DecodeDatabaseMarkdown(text string) (*Database, error) {
 	fm, body, _, _ := SplitFrontmatter(text)

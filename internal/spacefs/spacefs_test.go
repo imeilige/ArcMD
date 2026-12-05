@@ -259,6 +259,27 @@ func TestLinks(t *testing.T) {
 	}
 }
 
+func TestLinksIgnoresCodeBlocksAndInlineCode(t *testing.T) {
+	fs := space(t, map[string]string{
+		"目标.md": "目标文档",
+		"性能.md": "```cpp\n#include \"simdjson/jsonparser.h\"\n[[目标]]\n```\n\n行内 `#define FOO` 与 `[[目标]]`。\n正文 #性能优化 和 [[目标]]。\n",
+		"引用.md": "```md\n[[性能]]\n```\n行内 `[[性能]]` 不算，正文 [[性能]] 算。\n",
+	})
+	out, err := fs.Links("性能.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "[[目标]] → 目标.md") {
+		t.Fatalf("missing outgoing link in:\n%s", out)
+	}
+	if !strings.Contains(out, "引用.md:4:行内 `[[性能]]` 不算，正文 [[性能]] 算。") {
+		t.Fatalf("incoming link should point to prose line 4, got:\n%s", out)
+	}
+	if !strings.Contains(out, "Tags: #性能优化\n") || strings.Contains(out, "#include") || strings.Contains(out, "#define") {
+		t.Fatalf("unexpected tags in:\n%s", out)
+	}
+}
+
 func TestLiveOverlayAndCache(t *testing.T) {
 	fs := space(t, map[string]string{"a.md": "已保存"})
 	out, _ := fs.Grep(GrepArgs{Pattern: "未保存"})

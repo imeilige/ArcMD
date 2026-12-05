@@ -245,3 +245,19 @@ func TestFrontmatterRecordMappingDateRangesAndRelations(t *testing.T) {
 		t.Fatalf("round-trip p_done = %+v", rec2.Props["p_done"])
 	}
 }
+
+func TestCollectRecordTagsIgnoresCodeBlocksAndInlineCode(t *testing.T) {
+	md := "---\n" +
+		"tags:\n" +
+		"  - Core\n" +
+		"---\n\n" +
+		"```cpp\n" +
+		"#include \"simdjson/jsonparser.h\"\n" +
+		"```\n\n" +
+		"行内 `#define FOO` 与正文 #性能优化。\n"
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	rec := ExtractRecordFromMarkdown(nil, "Tasks/perf.md", md, now, now)
+	if !slices.Equal(rec.Tags, []string{"Core", "性能优化"}) {
+		t.Fatalf("Tags = %q, want [Core 性能优化]", rec.Tags)
+	}
+}

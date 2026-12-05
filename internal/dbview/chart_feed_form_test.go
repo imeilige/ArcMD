@@ -14,14 +14,21 @@ func clickRole(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
 	if !ok {
 		t.Fatalf("missing element role=%v name=%q, access=%+v", role, name, tt.AccessAll())
 	}
-	if info.Bounds.Y+info.Bounds.H > 720 {
-		tt.Scroll(580, 400, 0, info.Bounds.Y+info.Bounds.H-620)
-		tt.Frame()
-		info, _ = tt.AccessByRole(role, name)
-	} else if info.Bounds.Y < 100 {
-		tt.Scroll(580, 400, 0, info.Bounds.Y-160)
-		tt.Frame()
-		info, _ = tt.AccessByRole(role, name)
+	// Accessibility bounds are clipped to the viewport. Scroll until the
+	// control exposes a real pointer target, including when it is above us.
+	for i := 0; info.Offscreen && i < 20; i++ {
+		dy := float32(240)
+		if info.Bounds.Y < 400 {
+			dy = -dy
+		}
+		tt.Scroll(580, 400, 0, dy)
+		info, ok = tt.AccessByRole(role, name)
+		if !ok {
+			t.Fatalf("lost element role=%v name=%q after scrolling", role, name)
+		}
+	}
+	if info.Bounds.W <= 0 || info.Bounds.H <= 0 {
+		t.Fatalf("element role=%v name=%q is outside the viewport: %+v", role, name, info.Bounds)
 	}
 	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
 	tt.Frame()

@@ -258,7 +258,7 @@ func (a *App) docxExportView(c *ui.Context) {
 				}
 				ui.Text(c, status).FontSize(13)
 				ui.Row(c).Justify(ui.End).Children(func() {
-					if ui.Button(c.Key("cancel-docx"), i18n.T("取消导出")).Clicked() {
+					if a.button(c, "cancel-docx", i18n.T("取消导出"), sbtnSecondary, false).Clicked() {
 						job.open = false
 					}
 				})

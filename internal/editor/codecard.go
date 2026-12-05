@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -70,12 +71,41 @@ func (e *Editor) populateCodeDecoration(d *decoration, b *document.Block, r row)
 	d.codeNoWrap = e.isCodeNoWrap(b)
 }
 
-func measureCodeUILabel(text string, size float32, weight int) (w, h float32) {
+type codeLabelKey struct {
+	text string
+	size float32
+}
+
+var codeLabelWidths = struct {
+	sync.Mutex
+	values map[codeLabelKey]float32
+}{values: make(map[codeLabelKey]float32)}
+
+// Header controls reuse unwrapped system-font metrics. The translated label
+// and its exact scaled size key the cache; custom fence names cannot grow it
+// without limit.
+func codeLabelWidth(text string, size float32) float32 {
 	if text == "" {
-		return 0, size * 1.2
+		return 0
 	}
-	l := ui.ShapeText(text, ui.Font{Family: "system-ui", Size: size, Weight: weight}, 0)
-	return l.Size()
+	font := ui.Font{Family: "system-ui", Size: size, Weight: 500}
+	if len(text) > 128 {
+		w, _ := ui.ShapeText(text, font, 0).Size()
+		return w
+	}
+	key := codeLabelKey{text, size}
+	codeLabelWidths.Lock()
+	defer codeLabelWidths.Unlock()
+	if w, ok := codeLabelWidths.values[key]; ok {
+		return w
+	}
+	w, _ := ui.ShapeText(text, font, 0).Size()
+	if len(codeLabelWidths.values) >= 256 {
+		clear(codeLabelWidths.values)
+	}
+	key.text = strings.Clone(key.text)
+	codeLabelWidths.values[key] = w
+	return w
 }
 
 func codeHeaderRect(d decoration) ui.Rect {
@@ -121,8 +151,7 @@ func codeLanguagePillRect(d decoration, readOnly bool) ui.Rect {
 	x := fb.X + fb.W + 4*z
 	h := 24 * z
 	y := d.rect.Y + (codeHeaderHeight(z)-h)/2
-	label := CodeLanguageLabel(d.label)
-	tw, _ := measureCodeUILabel(label, 12*z, 500)
+	tw := codeLabelWidth(CodeLanguageLabel(d.label), 12*z)
 	extra := 28 * z
 	if readOnly {
 		extra = 18 * z
@@ -135,8 +164,8 @@ func codeLanguagePillRect(d decoration, readOnly bool) ui.Rect {
 }
 
 func codeCopyPillWidth(z float32) float32 {
-	wCopy, _ := measureCodeUILabel(i18n.T("复制"), 11.5*z, 500)
-	wCopied, _ := measureCodeUILabel(i18n.T("已复制"), 11.5*z, 500)
+	wCopy := codeLabelWidth(i18n.T("复制"), 11.5*z)
+	wCopied := codeLabelWidth(i18n.T("已复制"), 11.5*z)
 	return max(58*z, max(wCopy, wCopied)+12*z+4*z+16*z)
 }
 
@@ -148,7 +177,7 @@ func codeFoldedBadgeRect(d decoration) ui.Rect {
 	cb := copyButton(d)
 	lb := languageButton(d)
 	label := fmt.Sprintf(i18n.T("%d 行"), max(1, d.codeLineCount))
-	tw, _ := measureCodeUILabel(label, 11*z, 500)
+	tw := codeLabelWidth(label, 11*z)
 	w := tw + 16*z
 	h := 22 * z
 	x := cb.X - 6*z - w
@@ -169,7 +198,7 @@ func codeHeaderExpandButton(d decoration) ui.Rect {
 	if d.codeCompact {
 		label = i18n.T("展开全部")
 	}
-	tw, _ := measureCodeUILabel(label, 11.5*z, 500)
+	tw := codeLabelWidth(label, 11.5*z)
 	w := tw + 12*z + 4*z + 16*z
 	h := 24 * z
 	x := cb.X - 6*z - w
@@ -232,7 +261,7 @@ func (e *Editor) handleCodeCardPointer(d decoration, x, y float32, clicks int) b
 		e.ToggleCodeExpand(d.id)
 		return true
 	}
-	if !d.codeFolded && canShowWrapButton(d) && in(wrapButton(d)) && (e.hovered(d.rect, 0) || e.isCodeNoWrap(e.blockByID(d.id))) {
+	if (d.codeNoWrap || e.hovered(d.rect, 0)) && in(wrapButton(d)) {
 		e.ToggleCodeWrap(d.id)
 		return true
 	}
@@ -292,7 +321,7 @@ func (e *Editor) codeCardCursor(x, y float32) (ui.Cursor, bool) {
 		if !d.codeFolded && in(codeHeaderExpandButton(d)) && (e.hovered(d.rect, 0) || !d.codeCompact) {
 			return ui.CursorPointer, true
 		}
-		if !d.codeFolded && canShowWrapButton(d) && in(wrapButton(d)) && (e.hovered(d.rect, 0) || e.isCodeNoWrap(e.blockByID(d.id))) {
+		if (d.codeNoWrap || e.hovered(d.rect, 0)) && in(wrapButton(d)) {
 			return ui.CursorPointer, true
 		}
 		if codeHasWindowDots(d) {
@@ -606,34 +635,29 @@ func (e *Editor) paintCodeCardOverlay(p *ui.Painter, bounds ui.Rect, d decoratio
 	}
 
 	// Unfolded wrap-toggle pill.
-	if !d.codeFolded && openT > 0.05 && canShowWrapButton(d) {
-		b := e.blockByID(d.id)
-		noWrap := e.isCodeNoWrap(b)
-		if noWrap || hoverT > 0.02 {
-			visAlpha := openT
-			if !noWrap {
-				visAlpha *= hoverT
+	wrapAlpha := openT
+	if !d.codeNoWrap {
+		wrapAlpha *= hoverT
+	}
+	if openT > 0.05 && wrapAlpha > 0.02 {
+		if wbDoc := wrapButton(d); wbDoc.W > 0 {
+			wr := ui.Rect{X: wbDoc.X + bounds.X + ddx, Y: wbDoc.Y + bounds.Y + ddy, W: wbDoc.W, H: wbDoc.H}
+			fill := cc.PillFill
+			ink := cc.HeaderMuted
+			label := i18n.T("自动换行")
+			if d.codeNoWrap {
+				fill = cc.ActivePillFill
+				ink = cc.ActivePillInk
+				label = i18n.T("不换行")
 			}
-			if visAlpha > 0.02 {
-				wbDoc := wrapButton(d)
-				wr := ui.Rect{X: wbDoc.X + bounds.X + ddx, Y: wbDoc.Y + bounds.Y + ddy, W: wbDoc.W, H: wbDoc.H}
-				fill := cc.PillFill
-				ink := cc.HeaderMuted
-				label := i18n.T("自动换行")
-				if noWrap {
-					fill = cc.ActivePillFill
-					ink = cc.ActivePillInk
-					label = i18n.T("不换行")
+			if e.hovered(wbDoc, 0) {
+				fill = cc.PillHover
+				if !d.codeNoWrap {
+					ink = cc.HeaderInk
 				}
-				if e.hovered(wbDoc, 0) {
-					fill = cc.PillHover
-					if !noWrap {
-						ink = cc.HeaderInk
-					}
-				}
-				p.Fill(wr, scaleColorAlpha(fill, visAlpha), 6*z)
-				e.paintCodeHeaderActionContent(p, wr, iconWrapText, label, scaleColorAlpha(ink, visAlpha), z)
 			}
+			p.Fill(wr, scaleColorAlpha(fill, wrapAlpha), 6*z)
+			e.paintCodeHeaderActionContent(p, wr, iconWrapText, label, scaleColorAlpha(ink, wrapAlpha), z)
 		}
 	}
 

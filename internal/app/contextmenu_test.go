@@ -59,13 +59,14 @@ func TestGlassMenuTitleBarHoverAndSubmenus(t *testing.T) {
 		t.Fatalf("hovering 导出 did not open submenu; texts=%q", tt.Texts())
 	}
 
-	// Verify left-flipped submenu gap is ~4 DIP (7px padding + 1px border = 8 DIP inset per panel).
+	// Verify left-flipped submenu gap is ~4 DIP (6px padding + 1px border = 7 DIP inset per panel,
+	// as every glass menu).
 	pdfR, ok := tt.Find("导出 PDF")
 	if !ok {
 		t.Fatal("missing 导出 PDF rect")
 	}
-	mainLeft := exportR.X - 8
-	subRight := pdfR.X + pdfR.W + 8
+	mainLeft := exportR.X - 7
+	subRight := pdfR.X + pdfR.W + 7
 	if gap := mainLeft - subRight; gap < 2.5 || gap > 5.5 {
 		t.Fatalf("left-flipped toolbar submenu gap = %.2f DIP (subRight=%.1f mainLeft=%.1f); want ~4 DIP", gap, subRight, mainLeft)
 	}
