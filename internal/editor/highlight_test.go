@@ -3,9 +3,27 @@ package editor
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func TestLexHTMLLoneLessThanAdvances(t *testing.T) {
+	pg := pageOf(Page{}, ui.LightTheme())
+	for _, line := range []string{"a < b", "< 3", "<= 4", "<>", "< >", "</ not-a-tag"} {
+		line := line
+		done := make(chan struct{})
+		go func() {
+			lexHTMLLine(line, lexNormal, pg)
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatalf("lexHTMLLine did not finish for %q", line)
+		}
+	}
+}
 
 func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 	pg := pageOf(Page{}, ui.LightTheme())
@@ -197,10 +215,11 @@ func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 		}
 	}
 
-	// Over 64 KB code block must still be highlighted (64 KB limit removed), and incremental cache must match full lexing.
-	big := strings.Repeat("func step(x int) int { return x + 1 }\n", 2600) // ~98 KB
-	if len(big) <= 64<<10 {
-		t.Fatalf("fixture too small: %d", len(big))
+	// A large block below the display cap is still highlighted, and the
+	// incremental cache must match full lexing.
+	big := strings.Repeat("func step(x int) int { return x + 1 }\n", 1500) // ~57 KB
+	if len(big) <= 32<<10 || len(big) > maxHighlightBytes {
+		t.Fatalf("fixture outside the highlighted range: %d", len(big))
 	}
 	cache := map[string]*codeLexCache{}
 	bigSpans := codeSpansFor("big", "go", big, pg, cache)
@@ -208,7 +227,7 @@ func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 		t.Fatal("large go spans altered text")
 	}
 	if !hasSpan(bigSpans, "return", pg.Tokens.Keyword) {
-		t.Fatal("large code block > 64KB lost syntax highlighting")
+		t.Fatal("large code block below the cap lost syntax highlighting")
 	}
 	edited := strings.Replace(big, "return x + 1", "return x + 2", 1)
 	incSpans := codeSpansFor("big", "go", edited, pg, cache)
@@ -220,6 +239,36 @@ func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 		if incSpans[i] != freshSpans[i] {
 			t.Fatalf("incremental span %d differs: %+v vs %+v", i, incSpans[i], freshSpans[i])
 		}
+	}
+
+	// Past the display cap, a huge block stays one plain span and is not
+	// retained in the incremental lexing cache.
+	huge := strings.Repeat("func step(x int) int { return x + 1 }\n", 16000)
+	if len(huge) <= maxHighlightBytes {
+		t.Fatalf("fixture too small: %d", len(huge))
+	}
+	hugeCache := map[string]*codeLexCache{}
+	hugeSpans := codeSpansFor("huge", "go", huge, pg, hugeCache)
+	if len(hugeSpans) != 1 || hugeSpans[0].Text != huge || hugeSpans[0].Color != pg.CodeText {
+		t.Fatalf("huge block was not kept as one plain span: %d spans", len(hugeSpans))
+	}
+	if len(hugeCache) != 0 {
+		t.Fatal("huge block was retained in the lexing cache")
+	}
+
+	// A small but token-dense block (minified code) stays plain once it
+	// would retain more than maxHighlightSpans spans.
+	dense := strings.Repeat("a+", maxHighlightSpans/2+500)
+	if len(dense) > maxHighlightBytes {
+		t.Fatalf("dense fixture unexpectedly exceeds byte cap: %d", len(dense))
+	}
+	denseCache := map[string]*codeLexCache{}
+	denseSpans := codeSpansFor("dense", "go", dense, pg, denseCache)
+	if len(denseSpans) != 1 || denseSpans[0].Text != dense || denseSpans[0].Color != pg.CodeText {
+		t.Fatalf("dense block was not kept as one plain span: %d spans", len(denseSpans))
+	}
+	if len(denseCache) != 0 {
+		t.Fatal("dense block was retained in the lexing cache")
 	}
 }
 

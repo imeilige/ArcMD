@@ -2,7 +2,7 @@
   "name": "ArcMD",
   "slug": "arcmd",
   "identifier": "com.cizai.arcmd",
-  "version": "0.6.1",
+  "version": "1.6.1",
   "license": "MIT",
   "copyright": "Copyright (c) 2026 ArcMD contributors",
   "icon": "resources/icon.png",
@@ -65,9 +65,5 @@
     "depends": {
       "arch": ["hicolor-icon-theme", "poppler-glib"]
     }
-  },
-  "updates": {
-    "publicKey": "5WSm8Z4W2nF//KbuHmHZjP1uR8RC7vvS/xApNVO5nWc=",
-    "github": "Ciao1019/ArcMD"
   }
 }

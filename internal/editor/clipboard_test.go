@@ -10,6 +10,31 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestCopyQuoteContentIsPlain(t *testing.T) {
+	e := New("> First quoted line\n> Second quoted line")
+	if len(e.Doc.Blocks) == 0 || e.Doc.Blocks[0].Kind != "quote" {
+		t.Fatalf("quote not imported as a quote block: %+v", e.Doc.Blocks)
+	}
+	var copied string
+	e.copyQuoteContent(e.Doc.Blocks[0].ID, func(text string) { copied = text })
+	if copied == "" || strings.Contains(copied, ">") {
+		t.Fatalf("quote copy must be plain text without '>', got %q", copied)
+	}
+	if !strings.Contains(copied, "First quoted line") || !strings.Contains(copied, "Second quoted line") {
+		t.Fatalf("quote copy lost content: %q", copied)
+	}
+
+	selected := New("> 重要、紧急\n\n> 会议")
+	quoteID := selected.Doc.Blocks[0].ID
+	phrase := "重要、紧急"
+	selected.SetSelection(0, document.Len(phrase))
+	var selectedCopy string
+	selected.copyQuoteContent(quoteID, func(text string) { selectedCopy = text })
+	if selectedCopy != phrase {
+		t.Fatalf("selected quote copy = %q, want %q", selectedCopy, phrase)
+	}
+}
+
 func TestMultilinePasteCaretAndContinuedTyping(t *testing.T) {
 	first := strings.Repeat("第一段文字会在页面中自动换行。", 4)
 	last := strings.Repeat("最后一段也会换行，光标应该停在整段末尾。", 6) + "😀"

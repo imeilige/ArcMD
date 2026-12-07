@@ -369,6 +369,17 @@ func settingsSection(c *ui.Context, pal settingsLook, title, note string) {
 	settingsDivider(c, pal)
 }
 
+// settingsSubsection labels one block inside a settings section, using the
+// same title and note treatment as the rows below it.
+func settingsSubsection(c *ui.Context, pal settingsLook, title, note string) {
+	ui.Column(c).Gap(3).Padding(16, 0, 8, 0).Children(func() {
+		ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(pal.text)
+		if note != "" {
+			ui.Text(c, note).FontSize(12).LineHeight(1.45).TextColor(pal.muted)
+		}
+	})
+}
+
 // settingsHeading is kept for callers outside the main settings sheet.
 func settingsHeading(c *ui.Context, title, note string) {
 	t := c.Theme()
@@ -814,7 +825,7 @@ func (a *App) settingsGeneral(c *ui.Context, pal settingsLook) {
 	a.compactHeightRow(c, pal, "image-max-h", i18n.T("图片最大高度"), i18n.T("超出高度时折叠并支持块内滚动，可随时展开完整图片。"),
 		[]float32{0, 320, 480, 640}, &a.prefs.ImageMaxHeight, &a.imageMaxHBuf, &a.imageMaxHSynced)
 
-	a.settingsUpdates(c, pal)
+	a.settingsSearchIndex(c, pal)
 }
 
 func (a *App) lineEndingRow(c *ui.Context, pal settingsLook) {
@@ -1281,32 +1292,6 @@ func (a *App) settingsSpaces(c *ui.Context, pal settingsLook) {
 			})
 		})
 	}
-}
-
-// settingsUpdates is the general tab's updates: whether ArcMD downloads
-// new versions by itself, and the check of "检查更新…".
-func (a *App) settingsUpdates(c *ui.Context, pal settingsLook) {
-	settingsSection(c, pal, i18n.T("更新"), "")
-	auto := !a.prefs.NoAutoUpdate
-	settingsToggleRow(c, pal, "auto-update", i18n.T("自动更新 ArcMD"), i18n.T("在后台下载新版本，重新启动后安装。关闭后只提示有新版本。"), &auto, nil)
-	if auto == a.prefs.NoAutoUpdate {
-		a.toggleAutoUpdate()
-	}
-	settingsDivider(c, pal)
-	ui.Row(c.Key("check")).Padding(14, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2.5).Children(func() {
-			ui.Text(c, i18n.T("当前版本 ")+Version).FontSize(13.5).FontWeight(500).TextColor(pal.text)
-			ui.Text(c, a.updateSummary()).FontSize(12).TextColor(pal.muted)
-		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if settingsBtn(c, pal, "whats-new", i18n.T("更新日志"), sbtnSecondary, false).Clicked() {
-				a.openWhatsNew(Version)
-			}
-			if settingsBtn(c, pal, "check-now", i18n.T("检查更新…"), sbtnSecondary, false).Clicked() {
-				a.checkForUpdates()
-			}
-		})
-	})
 }
 
 func (a *App) settingsAbout(c *ui.Context, pal settingsLook, narrow bool) {

@@ -814,6 +814,7 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, o Options, r
 	t := c.Theme()
 	pal := glassMenuColors(t, e.page)
 	hasSelection := e.Anchor != e.Caret || len(e.blocks.ids) > 0
+	hasCopyContent := hasSelection || e.noteSectionCopyChild() != nil
 	noContent := e.Len() == 0 && len(e.blocks.ids) == 0
 
 	// Resolve block background target: multi-block selection or caret block.
@@ -1258,7 +1259,7 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, o Options, r
 				e.RequestFocus = true
 			}
 		}
-		copyItem, _ := menuRow(m.Item(), iconCopy, ui.Color{}, i18n.T("复制"), (Combo{Mods: ui.Cmd, Key: ui.KeyC}).Label(), !hasSelection, false)
+		copyItem, _ := menuRow(m.Item(), iconCopy, ui.Color{}, i18n.T("复制"), (Combo{Mods: ui.Cmd, Key: ui.KeyC}).Label(), !hasCopyContent, false)
 		if copyItem.Clicked() {
 			e.command("copy", read, write)
 			e.RequestFocus = true
@@ -1267,7 +1268,7 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, o Options, r
 		if combo := e.binding("copy-plain"); combo.Valid() {
 			copyPlainKey = combo.Label()
 		}
-		copyPlainItem, _ := menuRow(m.Item(), iconFileDoc, ui.Color{}, i18n.T("复制为纯文本"), copyPlainKey, !hasSelection, false)
+		copyPlainItem, _ := menuRow(m.Item(), iconFileDoc, ui.Color{}, i18n.T("复制为纯文本"), copyPlainKey, !hasCopyContent, false)
 		if copyPlainItem.Clicked() {
 			e.command("copyPlain", read, write)
 			e.RequestFocus = true

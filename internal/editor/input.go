@@ -65,6 +65,9 @@ func (e *Editor) handleZoomInput(ev ui.InputEvent) bool {
 
 func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string), open func(string)) bool {
 	e.lastInput = ev.Time
+	if e.noteSectionChild {
+		return e.inputEmbeddedSection(ev, read, write, open)
+	}
 	if e.handleZoomInput(ev) {
 		return true
 	}
@@ -284,6 +287,14 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 	return false
 }
 
+func (e *Editor) inputEmbeddedSection(ev ui.InputEvent, read func() string, write func(string), open func(string)) bool {
+	wasChild := e.noteSectionChild
+	e.noteSectionChild = false
+	handled := e.input(ev, read, write, open)
+	e.noteSectionChild = wasChild
+	return handled
+}
+
 // ClearFormatting strips inline formatting (including links, colors,
 // highlights and hand-drawn annotations) from the active text selection,
 // multi-block selection, or typing style at a collapsed caret.
@@ -320,6 +331,10 @@ func (e *Editor) command(command string, read func() string, write func(string))
 	// Copy leaves the page where the reader scrolled, even when the
 	// selected text is now offscreen.
 	if command == "copy" {
+		if child := e.noteSectionCopyChild(); child != nil {
+			child.copyPlainSelection(write)
+			return true
+		}
 		if len(e.blocks.ids) > 0 {
 			e.copyBlocks(e.BlockSelection(), write)
 			return true
@@ -329,11 +344,21 @@ func (e *Editor) command(command string, read func() string, write func(string))
 				e.copySingleBlock(leaf.Block, write)
 				return true
 			}
+			if leaf := e.Engine.LeafAt(e.Caret); leaf.Block.Kind == "image" {
+				if resource, ok := e.images[leaf.Block.URL]; ok && resource.HasVisual() {
+					e.copyImage(resource)
+					return true
+				}
+			}
 		}
 		e.copySelection(write)
 		return true
 	}
 	if command == "copyPlain" {
+		if child := e.noteSectionCopyChild(); child != nil {
+			child.copyPlainSelection(write)
+			return true
+		}
 		if len(e.blocks.ids) > 0 {
 			e.copyBlocksPlain(e.BlockSelection(), write)
 			return true

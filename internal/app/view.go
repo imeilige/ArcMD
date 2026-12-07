@@ -133,9 +133,6 @@ func (a *App) View(c *ui.Context) {
 		c.AddToast(u)
 	}
 	a.undos = a.undos[:0]
-	a.updateTick(c)
-	a.updateToastTick()
-
 	frame := ui.Row(c).Fill().AlignItems(ui.Stretch)
 	vibrant := c.Vibrancy()
 	if vibrant {
@@ -208,14 +205,12 @@ func (a *App) View(c *ui.Context) {
 	a.previewView(c)
 	a.paletteView(c)
 	a.newModalView(c)
-	a.updateToast(c)
 	a.settingsView(c)
 	a.customToolbarView(c)
 	a.replaceView(c)
 	a.tagRenameView(c)
 	a.versionsView(c)
 	a.attachmentCleanupView(c)
-	a.updateWindowView(c)
 	a.communityGroupView(c)
 	a.sponsorView(c)
 	a.pdfExportView(c)

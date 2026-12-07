@@ -45,6 +45,49 @@ func TestMinimapDefaultAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSearchIndexNameOnly(t *testing.T) {
+	store := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SearchIndex.NameOnlyFolders = []string{"Archive", "Archive", " "}
+	p.SearchIndex.NameOnlyExtensions = []string{"PDF", ".epub", "*.pdf"}
+	if err := store.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equal(got.SearchIndex.NameOnlyFolders, []string{"Archive"}) ||
+		!equal(got.SearchIndex.NameOnlyExtensions, []string{".pdf", ".epub"}) {
+		t.Fatalf("normalized rules = %+v", got.SearchIndex)
+	}
+	root := filepath.Join(string(filepath.Separator), "docs", "space")
+	if !got.SearchIndex.NameOnly(filepath.Join(root, "Archive", "a.md"), "Archive/a.md") {
+		t.Fatal("relative folder rule did not match")
+	}
+	if !got.SearchIndex.NameOnly(filepath.Join(root, "x", "a.EPUB"), "x/a.EPUB") {
+		t.Fatal("extension rule did not match")
+	}
+	if got.SearchIndex.NameOnly(filepath.Join(root, "Notes.md"), "Notes.md") {
+		t.Fatal("unrelated document matched")
+	}
+}
+
+func equal(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func TestReadingPreferencesDefaultsAndRoundTrip(t *testing.T) {
 	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
 	p, _ := s.Load()

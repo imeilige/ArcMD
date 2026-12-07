@@ -26,6 +26,7 @@ type noteSectionCache struct {
 	err      string
 	editor   *Editor
 	options  Options
+	folded   bool
 }
 
 func isNoteSectionEmbed(block *document.Block) bool {
@@ -45,6 +46,9 @@ func (e *Editor) noteSectionsStale() bool {
 		message := e.noteSectionState(cached.ref, &section, err)
 		if cached.revision != section.Revision || cached.key != section.Key || cached.err != message {
 			return true
+		}
+		if cached.folded {
+			continue
 		}
 		if child := cached.editor; child != nil {
 			for _, resource := range child.images {
@@ -79,6 +83,7 @@ func (e *Editor) noteSectionState(ref string, section *NoteSection, err error) s
 
 func (e *Editor) layoutNoteSection(r *row, options Options, gap float32) float32 {
 	ref := r.leaf.Block.URL
+	id := r.leaf.Block.ID
 	if e.noteSections == nil {
 		e.noteSections = map[string]*noteSectionCache{}
 	}
@@ -109,8 +114,13 @@ func (e *Editor) layoutNoteSection(r *row, options Options, gap float32) float32
 		}
 		e.noteSections[cacheKey] = cached
 	}
+	cached.folded = e.noteFolded[id]
 	r.noteSection = cached
 	r.noteSectionKey = cacheKey
+	if cached.folded {
+		r.rect.H = 36 + gap
+		return r.rect.H
+	}
 	height := float32(88)
 	if child := cached.editor; child != nil {
 		childOptions := section.Options
@@ -184,13 +194,13 @@ func (e *Editor) paintNoteSection(painter *ui.Painter, bounds ui.Rect, r row, th
 			painter.Fill(ui.Rect{X: box.X, Y: box.Y, W: box.W, H: 36}, e.page.CodeCard.HeaderFill, 0)
 		}
 		painter.Line(box.X, box.Y+35.5, box.X+box.W, box.Y+35.5, 1, e.page.CodeBorder)
-		label := ui.ShapeText(r.leaf.Block.URL, ui.Font{Family: "system-ui", Size: 12}, max(20, box.W-140))
+		label := ui.ShapeText(r.leaf.Block.URL, ui.Font{Family: "system-ui", Size: 12}, max(20, box.W-166))
 		_, lh := label.Size()
-		painter.TextLayout(label, box.X+14, box.Y+(36-lh)/2, theme.TextMuted)
+		painter.TextLayout(label, box.X+40, box.Y+(36-lh)/2, theme.TextMuted)
 		if r.noteSection.err != "" {
 			message := ui.ShapeText(r.noteSection.err, ui.Font{Family: "system-ui", Size: 13}, max(20, box.W-28))
 			painter.TextLayout(message, box.X+14, box.Y+46, theme.TextMuted)
-		} else if child := r.noteSection.editor; child != nil {
+		} else if child := r.noteSection.editor; child != nil && !r.noteSection.folded {
 			contentTop := r.rect.Y + deltaY + 36
 			child.Scroll.Y = min(child.contentEnd, max(0, e.Scroll.Y-contentTop))
 			child.viewport = max(0, min(child.contentEnd, e.Scroll.Y+e.viewport-contentTop)-child.Scroll.Y)
@@ -220,26 +230,44 @@ func (e *Editor) pruneNoteSections() {
 }
 
 func (e *Editor) noteSectionControls(context *ui.Context, options Options) {
-	if e.openNoteSection == nil {
-		return
-	}
 	for _, index := range e.noteSectionRows {
 		r := e.indexedRow(index)
+		id := r.leaf.Block.ID
 		ref := r.leaf.Block.URL
 		box := r.rect
 		box.Y += e.ownerVisualDY(r.leaf.Owner)
+		folded := e.noteFolded[id]
+		foldIcon := iconChevron
+		foldLabel := i18n.T("折叠嵌入章节")
+		if folded {
+			foldIcon = iconChevronRight
+			foldLabel = i18n.T("展开嵌入章节")
+		}
+		fold := ui.ButtonBase(context.Key("note-fold:"+id)).Absolute().Left(box.X+8).Top(box.Y+7).Size(22, 22).Radius(5).
+			AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Label(foldLabel).Tooltip(foldLabel)
+		if fold.Hovered() {
+			fold.Background(e.page.Hover)
+		}
+		fold.Children(func() { ui.Icon(context, foldIcon).FontSize(12).TextColor(e.page.Caption) })
+		if fold.Clicked() {
+			e.toggleNoteSectionFold(id)
+			continue
+		}
+		if e.openNoteSection == nil {
+			continue
+		}
 		const revealW = float32(104)
 		width := box.W
 		if options.RevealNoteSection != nil {
 			width = max(0, box.W-revealW-10)
 		}
-		button := ui.ButtonBase(context.Key("note-source:"+r.leaf.Block.ID)).Absolute().Left(box.X).Top(box.Y).Size(width, 36).
+		button := ui.ButtonBase(context.Key("note-source:"+id)).Absolute().Left(box.X+38).Top(box.Y).Size(max(0, width-38), 36).
 			Label(i18n.T("打开引用章节") + " " + ref).Tooltip(i18n.T("打开源文档并定位章节")).Cursor(ui.CursorPointer)
 		if button.Clicked() {
 			e.openNoteSection(ref)
 		}
 		if options.RevealNoteSection != nil && box.W >= revealW+20 {
-			reveal := ui.ButtonBase(context.Key("note-reveal:"+r.leaf.Block.ID)).Absolute().Left(box.X+box.W-revealW-6).Top(box.Y+5).Size(revealW, 26).Radius(6).
+			reveal := ui.ButtonBase(context.Key("note-reveal:"+id)).Absolute().Left(box.X+box.W-revealW-6).Top(box.Y+5).Size(revealW, 26).Radius(6).
 				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).Label(i18n.T("在文件夹中显示"))
 			if reveal.Hovered() {
 				reveal.Background(e.page.Hover)
@@ -250,6 +278,111 @@ func (e *Editor) noteSectionControls(context *ui.Context, options Options) {
 			if reveal.Clicked() {
 				options.RevealNoteSection(ref)
 			}
+		}
+	}
+}
+
+// toggleNoteSectionFold collapses or expands the embedded section with block
+// id in the current editing session, keeping the section header visible.
+func (e *Editor) toggleNoteSectionFold(id string) {
+	if e.noteFolded == nil {
+		e.noteFolded = map[string]bool{}
+	}
+	e.noteFolded[id] = !e.noteFolded[id]
+	e.ready = false
+}
+
+// noteSectionPointerInput routes pointer presses, drags and releases inside an
+// expanded embedded section to its read-only child editor, so a reader can
+// select and copy part of the quoted content.
+func (e *Editor) noteSectionPointerInput(ev ui.InputEvent, read func() string, write func(string), open func(string)) bool {
+	if e.printing || len(e.noteSections) == 0 {
+		return false
+	}
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		if ev.Button != 0 {
+			return false
+		}
+		child, x0, y0 := e.noteSectionAt(ev.X, ev.Y)
+		if child == nil {
+			e.clearNoteSectionSelections(nil)
+			return false
+		}
+		e.clearNoteSectionSelections(child)
+		e.notePointerChild = child
+		e.notePointerX, e.notePointerY = x0, y0
+		if child.input(e.noteSectionEvent(ev, x0, y0, child), read, write, open) {
+			return true
+		}
+		e.notePointerChild = nil
+		return false
+	case ui.InputPointerMove, ui.InputPointerUp:
+		child := e.notePointerChild
+		if child == nil {
+			return false
+		}
+		handled := child.input(e.noteSectionEvent(ev, e.notePointerX, e.notePointerY, child), read, write, open)
+		if ev.Kind == ui.InputPointerUp {
+			e.notePointerChild = nil
+		}
+		return handled
+	}
+	return false
+}
+
+// noteSectionAt returns the embedded child editor whose content holds the
+// point, plus the child's origin in the parent surface coordinates.
+func (e *Editor) noteSectionAt(x, y float32) (*Editor, float32, float32) {
+	for i := range e.visibleRows(0) {
+		r := e.indexedRow(i)
+		if r.noteSection == nil || r.noteSection.folded || r.noteSection.editor == nil {
+			continue
+		}
+		child := r.noteSection.editor
+		if child.contentEnd <= 0 {
+			continue
+		}
+		dx, dy := e.visualOffset(*r)
+		x0, y0 := r.rect.X+dx, r.rect.Y+dy+36
+		if x >= x0 && x <= x0+r.rect.W && y >= y0 && y <= y0+child.contentEnd {
+			return child, x0, y0
+		}
+	}
+	return nil, 0, 0
+}
+
+func (e *Editor) noteSectionEvent(ev ui.InputEvent, x0, y0 float32, child *Editor) ui.InputEvent {
+	ev.X -= x0
+	ev.Y = ev.Y - y0 + child.Scroll.Y
+	return ev
+}
+
+// noteSectionCopyChild returns the first embedded child with a text selection.
+func (e *Editor) noteSectionCopyChild() *Editor {
+	for i := range e.rows {
+		r := e.indexedRow(i)
+		if r.noteSection == nil || r.noteSection.editor == nil {
+			continue
+		}
+		child := r.noteSection.editor
+		if sel := child.Selection().Range; sel.Start != sel.End {
+			return child
+		}
+	}
+	return nil
+}
+
+// clearNoteSectionSelections collapses every embedded child's selection except
+// keep, so a stale selection never gets copied later.
+func (e *Editor) clearNoteSectionSelections(keep *Editor) {
+	for _, cached := range e.noteSections {
+		child := cached.editor
+		if child == nil || child == keep {
+			continue
+		}
+		if sel := child.Selection().Range; sel.Start != sel.End {
+			child.SetSelection(child.Anchor, child.Anchor)
 		}
 	}
 }

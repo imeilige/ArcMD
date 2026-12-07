@@ -140,6 +140,182 @@ func TestNoteSectionControlsLeaveOrdinaryRowsUntouched(t *testing.T) {
 	}
 }
 
+func TestNoteSectionFoldCollapsesContent(t *testing.T) {
+	ed := New("![[Source#Details]]")
+	ref := "Source#Details"
+	tester := ui.NewTester(func(context *ui.Context) {
+		View(context, ed, Options{Width: 800, Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
+			return NoteSection{Document: ImportMarkdown("## Details\n\nA long paragraph that is part of the embedded section body."), Key: ref, Revision: 1}, nil
+		}})
+	}, 800, 700)
+	tester.Frame()
+	if len(ed.rows) != 1 {
+		t.Fatalf("expected one embedded-section row, got %d", len(ed.rows))
+	}
+	id := ed.Doc.Blocks[0].ID
+	expanded := ed.rows[0].rect.H
+	if expanded <= 40 {
+		t.Fatalf("expanded embed too short: %v", expanded)
+	}
+
+	ed.toggleNoteSectionFold(id)
+	tester.Frame()
+	if ed.rows[0].rect.H >= expanded {
+		t.Fatalf("folded embed kept its content height: folded=%v expanded=%v", ed.rows[0].rect.H, expanded)
+	}
+	if !noteSectionForTest(ed, ref).folded {
+		t.Fatal("cache did not record folded state")
+	}
+
+	ed.toggleNoteSectionFold(id)
+	tester.Frame()
+	if ed.rows[0].rect.H != expanded {
+		t.Fatalf("expanding did not restore height: got %v want %v", ed.rows[0].rect.H, expanded)
+	}
+	if noteSectionForTest(ed, ref).folded {
+		t.Fatal("cache kept folded state after expanding")
+	}
+}
+
+func TestNoteSectionFoldButtonToggles(t *testing.T) {
+	ed := New("![[Source#Details]]")
+	tester := ui.NewTester(func(context *ui.Context) {
+		View(context, ed, Options{Width: 800, Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
+			return NoteSection{Document: ImportMarkdown("## Details\n\nBody"), Key: ref, Revision: 1}, nil
+		}})
+	}, 800, 700)
+	tester.Frame()
+	id := ed.Doc.Blocks[0].ID
+	expanded := ed.rows[0].rect.H
+	if err := tester.Click("折叠嵌入章节"); err != nil {
+		t.Fatalf("click fold button: %v", err)
+	}
+	tester.Frame()
+	if !ed.noteFolded[id] || ed.rows[0].rect.H >= expanded {
+		t.Fatal("fold button did not collapse the section")
+	}
+	if err := tester.Click("展开嵌入章节"); err != nil {
+		t.Fatalf("click expand button: %v", err)
+	}
+	tester.Frame()
+	if ed.noteFolded[id] || ed.rows[0].rect.H != expanded {
+		t.Fatal("expand button did not restore the section")
+	}
+}
+
+func TestNoteSectionCopyUsesEmbeddedSelection(t *testing.T) {
+	ed := New("![[Source#Details]]")
+	tester := ui.NewTester(func(context *ui.Context) {
+		View(context, ed, Options{Width: 800, Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
+			return NoteSection{Document: ImportMarkdown("Status\n\n✅ 完成\n\n⭐ 重要、紧急\n\n👥 会议"), Key: ref, Revision: 1}, nil
+		}})
+	}, 800, 700)
+	tester.Frame()
+	child := noteSectionForTest(ed, "Source#Details").editor
+	if child == nil {
+		t.Fatal("missing embedded child editor")
+	}
+	text := child.Text()
+	start := strings.Index(text, "重要、紧急")
+	if start < 0 {
+		t.Fatalf("embedded text missing selected phrase: %q", text)
+	}
+	end := start + len("重要、紧急")
+	child.SetSelection(document.Len(text[:start]), document.Len(text[:end]))
+	focus(ed, tester)
+	tester.Frame()
+	for _, tc := range []struct {
+		name string
+		copy func()
+	}{
+		{"shortcut", func() { tester.Key(ui.Cmd, ui.KeyC) }},
+		{"menu", func() { tester.Command("copy") }},
+		{"shortcut with parent selection", func() {
+			ed.SetSelection(0, document.Len(ed.Text()))
+			tester.Key(ui.Cmd, ui.KeyC)
+		}},
+		{"menu with parent selection", func() {
+			ed.SetSelection(0, document.Len(ed.Text()))
+			tester.Command("copy")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tester.SetClipboard("")
+			tc.copy()
+			tester.Frame()
+			if copied := tester.Clipboard(); copied != "重要、紧急" {
+				t.Fatalf("selected embedded text copied as %q", copied)
+			}
+		})
+	}
+}
+
+func TestNoteSectionPointerSelectionCopiesThroughMenu(t *testing.T) {
+	ed := New("![[Source#Details]]")
+	tester := ui.NewTester(func(context *ui.Context) {
+		View(context, ed, Options{Width: 800, Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
+			return NoteSection{Document: ImportMarkdown("Status\n\n✅ 完成\n\n⭐ 重要、紧急\n\n👥 会议"), Key: ref, Revision: 1}, nil
+		}})
+	}, 800, 700)
+	tester.Frame()
+	child := noteSectionForTest(ed, "Source#Details").editor
+	if child == nil {
+		t.Fatal("missing embedded child editor")
+	}
+	rowIndex := -1
+	for i := range child.rows {
+		if strings.Contains(child.rows[i].leaf.Block.Text(), "重要、紧急") {
+			rowIndex = i
+			break
+		}
+	}
+	if rowIndex < 0 {
+		t.Fatal("embedded row with selected phrase not laid out")
+	}
+	row := child.rows[rowIndex]
+	surface, ok := tester.Find("文档")
+	if !ok {
+		t.Fatal("missing document surface")
+	}
+	parent := ed.rows[0]
+	dx, dy := ed.visualOffset(parent)
+	x0 := surface.X + parent.rect.X + dx
+	y0 := surface.Y + parent.rect.Y + dy + 36
+	startX := x0 + row.rect.X + 2
+	endX := x0 + row.rect.X + row.rect.W - 2
+	y := y0 + row.y + row.size/2
+	before := tester.Image()
+	tester.Press(startX, y)
+	tester.Move(endX, y)
+	tester.Release(endX, y)
+	tester.Frame()
+	if sel := child.Selection().Range; sel.Start == sel.End {
+		t.Fatal("dragging inside the embedded section selected nothing")
+	}
+	after := tester.Image()
+	changed := 0
+	for py := max(0, int(y-row.size/2)); py <= min(after.Bounds().Dy()-1, int(y+row.size/2)); py++ {
+		for px := max(0, int(startX)); px <= min(after.Bounds().Dx()-1, int(endX)); px++ {
+			if before.RGBAAt(px, py) != after.RGBAAt(px, py) {
+				changed++
+			}
+		}
+	}
+	if changed < 50 {
+		t.Fatalf("embedded selection is not highlighted: %d pixels changed", changed)
+	}
+	tester.SetClipboard("")
+	tester.Command("copy")
+	tester.Frame()
+	copied := tester.Clipboard()
+	if !strings.Contains(copied, "重要、紧急") {
+		t.Fatalf("menu copy missed the selected embedded text: %q", copied)
+	}
+	if strings.Contains(copied, "完成") || strings.Contains(copied, "会议") {
+		t.Fatalf("menu copy included unselected embedded content: %q", copied)
+	}
+}
+
 func TestNoteSectionTypingAndComposition(t *testing.T) {
 	for _, mode := range []string{"typing", "composition"} {
 		t.Run(mode, func(t *testing.T) {

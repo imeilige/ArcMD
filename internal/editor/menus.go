@@ -1185,6 +1185,11 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 							act(row.run)()
 						}
 					}
+					if b.Kind == "quote" {
+						if hover(e.glassMenuRow(c, "bm-copy-quote", iconQuote, ui.Color{}, i18n.T("复制引用内容"), "", glassRowOpts{}, pal), "").Clicked() {
+							act(func() { e.copyQuoteContent(id, e.services.WriteClipboard) })()
+						}
+					}
 					glassMenuSeparator(c, pal)
 					for _, row := range []struct {
 						key, label string
@@ -1336,6 +1341,23 @@ func (e *Editor) copyBlockContent(id string) {
 	e.SetSelection(start, end)
 	e.copySelection(e.services.WriteClipboard)
 	e.SetSelection(start, start)
+}
+
+// copyQuoteContent puts the text of quote block id on the clipboard without
+// its ">" prefix, as the block menu's "复制引用内容" does.
+func (e *Editor) copyQuoteContent(id string, write func(string)) {
+	if b := e.blockByID(id); b == nil || b.Kind != "quote" {
+		return
+	}
+	if child := e.noteSectionCopyChild(); child != nil {
+		child.copyPlainSelection(write)
+		return
+	}
+	if e.Anchor != e.Caret {
+		e.copyPlainSelection(write)
+		return
+	}
+	e.copyBlocksPlain([]string{id}, write)
 }
 
 func (e *Editor) selMenuOpen() bool { return e.selTurnOpen || e.selAlignOpen }

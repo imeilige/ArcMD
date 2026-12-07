@@ -105,16 +105,7 @@ jobs:
       - name: Build and collect packages
         env:
           TARGET_PLATFORM: ${{ matrix.platform }}
-          # Signs the update archives and manifests that installed apps
-          # download (mygo.json "updates"). Without it the packages build
-          # unsigned and installed apps are not offered this release.
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
-        run: |
-          if [[ "$GITHUB_REF_TYPE" == tag && -z "$MYGO_UPDATER_PRIVATE_KEY" ]]; then
-            echo 'Release builds require MYGO_UPDATER_PRIVATE_KEY.' >&2
-            exit 1
-          fi
-          go run ./tools/ci build "$TARGET_PLATFORM"
+        run: go run ./tools/ci build "$TARGET_PLATFORM"
       - name: Build Arch Linux package
         if: matrix.target == 'linux-amd64'
         run: |

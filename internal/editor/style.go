@@ -272,6 +272,7 @@ func pageOf(p Page, t *ui.Theme) Page {
 		}
 	} else if p.HighlightDefault != zero {
 		if _, ok := p.Highlights["light-yellow"]; !ok {
+			p.Highlights = maps.Clone(p.Highlights)
 			p.Highlights["light-yellow"] = p.HighlightDefault
 		}
 	}
@@ -283,6 +284,16 @@ func pageOf(p Page, t *ui.Theme) Page {
 	}
 	if p.Callouts == nil {
 		p.Callouts = map[string]Callout{}
+	}
+	missingCallout := false
+	for _, tone := range []string{"", "green", "purple", "yellow", "red"} {
+		if _, ok := p.Callouts[tone]; !ok {
+			missingCallout = true
+			break
+		}
+	}
+	if missingCallout {
+		p.Callouts = maps.Clone(p.Callouts)
 	}
 	for _, tone := range []string{"", "green", "purple", "yellow", "red"} {
 		if _, ok := p.Callouts[tone]; !ok {

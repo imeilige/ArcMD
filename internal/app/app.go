@@ -39,7 +39,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "0.6.1"
+const Version = "1.6.1"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
@@ -88,6 +88,7 @@ type spaceSession struct {
 	tabScroll   ui.ScrollState
 	tabViewport float32
 	tabScrollTo *place
+	desk        bool
 	morphDrafts [homeActCount]homeMorphDraft
 	// doc is the document the space showed when it was left: its own, or
 	// a favorite of another space, which it shows again on coming back.
@@ -253,6 +254,7 @@ type App struct {
 	moreMenuOpen         bool
 	codeMaxHBuf          string
 	imageMaxHBuf         string
+	searchExtBuf         string
 	codeMaxHSynced       float32
 	imageMaxHSynced      float32
 	toolbarModal         customToolbarModal
@@ -442,7 +444,6 @@ func New(cfg Config) (*App, error) {
 			return nil, err
 		}
 	}
-	a.startUpdates()
 	a.initPlugins()
 	a.reloadPlugins()
 	a.syncTree()
@@ -548,6 +549,8 @@ func (a *App) Run() error {
 		return nil
 	}
 	a.styleCfg.portablePath = discoverPortableStylePathFor(a.cfg)
+	stopMemoryProfileSignal := func() {}
+	go releaseIdleHeap()
 	var pending []string
 	if !mygo.App.IsPackaged() {
 		wd, _ := os.Getwd()
@@ -657,10 +660,11 @@ func (a *App) Run() error {
 			MinHeight:            420,
 			StateKey:             "main",
 			TitleBarStyle:        mygo.TitleBarHidden,
-			TrafficLightPosition: &mygo.Point{X: 18, Y: 20},
+			TrafficLightPosition: &mygo.Point{X: 18, Y: 16},
 			Vibrancy:             mygo.VibrancySidebar,
 		}, a.View)
 		a.win.OnFocus(func() { a.win.Update(a.onWindowFocus) })
+		stopMemoryProfileSignal = a.startMemoryProfileSignal()
 		a.win.OnLeaveFullScreen(func() {
 			if a.hideAfterFullScreen {
 				a.hideAfterFullScreen = false
@@ -682,7 +686,6 @@ func (a *App) Run() error {
 		// finds text at once.
 		a.search.async = true
 		a.refreshSearch()
-		a.updates.svc, a.updates.async = mygoUpdates{}, true
 		_ = a.startAgentIPC()
 		a.win.OnClose(func(event *mygo.CloseEvent) {
 			if !a.closeMain(a.win, runtime.GOOS) {
@@ -691,6 +694,7 @@ func (a *App) Run() error {
 		})
 	})
 	err := mygo.App.Run()
+	stopMemoryProfileSignal()
 	a.clearStartupGuard()
 	a.stopAgentIPC()
 	return err
@@ -780,19 +784,13 @@ func (a *App) closeMain(w mainWindow, goos string) bool {
 	return true
 }
 
-// appMenu is the application menu, with "检查更新…" after About on macOS
-// as Sparkle's; the other systems keep their own, and reach the updates
-// from the ⋯ menu and the command bar.
+// appMenu is the application menu; the other systems keep their own.
 func (a *App) appMenu() *mygo.MenuItem {
 	if runtime.GOOS != "darwin" {
 		return &mygo.MenuItem{Role: mygo.RoleAppMenu}
 	}
 	return &mygo.MenuItem{Label: "ArcMD", Submenu: []*mygo.MenuItem{
 		{Role: mygo.RoleAbout},
-		{Label: i18n.T("检查更新…"), Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.showMainWindow()
-			a.win.Update(a.checkForUpdates)
-		}},
 		mygo.Separator(),
 		{Label: i18n.T("设置…"), Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.showMainWindow()
@@ -838,7 +836,6 @@ func (a *App) fileMenu() *mygo.MenuItem {
 		{Label: i18n.T("关闭标签"), Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.closeActiveTab()
 		}},
-		{Role: mygo.RoleClose},
 	}
 	if runtime.GOOS != "darwin" {
 		items = append(items, &mygo.MenuItem{Role: mygo.RoleQuit})
@@ -2041,6 +2038,10 @@ func (a *App) switchSpace(id string) {
 			s.doc = nil
 			a.retireClosedDocuments(old)
 		}
+	}
+	if a.session(id).desk {
+		clearSessionDoc()
+		return
 	}
 	if session := a.session(id); session.splitShown && session.split != nil {
 		a.restoreSplit(session.split, session.split.active)

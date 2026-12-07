@@ -1,7 +1,9 @@
 package editor
 
 import (
+	"bytes"
 	"fmt"
+	"image/png"
 	"math"
 	"net/url"
 	"path"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -319,6 +322,39 @@ type imageFigure struct {
 	title, alt, reason *ui.TextLayout
 	altY, reasonY      float32
 	actions            []imageAction
+}
+
+// copyImage renders a loaded picture to a PNG clipboard item. Rendering here
+// keeps raster and SVG resources on the same path and avoids exposing native
+// bitmap internals to the editor package.
+func (e *Editor) copyImage(resource ImageResource) {
+	if e.services == (ui.Services{}) || !resource.HasVisual() {
+		return
+	}
+	w, h := resource.Width, resource.Height
+	if resource.Bitmap != nil {
+		w, h = resource.Bitmap.Size()
+	} else if resource.SVG != nil {
+		sw, sh := resource.SVG.Size()
+		w, h = int(sw), int(sh)
+	}
+	w, h = min(max(w, 1), 4096), min(max(h, 1), 4096)
+	var source ui.ImageSource
+	if resource.Bitmap != nil {
+		source = resource.Bitmap
+	} else {
+		source = resource.SVGFor(false)
+	}
+	img := ui.Render(func(c *ui.Context) {
+		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Image(source, r, ui.Contain)
+		})
+	}, w, h, 1)
+	var data bytes.Buffer
+	if err := png.Encode(&data, img); err != nil {
+		return
+	}
+	e.services.WriteClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, data.Bytes()))))
 }
 
 type imageAction struct {
@@ -1084,8 +1120,16 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 			if e.handleImageBoxInput(id, r, ev) {
 				return true
 			}
+			if ev.Kind == ui.InputCommand && ev.Text == "copy" {
+				e.copyImage(f.resource)
+				return true
+			}
 			if ev.Kind != ui.InputKeyDown {
 				return false
+			}
+			if ev.Key == ui.KeyC && ev.Mods&ui.Cmd != 0 {
+				e.copyImage(f.resource)
+				return true
 			}
 			switch ev.Key {
 			case ui.KeyBackspace, ui.KeyDelete:
@@ -1177,6 +1221,10 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 				if o.CopyImage != nil {
 					if GlassMenuItem(m, iconCopy, i18n.T("复制图片")).Chosen() {
 						o.CopyImage(src)
+					}
+				} else if f.resource.HasVisual() {
+					if GlassMenuItem(m, iconCopy, i18n.T("复制图片")).Chosen() {
+						e.copyImage(f.resource)
 					}
 				}
 				if src != "" || absPath != "" || mdText != "" {

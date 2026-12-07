@@ -600,6 +600,15 @@ func (a *App) refreshSearch() {
 	roots := make([]search.Root, 0, len(a.state.Spaces))
 	for _, sp := range a.state.Spaces {
 		r := search.Root{Space: sp.ID, Path: sp.Root}
+		if a.prefs != nil && !a.prefs.SearchIndex.Empty() {
+			root := sp.Root
+			rules := a.prefs.SearchIndex
+			rules.NameOnlyFolders = append([]string(nil), rules.NameOnlyFolders...)
+			rules.NameOnlyExtensions = append([]string(nil), rules.NameOnlyExtensions...)
+			r.NameOnly = func(rel string) bool {
+				return rules.NameOnly(filepath.Join(root, filepath.FromSlash(rel)), rel)
+			}
+		}
 		if sp.IsExternal() {
 			r.Files = vault.Files(maps.Clone(sp.ExternalFiles))
 			if r.Files == nil {
@@ -612,14 +621,22 @@ func (a *App) refreshSearch() {
 	snapSeq := s.writeSeq
 	cachePath := a.searchCachePath()
 	s.busy = true
-	done := func(ix *search.Index) {
+	done := func(ix *search.Index, changed bool) {
 		if s.index != ix {
 			s.invalidateOverlay()
+			s.hits, s.hitsKey = nil, hitsKey{}
+			for _, d := range a.residentDocuments() {
+				d.footer = pageFooterCache{}
+			}
 		}
 		s.index, s.indexedSeq, s.busy = ix, snapSeq, false
 		if s.again {
 			s.again = false
 			a.refreshSearch()
+			return
+		}
+		if changed && ix != nil && ix.Len() >= 100 {
+			debug.FreeOSMemory()
 		}
 	}
 	post := a.runAsync
@@ -627,16 +644,13 @@ func (a *App) refreshSearch() {
 		post = a.win.Update
 	}
 	if !s.async || post == nil {
-		ix, _ := search.RefreshToCache(prev, roots, cachePath, extractText, extractDocumentFile)
-		done(ix)
+		ix, changed := search.RefreshToCache(prev, roots, cachePath, extractText, extractDocumentFile)
+		done(ix, changed)
 		return
 	}
 	go func() {
 		ix, changed := search.RefreshToCache(prev, roots, cachePath, extractText, extractDocumentFile)
-		if changed && ix != nil && ix.Len() >= 100 {
-			debug.FreeOSMemory()
-		}
-		post(func() { done(ix) })
+		post(func() { done(ix, changed) })
 	}()
 }
 

@@ -6,7 +6,7 @@
 
 [简体中文](README.md) · English
 
-<a href="mygo.json"><img src="https://img.shields.io/badge/version-0.6.1-F21158" alt="Version 0.6.1"></a>
+<a href="mygo.json"><img src="https://img.shields.io/badge/version-1.6.1-F21158" alt="Version 1.6.1"></a>
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-F25F11" alt="macOS, Windows and Linux">
 <a href="https://github.com/egoist/mygo"><img src="https://img.shields.io/badge/built%20with-Go%20%2B%20MyGo-00ADD8?logo=go&amp;logoColor=white" alt="Built natively with Go and MyGo"></a>
 <a href=".github/workflows/build.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088ff?logo=githubactions&amp;logoColor=white" alt="CI workflow configuration"></a>
@@ -27,7 +27,7 @@
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-windows-en.svg" height="56" alt="Download ArcMD for Windows — x64 installer and ZIP"></a>
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-linux-en.svg" height="56" alt="Download ArcMD for Linux — x64 and ARM64, DEB and TAR.GZ"></a>
 
-<sub>The current version is 0.6.1. The buttons open the releases page, or you can <a href="#build-from-source">build from source</a>.</sub>
+<sub>The current version is 1.6.1 (upstream 0.6.1). The buttons open the releases page, or you can <a href="#build-from-source">build from source</a>.</sub>
 
 <br><br>
 
@@ -174,7 +174,7 @@ Download prebuilt packages from [GitHub Releases](https://github.com/Ciao1019/Ar
 | Linux | x64 | `.deb`, `.tar.gz`, Arch Linux `.pkg.tar.zst` |
 | Linux | ARM64 | `.deb`, `.tar.gz` |
 
-> macOS `.dmg`, Windows `.exe`/`.zip`, and Linux `.tar.gz` portable installs support signed in-app automatic updates. Linux `.deb` and Arch Linux `.pkg.tar.zst` installs are managed by the system package manager and should be upgraded by installing the new package via `dpkg`/`apt` or `pacman`.
+> ArcMD does not check for or install online updates. Install new versions manually from GitHub Releases. Linux `.deb` and Arch Linux `.pkg.tar.zst` installs are managed by the system package manager and should be upgraded by installing the new package via `dpkg`/`apt` or `pacman`.
 
 ### Build from source
 

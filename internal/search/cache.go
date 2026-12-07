@@ -14,9 +14,9 @@ import (
 
 const (
 	cacheMagic          = "ARCMSCH\x01"
-	cacheVersion uint32 = 3
-	cacheHeadLen        = len(cacheMagic) + 4 + 8 + 4 // magic(8) + ver(4) + gen(8) + count(4)
-	cacheMinRec         = 4*4 + 4 + 4 + 4 + 20 + 4    // 4 strs + linksCount + tagsCount + codeSpansCount + size/mod + textLen
+	cacheVersion uint32 = 4
+	cacheHeadLen        = len(cacheMagic) + 4 + 8 + 4  // magic(8) + ver(4) + gen(8) + count(4)
+	cacheMinRec         = 4*4 + 1 + 4 + 4 + 4 + 20 + 4 // 4 strs + nameOnly + links + tags + codeSpans + size/mod + textLen
 )
 
 // inlineTextBudget caps how many bytes of extracted document text an Index
@@ -114,7 +114,10 @@ func (cr *cacheReader) close() {
 	cr.buf = nil
 }
 
-const maxReaderReuseBuf = 256 << 10
+// Queries stream one document at a time through this buffer. Allowing it to
+// grow to a few MiB avoids reallocating every medium-large cached document on
+// each keystroke while still releasing it when the scan ends.
+const maxReaderReuseBuf = 4 << 20
 
 // readBytes reads n bytes at off into a reusable buffer (valid until the next
 // readBytes call on cr). Returns ok=false on EOF/corruption/bounds errors.
@@ -233,6 +236,11 @@ func (cw *cacheWriter) writeU32(v uint32) error {
 	return cw.writeBytes(cw.scratch[:4])
 }
 
+func (cw *cacheWriter) writeU8(v byte) error {
+	cw.scratch[0] = v
+	return cw.writeBytes(cw.scratch[:1])
+}
+
 func (cw *cacheWriter) writeU64(v uint64) error {
 	binary.LittleEndian.PutUint64(cw.scratch[:], v)
 	return cw.writeBytes(cw.scratch[:])
@@ -298,6 +306,9 @@ func (cw *cacheWriter) writeEntry(e *entry, text string, src *cacheReader) (text
 		if err := cw.writeU32(0); err != nil {
 			return 0, 0, err
 		}
+		if err := cw.writeU8(0); err != nil {
+			return 0, 0, err
+		}
 		if err := cw.writeU32(0); err != nil {
 			return 0, 0, err
 		}
@@ -322,6 +333,13 @@ func (cw *cacheWriter) writeEntry(e *entry, text string, src *cacheReader) (text
 		if err := cw.writeStr(s); err != nil {
 			return 0, 0, err
 		}
+	}
+	nameOnly := byte(0)
+	if e.nameOnly {
+		nameOnly = 1
+	}
+	if err := cw.writeU8(nameOnly); err != nil {
+		return 0, 0, err
 	}
 	links, tags := e.links, e.tags
 	if !e.metaReady && !e.diskBacked {
@@ -641,6 +659,10 @@ func LoadCache(path string) (*Index, error) {
 		relPath, ok2 := readStr()
 		file, ok3 := readStr()
 		icon, ok4 := readStr()
+		if !readInto(fixedBuf[:1]) {
+			return nil, errInvalidCache
+		}
+		nameOnly := fixedBuf[0] != 0
 		links, ok5 := readStrSlice()
 		tags, ok6 := readStrSlice()
 		codeSpans, ok7 := readSpanSlice()
@@ -690,6 +712,7 @@ func LoadCache(path string) (*Index, error) {
 			file:       file,
 			text:       text,
 			icon:       icon,
+			nameOnly:   nameOnly,
 			links:      links,
 			tags:       tags,
 			codeSpans:  codeSpans,

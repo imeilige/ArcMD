@@ -55,10 +55,11 @@ type lexedLine struct {
 }
 
 type codeLexCache struct {
-	lang     lexLang
-	baseText ui.Color
-	tokens   CodeTokens
-	lines    []lexedLine
+	lang      lexLang
+	baseText  ui.Color
+	tokens    CodeTokens
+	lines     []lexedLine
+	spanCount int
 }
 
 func tokOr(c, fallback ui.Color) ui.Color {
@@ -179,6 +180,12 @@ func codeSpansFor(id, language, text string, pg Page, cache map[string]*codeLexC
 	if lang == langPlain {
 		return []ui.Span{{Text: text, Color: pg.CodeText}}
 	}
+	// Beyond the display cap a block is one plain span: tokenizing and
+	// retaining spans for multi-megabyte blocks costs tens of megabytes for
+	// no practical reading benefit.
+	if len(text) > maxHighlightBytes {
+		return []ui.Span{{Text: text, Color: pg.CodeText}}
+	}
 
 	var prev *codeLexCache
 	if cache != nil && id != "" {
@@ -212,6 +219,9 @@ func codeSpansFor(id, language, text string, pg Page, cache map[string]*codeLexC
 			lines = append(lines, lexedLine{raw: line, inState: state, outState: nextState, spans: spans})
 			state = nextState
 			totalSpans += len(spans)
+			if totalSpans > maxHighlightSpans {
+				return []ui.Span{{Text: text, Color: pg.CodeText}}
+			}
 		}
 		if pos >= len(text) {
 			break
@@ -219,7 +229,7 @@ func codeSpansFor(id, language, text string, pg Page, cache map[string]*codeLexC
 	}
 
 	if cache != nil && id != "" {
-		cache[id] = &codeLexCache{lang: lang, baseText: pg.CodeText, tokens: pg.Tokens, lines: lines}
+		cache[id] = &codeLexCache{lang: lang, baseText: pg.CodeText, tokens: pg.Tokens, lines: lines, spanCount: totalSpans}
 	}
 
 	out := make([]ui.Span, 0, totalSpans)
@@ -239,6 +249,14 @@ func codeSpansFor(id, language, text string, pg Page, cache map[string]*codeLexC
 		return []ui.Span{{Text: text, Color: pg.CodeText}}
 	}
 	return out
+}
+
+func cachedCodeSpans(cache map[string]*codeLexCache) int {
+	total := 0
+	for _, c := range cache {
+		total += c.spanCount
+	}
+	return total
 }
 
 func normalizeLexLang(language string) lexLang {
@@ -1393,6 +1411,13 @@ func lexHTMLLine(line string, state lexState, pg Page) ([]ui.Span, lexState) {
 		if next < 0 {
 			emit(line[i:], pg.CodeText)
 			break
+		}
+		if next == 0 {
+			// A '<' that does not start a tag (for example "< 3", "<=" or
+			// "<>") must still consume one byte, or this loop never advances.
+			emit(line[i:i+1], pg.CodeText)
+			i++
+			continue
 		}
 		emit(line[i:i+next], pg.CodeText)
 		i += next

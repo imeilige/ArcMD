@@ -6,9 +6,11 @@
 package search
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -24,6 +26,10 @@ type Root struct {
 	Path  string // its folder
 	// Files, when non-nil, limits indexing to an explicit collection.
 	Files vault.Files
+	// NameOnly reports documents whose path alone is indexed. Their contents
+	// stay out of the search cache, which keeps large archives and attachment
+	// folders out of full-text search without hiding their names.
+	NameOnly func(rel string) bool
 }
 
 // Extract turns a document file's content into the plain text searched,
@@ -61,6 +67,7 @@ type entry struct {
 	tags       []string // deduplicated #tag names (first-seen casing) for RAM tag aggregation
 	codeSpans  [][2]int // non-prose byte intervals excluded from tag/link matching
 	diskBacked bool     // when true, text lives at (textOff, textLen) in Index.cachePath
+	nameOnly   bool     // when true, only the path is indexed; text is deliberately empty
 	metaReady  bool     // when true, links and tags were pre-extracted from text
 	textOff    int64
 	textLen    uint32
@@ -116,6 +123,54 @@ func extractEntryMeta(text string, codeSpans [][2]int) (links, tags []string) {
 	return links, tags
 }
 
+// Stats summarizes the memory-relevant parts of an index without exposing its
+// internal maps. It is used by the desktop diagnostic profile.
+type Stats struct {
+	Entries           int   `json:"entries"`
+	Extra             int   `json:"liveEntries"`
+	DiskBackedEntries int   `json:"diskBackedEntries"`
+	DiskCacheBytes    int64 `json:"diskCacheBytes"`
+	InlineTextBytes   int64 `json:"inlineTextBytes"`
+	TotalTextBytes    int64 `json:"totalTextBytes"`
+	LinkCount         int   `json:"links"`
+	TagCount          int   `json:"tags"`
+	NameOnlyEntries   int   `json:"nameOnlyEntries"`
+}
+
+// Stats reports the index's retained metadata and text sizes. Disk-backed
+// text is deliberately not counted as resident Go heap memory.
+func (ix *Index) Stats() Stats {
+	if ix == nil {
+		return Stats{}
+	}
+	out := Stats{
+		Entries:        len(ix.entries),
+		Extra:          len(ix.extra),
+		TotalTextBytes: ix.totalText,
+	}
+	if ix.cachePath != "" {
+		if info, err := os.Stat(ix.cachePath); err == nil {
+			out.DiskCacheBytes = info.Size()
+		}
+	}
+	for _, e := range ix.entries {
+		if e == nil {
+			continue
+		}
+		if e.diskBacked {
+			out.DiskBackedEntries++
+		} else {
+			out.InlineTextBytes += int64(len(e.text))
+		}
+		if e.nameOnly {
+			out.NameOnlyEntries++
+		}
+		out.LinkCount += len(e.links)
+		out.TagCount += len(e.tags)
+	}
+	return out
+}
+
 func entryHasLink(links []string, name string) bool {
 	for _, target := range links {
 		if wiki.Same(target, name) {
@@ -142,6 +197,7 @@ type rootDoc struct {
 	fullFile string
 	size     int64
 	mod      time.Time
+	nameOnly bool
 }
 
 // entryMetadata owns its small strings: an icon sliced from Markdown
@@ -152,6 +208,7 @@ func (d rootDoc) entryMetadata(ex Extracted) *entry {
 	return &entry{
 		file:      d.fullFile,
 		icon:      strings.Clone(ex.Icon),
+		nameOnly:  d.nameOnly,
 		links:     links,
 		tags:      tags,
 		codeSpans: spans,
@@ -166,6 +223,14 @@ func (d rootDoc) entryMetadata(ex Extracted) *entry {
 
 func collectRootDocs(roots []Root) []rootDoc {
 	var out []rootDoc
+	walkRootDocs(roots, func(d rootDoc) bool {
+		out = append(out, d)
+		return true
+	})
+	return out
+}
+
+func walkRootDocs(roots []Root, fn func(rootDoc) bool) {
 	for _, r := range roots {
 		var docs []vault.DocStat
 		if r.Files != nil {
@@ -185,24 +250,28 @@ func collectRootDocs(roots []Root) []rootDoc {
 		}
 		for _, d := range docs {
 			root, rel := r.Path, d.Path
+			fullFile := filepath.Join(root, filepath.FromSlash(rel))
 			if r.Files != nil {
 				full, err := r.Files.Resolve(rel)
 				if err != nil {
 					continue
 				}
 				root, rel = filepath.Dir(full), filepath.Base(full)
+				fullFile = full
 			}
-			out = append(out, rootDoc{
+			if !fn(rootDoc{
 				k:        key{r.Space, d.Path},
 				root:     root,
 				rel:      rel,
-				fullFile: filepath.Join(root, filepath.FromSlash(rel)),
+				fullFile: fullFile,
 				size:     d.Size,
 				mod:      d.Modified,
-			})
+				nameOnly: r.NameOnly != nil && r.NameOnly(d.Path),
+			}) {
+				return
+			}
 		}
 	}
-	return out
 }
 
 func isHugeDocument(rel string, size int64) bool {
@@ -237,20 +306,26 @@ func extractDoc(d rootDoc, extract Extract, extractFile ExtractFile) (ex Extract
 	return ex, true
 }
 
-func docsMatchPrev(prev *Index, docs []rootDoc) bool {
-	if prev == nil || len(prev.order) != len(docs) {
+func rootsMatchPrev(prev *Index, roots []Root) bool {
+	if prev == nil {
 		return false
 	}
-	for i, d := range docs {
-		if prev.order[i] != d.k {
+	at := 0
+	matched := true
+	walkRootDocs(roots, func(d rootDoc) bool {
+		if at >= len(prev.order) || prev.order[at] != d.k {
+			matched = false
 			return false
 		}
 		e, ok := prev.entries[d.k]
-		if !ok || e == nil || e.file != d.fullFile || e.size != d.size || !e.mod.Equal(d.mod) {
+		if !ok || e == nil || e.file != d.fullFile || e.size != d.size || !e.mod.Equal(d.mod) || e.nameOnly != d.nameOnly {
+			matched = false
 			return false
 		}
-	}
-	return true
+		at++
+		return true
+	})
+	return matched && at == len(prev.order)
 }
 
 // Refresh reads the roots' documents into a new Index, reusing what prev
@@ -274,10 +349,10 @@ func RefreshChanged(prev *Index, roots []Root, extract Extract) (*Index, bool) {
 // first when non-nil so binary formats (PDF, EPUB, MDZ) and large files can be
 // indexed directly from disk without allocating intermediate whole-file strings.
 func RefreshChangedWithFile(prev *Index, roots []Root, extract Extract, extractFile ExtractFile) (*Index, bool) {
-	docs := collectRootDocs(roots)
-	if docsMatchPrev(prev, docs) {
+	if rootsMatchPrev(prev, roots) {
 		return prev, false
 	}
+	docs := collectRootDocs(roots)
 	next := &Index{
 		entries: make(map[key]*entry, len(docs)),
 		order:   make([]key, 0, len(docs)),
@@ -295,7 +370,7 @@ func RefreshChangedWithFile(prev *Index, roots []Root, extract Extract, extractF
 	changed := false
 	for _, d := range docs {
 		if prev != nil {
-			if e, ok := prev.entries[d.k]; ok && e != nil && e.file == d.fullFile && e.size == d.size && e.mod.Equal(d.mod) && (!e.diskBacked || prevReader != nil) {
+			if e, ok := prev.entries[d.k]; ok && e != nil && e.file == d.fullFile && e.size == d.size && e.mod.Equal(d.mod) && e.nameOnly == d.nameOnly && (!e.diskBacked || prevReader != nil) {
 				next.entries[d.k] = e
 				next.order = append(next.order, d.k)
 				if e.diskBacked {
@@ -306,7 +381,10 @@ func RefreshChangedWithFile(prev *Index, roots []Root, extract Extract, extractF
 				continue
 			}
 		}
-		ex, ok := extractDoc(d, extract, extractFile)
+		ex, ok := Extracted{}, true
+		if !d.nameOnly {
+			ex, ok = extractDoc(d, extract, extractFile)
+		}
 		if !ok {
 			continue
 		}
@@ -331,8 +409,7 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 	if cachePath == "" {
 		return RefreshChangedWithFile(prev, roots, extract, extractFile)
 	}
-	docs := collectRootDocs(roots)
-	if docsMatchPrev(prev, docs) {
+	if rootsMatchPrev(prev, roots) {
 		cacheValid := false
 		if prev.cachePath != "" {
 			if filepath.Clean(prev.cachePath) == filepath.Clean(cachePath) {
@@ -351,6 +428,7 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 			return prev, false
 		}
 	}
+	docs := collectRootDocs(roots)
 
 	cw, err := newCacheWriter(cachePath)
 	if err != nil {
@@ -381,7 +459,7 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 
 	for _, d := range docs {
 		if prev != nil {
-			if old, ok := prev.entries[d.k]; ok && old != nil && old.file == d.fullFile && old.size == d.size && old.mod.Equal(d.mod) && (!old.diskBacked || prevReader != nil) {
+			if old, ok := prev.entries[d.k]; ok && old != nil && old.file == d.fullFile && old.size == d.size && old.mod.Equal(d.mod) && old.nameOnly == d.nameOnly && (!old.diskBacked || prevReader != nil) {
 				links, tags, codeSpans := old.links, old.tags, old.codeSpans
 				if !old.metaReady && !old.diskBacked {
 					links, tags = extractEntryMeta(old.text, codeSpans)
@@ -395,6 +473,7 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 				e := &entry{
 					file:      old.file,
 					icon:      old.icon,
+					nameOnly:  old.nameOnly,
 					links:     links,
 					tags:      tags,
 					codeSpans: codeSpans,
@@ -429,7 +508,10 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 			}
 		}
 
-		ex, ok := extractDoc(d, extract, extractFile)
+		ex, ok := Extracted{}, true
+		if !d.nameOnly {
+			ex, ok = extractDoc(d, extract, extractFile)
+		}
 		if !ok {
 			continue
 		}
@@ -540,6 +622,47 @@ func WorthMulti(query string) bool {
 	return false
 }
 
+type termMatcher struct {
+	q           []rune
+	needle      string
+	needleBytes []byte
+	exact       bool
+	asciiFold   bool
+}
+
+func newTermMatcher(term string) termMatcher {
+	low := strings.Map(unicode.ToLower, term)
+	m := termMatcher{q: []rune(low), needle: term, exact: true}
+	m.exact = !runesNeedFold(m.q)
+	m.asciiFold = !m.exact && isASCII(term)
+	if m.exact || m.asciiFold {
+		m.needleBytes = []byte(term)
+	}
+	return m
+}
+
+func (m termMatcher) find(text string) (count, first int) {
+	switch {
+	case m.exact:
+		return findExact(text, m.needle)
+	case m.asciiFold:
+		return findASCIIFold(text, m.needle)
+	default:
+		return find(text, m.q)
+	}
+}
+
+func (m termMatcher) findBytes(text []byte) (count, first int) {
+	switch {
+	case m.exact:
+		return findBytesExact(text, m.needleBytes)
+	case m.asciiFold:
+		return findASCIIFoldBytes(text, m.needleBytes)
+	default:
+		return findBytes(text, m.q)
+	}
+}
+
 // Search finds the query literally, case-insensitively, as the editor's find box
 // does, in every document. Hits come in the index's order, documents with
 // more matches first, at most limit of them.
@@ -549,31 +672,76 @@ func (ix *Index) Search(query string, live *Live, limit int) []Hit {
 	if !Worth(query) || limit <= 0 {
 		return nil
 	}
+	exact := !runesNeedFold(q)
+	asciiFold := !exact && isASCII(trimmed)
+	needle := trimmed
+	var needleBytes []byte
+	if exact || asciiFold {
+		needleBytes = []byte(needle)
+	}
 	var hits []Hit
+	add := func(space, path string, count, first int, snippet string, match [2]int) {
+		if len(hits) == limit && count <= hits[len(hits)-1].Count {
+			return
+		}
+		hits = insertHit(hits, Hit{
+			Space: space, Path: path, Count: count,
+			Snippet: snippet, Match: match, Term: trimmed,
+		}, limit)
+	}
 	ix.eachScan(live,
 		func(space, path, text string) {
-			count, first := find(text, q)
-			if count == 0 {
+			var count, first int
+			switch {
+			case exact:
+				count, first = findExact(text, needle)
+			case asciiFold:
+				count, first = findASCIIFold(text, needle)
+			default:
+				count, first = find(text, q)
+			}
+			if count == 0 || len(hits) == limit && count <= hits[len(hits)-1].Count {
 				return
 			}
 			snippet, match := snip(text, first, len(q))
-			hits = append(hits, Hit{Space: space, Path: path, Count: count, Snippet: snippet, Match: match, Term: trimmed})
+			add(space, path, count, first, snippet, match)
 		},
 		func(space, path string, text []byte) {
-			count, first := findBytes(text, q)
-			if count == 0 {
+			var count, first int
+			switch {
+			case exact:
+				count, first = findBytesExact(text, needleBytes)
+			case asciiFold:
+				count, first = findASCIIFoldBytes(text, needleBytes)
+			default:
+				count, first = findBytes(text, q)
+			}
+			if count == 0 || len(hits) == limit && count <= hits[len(hits)-1].Count {
 				return
 			}
-			snippet, match := snip(string(text), first, len(q))
-			hits = append(hits, Hit{Space: space, Path: path, Count: count, Snippet: snippet, Match: match, Term: trimmed})
+			snippet, match := snipBytes(text, first, len(q))
+			add(space, path, count, first, snippet, match)
 		},
 	)
-	slices.SortStableFunc(hits, func(a, b Hit) int { return b.Count - a.Count })
-	if len(hits) > limit {
-		// The command bar keeps these results between queries. A subslice
-		// would also retain every discarded document's snippet.
-		return slices.Clone(hits[:limit])
+	return hits
+}
+
+func insertHit(hits []Hit, hit Hit, limit int) []Hit {
+	if limit <= 0 {
+		return hits
 	}
+	i := sort.Search(len(hits), func(i int) bool { return hits[i].Count < hit.Count })
+	if len(hits) == limit {
+		if i == limit {
+			return hits
+		}
+		copy(hits[i+1:], hits[i:limit-1])
+		hits[i] = hit
+		return hits
+	}
+	hits = append(hits, Hit{})
+	copy(hits[i+1:], hits[i:])
+	hits[i] = hit
 	return hits
 }
 
@@ -586,7 +754,7 @@ func (ix *Index) SearchMulti(query string, live *Live, limit int) []Hit {
 		return nil
 	}
 	var terms []string
-	var runes [][]rune
+	var matchers []termMatcher
 	seenTerm := make(map[string]bool, len(rawTerms))
 	for _, t := range rawTerms {
 		low := strings.Map(unicode.ToLower, t)
@@ -595,7 +763,7 @@ func (ix *Index) SearchMulti(query string, live *Live, limit int) []Hit {
 		}
 		seenTerm[low] = true
 		terms = append(terms, t)
-		runes = append(runes, []rune(low))
+		matchers = append(matchers, newTermMatcher(t))
 	}
 	if len(terms) == 1 {
 		return ix.Search(terms[0], live, limit)
@@ -605,22 +773,49 @@ func (ix *Index) SearchMulti(query string, live *Live, limit int) []Hit {
 		hit   Hit
 		score int
 	}
-	var results []ranked
-	firstHits := make([]int, len(runes))
-	recordHit := func(space, path, text string, totalCount int) {
-		anchorIdx, anchorRune, distinctLine := bestMultiSnippetAnchor(text, runes, terms, firstHits)
-		snippet, match := snip(text, anchorRune, len(runes[anchorIdx]))
-		score := totalCount + distinctLine*1000
-		results = append(results, ranked{
+	results := make([]ranked, 0, limit)
+	firstHits := make([]int, len(matchers))
+	record := func(space, path string, totalCount, anchorIdx, score int, snippet string, match [2]int) {
+		if len(results) == limit && score <= results[len(results)-1].score {
+			return
+		}
+		r := ranked{
 			hit:   Hit{Space: space, Path: path, Count: totalCount, Snippet: snippet, Match: match, Term: terms[anchorIdx]},
 			score: score,
-		})
+		}
+		i := sort.Search(len(results), func(i int) bool { return results[i].score < score })
+		if len(results) == limit {
+			copy(results[i+1:], results[i:limit-1])
+			results[i] = r
+			return
+		}
+		results = append(results, ranked{})
+		copy(results[i+1:], results[i:])
+		results[i] = r
+	}
+	recordHit := func(space, path, text string, totalCount int) {
+		anchorIdx, anchorRune, distinctLine := bestMultiSnippetAnchorString(text, matchers, terms, firstHits)
+		score := totalCount + distinctLine*1000
+		if len(results) == limit && score <= results[len(results)-1].score {
+			return
+		}
+		snippet, match := snip(text, anchorRune, len(matchers[anchorIdx].q))
+		record(space, path, totalCount, anchorIdx, score, snippet, match)
+	}
+	recordHitBytes := func(space, path string, text []byte, totalCount int) {
+		anchorIdx, anchorRune, distinctLine := bestMultiSnippetAnchorBytes(text, matchers, terms, firstHits)
+		score := totalCount + distinctLine*1000
+		if len(results) == limit && score <= results[len(results)-1].score {
+			return
+		}
+		snippet, match := snipBytes(text, anchorRune, len(matchers[anchorIdx].q))
+		record(space, path, totalCount, anchorIdx, score, snippet, match)
 	}
 	ix.eachScan(live,
 		func(space, path, text string) {
 			totalCount := 0
-			for i, q := range runes {
-				c, first := find(text, q)
+			for i, m := range matchers {
+				c, first := m.find(text)
 				if c == 0 {
 					return
 				}
@@ -631,18 +826,17 @@ func (ix *Index) SearchMulti(query string, live *Live, limit int) []Hit {
 		},
 		func(space, path string, text []byte) {
 			totalCount := 0
-			for i, q := range runes {
-				c, first := findBytes(text, q)
+			for i, m := range matchers {
+				c, first := m.findBytes(text)
 				if c == 0 {
 					return
 				}
 				totalCount += c
 				firstHits[i] = first
 			}
-			recordHit(space, path, string(text), totalCount)
+			recordHitBytes(space, path, text, totalCount)
 		},
 	)
-	slices.SortStableFunc(results, func(a, b ranked) int { return b.score - a.score })
 	n := min(len(results), limit)
 	hits := make([]Hit, n)
 	for i := 0; i < n; i++ {
@@ -651,7 +845,7 @@ func (ix *Index) SearchMulti(query string, live *Live, limit int) []Hit {
 	return hits
 }
 
-func bestMultiSnippetAnchor(text string, runes [][]rune, terms []string, firstHits []int) (termIdx, runePos, bestDistinct int) {
+func bestMultiSnippetAnchorString(text string, matchers []termMatcher, terms []string, firstHits []int) (termIdx, runePos, bestDistinct int) {
 	termIdx = 0
 	for i, t := range terms {
 		if Worth(t) {
@@ -662,19 +856,20 @@ func bestMultiSnippetAnchor(text string, runes [][]rune, terms []string, firstHi
 	runePos = firstHits[termIdx]
 	bestDistinct = 1
 
-	docRunes := []rune(text)
-	lineStart := 0
-	for lineStart <= len(docRunes) {
-		lineEnd := lineStart
-		for lineEnd < len(docRunes) && docRunes[lineEnd] != '\n' {
-			lineEnd++
+	lineStart, lineRune := 0, 0
+	for {
+		lineEnd := strings.IndexByte(text[lineStart:], '\n')
+		if lineEnd < 0 {
+			lineEnd = len(text)
+		} else {
+			lineEnd += lineStart
 		}
-		line := docRunes[lineStart:lineEnd]
+		line := text[lineStart:lineEnd]
 		distinct := 0
 		earliestIdx := -1
-		earliestPos := len(line) + 1
-		for i, q := range runes {
-			if pos := findRunesFirst(line, q); pos >= 0 {
+		earliestPos := utf8.RuneCountInString(line) + 1
+		for i, m := range matchers {
+			if _, pos := m.find(line); pos >= 0 {
 				distinct++
 				if earliestIdx < 0 || pos < earliestPos || (pos == earliestPos && Worth(terms[i]) && !Worth(terms[earliestIdx])) {
 					earliestIdx = i
@@ -685,33 +880,67 @@ func bestMultiSnippetAnchor(text string, runes [][]rune, terms []string, firstHi
 		if distinct > bestDistinct && earliestIdx >= 0 {
 			bestDistinct = distinct
 			termIdx = earliestIdx
-			runePos = lineStart + earliestPos
-			if bestDistinct == len(runes) {
+			runePos = lineRune + earliestPos
+			if bestDistinct == len(matchers) {
 				break
 			}
 		}
+		if lineEnd == len(text) {
+			break
+		}
 		lineStart = lineEnd + 1
+		lineRune += utf8.RuneCountInString(line) + 1
 	}
 	return termIdx, runePos, bestDistinct
 }
 
-func findRunesFirst(hay, needle []rune) int {
-	if len(needle) == 0 || len(needle) > len(hay) {
-		return -1
+func bestMultiSnippetAnchorBytes(text []byte, matchers []termMatcher, terms []string, firstHits []int) (termIdx, runePos, bestDistinct int) {
+	termIdx = 0
+	for i, t := range terms {
+		if Worth(t) {
+			termIdx = i
+			break
+		}
 	}
-	for i := 0; i <= len(hay)-len(needle); i++ {
-		ok := true
-		for j, r := range needle {
-			if unicode.ToLower(hay[i+j]) != r {
-				ok = false
+	runePos = firstHits[termIdx]
+	bestDistinct = 1
+
+	lineStart, lineRune := 0, 0
+	for {
+		lineEnd := bytes.IndexByte(text[lineStart:], '\n')
+		if lineEnd < 0 {
+			lineEnd = len(text)
+		} else {
+			lineEnd += lineStart
+		}
+		line := text[lineStart:lineEnd]
+		distinct := 0
+		earliestIdx := -1
+		earliestPos := utf8.RuneCount(line) + 1
+		for i, m := range matchers {
+			if _, pos := m.findBytes(line); pos >= 0 {
+				distinct++
+				if earliestIdx < 0 || pos < earliestPos || (pos == earliestPos && Worth(terms[i]) && !Worth(terms[earliestIdx])) {
+					earliestIdx = i
+					earliestPos = pos
+				}
+			}
+		}
+		if distinct > bestDistinct && earliestIdx >= 0 {
+			bestDistinct = distinct
+			termIdx = earliestIdx
+			runePos = lineRune + earliestPos
+			if bestDistinct == len(matchers) {
 				break
 			}
 		}
-		if ok {
-			return i
+		if lineEnd == len(text) {
+			break
 		}
+		lineStart = lineEnd + 1
+		lineRune += utf8.RuneCount(line) + 1
 	}
-	return -1
+	return termIdx, runePos, bestDistinct
 }
 
 func lowerRune(r rune) rune {
@@ -749,6 +978,17 @@ func find(text string, q []rune) (count, first int) {
 		return 0, -1
 	}
 	q0 := q[0]
+	if q0 < utf8.RuneSelf {
+		if !hasASCIIFold(text, byte(q0)) {
+			return 0, -1
+		}
+	} else if !runeNeedsFold(q0) {
+		var enc [utf8.UTFMax]byte
+		n := utf8.EncodeRune(enc[:], q0)
+		if !containsRuneBytes(text, enc[:n]) {
+			return 0, -1
+		}
+	}
 	bytePos := 0
 	runeIdx := 0
 	for bytePos < len(text) {
@@ -783,6 +1023,67 @@ func find(text string, q []rune) (count, first int) {
 	return count, first
 }
 
+func runesNeedFold(q []rune) bool {
+	for _, r := range q {
+		if runeNeedsFold(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+func findExact(text, needle string) (count, first int) {
+	first = -1
+	if needle == "" || len(text) < len(needle) {
+		return 0, -1
+	}
+	count = strings.Count(text, needle)
+	if count == 0 {
+		return 0, -1
+	}
+	first = utf8.RuneCountInString(text[:strings.Index(text, needle)])
+	return count, first
+}
+
+func findASCIIFold(text, needle string) (count, first int) {
+	first = -1
+	if needle == "" || len(text) < len(needle) {
+		return 0, -1
+	}
+	for i := 0; i+len(needle) <= len(text); {
+		if asciiLower(text[i]) != asciiLower(needle[0]) {
+			i++
+			continue
+		}
+		ok := true
+		for j := 1; j < len(needle); j++ {
+			if asciiLower(text[i+j]) != asciiLower(needle[j]) {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			i++
+			continue
+		}
+		if first < 0 {
+			first = utf8.RuneCountInString(text[:i])
+		}
+		count++
+		i += len(needle)
+	}
+	return count, first
+}
+
 // findBytes mirrors find on a reusable []byte slice so disk-backed searches
 // scan entries without allocating a Go string for non-matching documents.
 func findBytes(text []byte, q []rune) (count, first int) {
@@ -792,6 +1093,17 @@ func findBytes(text []byte, q []rune) (count, first int) {
 		return 0, -1
 	}
 	q0 := q[0]
+	if q0 < utf8.RuneSelf {
+		if !hasASCIIFoldBytes(text, byte(q0)) {
+			return 0, -1
+		}
+	} else if !runeNeedsFold(q0) {
+		var enc [utf8.UTFMax]byte
+		n := utf8.EncodeRune(enc[:], q0)
+		if !containsRuneField(text, enc[:n]) {
+			return 0, -1
+		}
+	}
 	bytePos := 0
 	runeIdx := 0
 	for bytePos < len(text) {
@@ -824,6 +1136,134 @@ func findBytes(text []byte, q []rune) (count, first int) {
 		runeIdx++
 	}
 	return count, first
+}
+
+func findBytesExact(text, needle []byte) (count, first int) {
+	first = -1
+	if len(needle) == 0 || len(text) < len(needle) {
+		return 0, -1
+	}
+	count = bytes.Count(text, needle)
+	if count == 0 {
+		return 0, -1
+	}
+	first = utf8.RuneCount(text[:bytes.Index(text, needle)])
+	return count, first
+}
+
+func findASCIIFoldBytes(text, needle []byte) (count, first int) {
+	first = -1
+	if len(needle) == 0 || len(text) < len(needle) {
+		return 0, -1
+	}
+	for i := 0; i+len(needle) <= len(text); {
+		if asciiLower(text[i]) != asciiLower(needle[0]) {
+			i++
+			continue
+		}
+		ok := true
+		for j := 1; j < len(needle); j++ {
+			if asciiLower(text[i+j]) != asciiLower(needle[j]) {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			i++
+			continue
+		}
+		if first < 0 {
+			first = utf8.RuneCount(text[:i])
+		}
+		count++
+		i += len(needle)
+	}
+	return count, first
+}
+
+func asciiLower(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+func hasASCIIFold(text string, b byte) bool {
+	if strings.IndexByte(text, b) >= 0 {
+		return true
+	}
+	if b >= 'a' && b <= 'z' {
+		return strings.IndexByte(text, b-('a'-'A')) >= 0
+	}
+	return false
+}
+
+func hasASCIIFoldBytes(text []byte, b byte) bool {
+	if bytes.IndexByte(text, b) >= 0 {
+		return true
+	}
+	if b >= 'a' && b <= 'z' {
+		return bytes.IndexByte(text, b-('a'-'A')) >= 0
+	}
+	return false
+}
+
+func runeNeedsFold(r rune) bool {
+	return unicode.ToLower(r) != r || unicode.ToUpper(r) != r || unicode.SimpleFold(r) != r
+}
+
+func containsRuneBytes(text string, enc []byte) bool {
+	if len(enc) == 0 {
+		return true
+	}
+	for from := 0; from < len(text); {
+		i := strings.IndexByte(text[from:], enc[0])
+		if i < 0 {
+			return false
+		}
+		at := from + i
+		if at+len(enc) <= len(text) {
+			ok := true
+			for j := 1; j < len(enc); j++ {
+				if text[at+j] != enc[j] {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return true
+			}
+		}
+		from = at + 1
+	}
+	return false
+}
+
+func containsRuneField(text []byte, enc []byte) bool {
+	if len(enc) == 0 {
+		return true
+	}
+	for from := 0; from < len(text); {
+		i := bytes.IndexByte(text[from:], enc[0])
+		if i < 0 {
+			return false
+		}
+		at := from + i
+		if at+len(enc) <= len(text) {
+			ok := true
+			for j := 1; j < len(enc); j++ {
+				if text[at+j] != enc[j] {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return true
+			}
+		}
+		from = at + 1
+	}
+	return false
 }
 
 // Context around a match in a snippet, in runes.
@@ -893,6 +1333,63 @@ func snip(text string, at, n int) (string, [2]int) {
 	return head + match + tail, [2]int{len(head), len(head) + len(match)}
 }
 
+func snipBytes(text []byte, at, n int) (string, [2]int) {
+	wantStart := max(0, at-before)
+	prevPos := max(0, wantStart-1)
+	wantEnd := at + n + after
+
+	var prevRune rune
+	hasPrev := wantStart > 0
+	window := make([]rune, 0, before+n+after+4)
+
+	bytePos := 0
+	runeIdx := 0
+	moreAfter := false
+	for bytePos < len(text) {
+		r, w := decodeRuneBytesAt(text, bytePos)
+		if hasPrev && runeIdx == prevPos {
+			prevRune = r
+		}
+		if runeIdx >= wantStart {
+			if runeIdx >= wantEnd {
+				moreAfter = true
+				break
+			}
+			window = append(window, r)
+		}
+		bytePos += w
+		runeIdx++
+	}
+
+	localAt := min(at-wantStart, len(window))
+	localEnd := min(localAt+n, len(window))
+	localStart := 0
+	for i := localAt - 1; i >= 0; i-- {
+		if window[i] == '\n' {
+			localStart = i + 1
+			break
+		}
+	}
+	head := strings.TrimLeft(collapse(window[localStart:localAt]), " ")
+	if wantStart+localStart > 0 {
+		var beforeStart rune
+		if localStart > 0 {
+			beforeStart = window[localStart-1]
+		} else {
+			beforeStart = prevRune
+		}
+		if beforeStart != '\n' {
+			head = "…" + head
+		}
+	}
+	match := collapse(window[localAt:localEnd])
+	tail := strings.TrimRight(collapse(window[localEnd:]), " ")
+	if moreAfter {
+		tail += "…"
+	}
+	return head + match + tail, [2]int{len(head), len(head) + len(match)}
+}
+
 // collapse turns each run of whitespace, newlines included, into a space.
 func collapse(rs []rune) string {
 	var b strings.Builder
@@ -923,7 +1420,7 @@ func (ix *Index) eachScan(live *Live, fnStr func(space, path, text string), fnBy
 		}
 		for _, k := range ix.order {
 			e := ix.entries[k]
-			if e == nil {
+			if e == nil || e.nameOnly {
 				continue
 			}
 			if live != nil && live.Space == e.space && live.Path == e.path {
@@ -1095,6 +1592,9 @@ func (ix *Index) Backlinks(name string, self Live, live *Live) []Hit {
 			if e.space == self.Space && e.path == self.Path {
 				continue
 			}
+			if e.nameOnly {
+				continue
+			}
 			if e.metaReady {
 				if !entryHasLink(e.links, name) {
 					continue
@@ -1174,6 +1674,9 @@ func (ix *Index) Tagged(tag string, live *Live) []Hit {
 			}
 			if over, ok := ix.overlay[k]; ok {
 				scanText(e.space, e.path, over.text, over.codeSpans)
+				continue
+			}
+			if e.nameOnly {
 				continue
 			}
 			if e.metaReady {

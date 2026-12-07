@@ -135,6 +135,7 @@ func (a *App) noteShownTab(sp *space.Space, rel string) {
 		return
 	}
 	session := a.session(a.state.ActiveSpace().ID)
+	session.desk = false
 	p := place{space: sp.ID, rel: rel}
 	session.ensureTab(p, a.residentDocument(sp.ID, rel))
 	session.activateTab(p)

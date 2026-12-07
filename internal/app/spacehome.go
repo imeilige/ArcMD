@@ -225,6 +225,7 @@ func (a *App) openSpaceHome() {
 	a.doc = nil
 	if s := a.sessions[sp.ID]; s != nil {
 		s.doc = nil
+		s.desk = true
 	}
 	if sp.LastOpen != "" {
 		sp.LastOpen = ""

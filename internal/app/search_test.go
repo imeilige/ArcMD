@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -227,5 +228,48 @@ func TestAsyncPaletteRefreshAndHistoryMicroGlide(t *testing.T) {
 	tt.Frame()
 	if a.navDir != 0 {
 		t.Fatalf("history micro-glide did not settle: navDir=%d", a.navDir)
+	}
+}
+
+func TestSearchIndexSwapDropsStaleCaches(t *testing.T) {
+	a, tt := newTestApp(t)
+	addSpace(t, a, "Work", map[string]string{
+		"Note.md": "# Note\n\nhello index",
+	})
+	a.refreshSearch()
+	if a.search.index == nil || a.search.index.Len() == 0 {
+		t.Fatal("initial refresh produced no index")
+	}
+	if err := writeNative(root(a), "Footer.md", "# Footer\n\nhello footer"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("Footer.md")
+	tt.Frame()
+
+	stale := &search.Index{}
+	derived := &search.Index{}
+	a.search.index = stale
+	a.search.hitsKey = hitsKey{query: "hello"}
+	a.search.hits = []search.Hit{{Path: "Stale.md"}}
+	a.search.overlay = derived
+	a.search.overlayReady = true
+	if a.doc == nil {
+		t.Fatal("open document is missing")
+	}
+	a.doc.footer = pageFooterCache{ready: true}
+
+	a.refreshSearch()
+	if a.search.index == stale {
+		t.Fatal("refresh reused the stale index")
+	}
+	if a.search.hitsKey != (hitsKey{}) || a.search.hits != nil {
+		t.Fatal("refresh kept search hits pointing at an index derivative")
+	}
+	if a.search.overlay != nil || a.search.overlayReady {
+		t.Fatal("refresh kept the live overlay cached on an index derivative")
+	}
+	if a.doc.footer.ready {
+		t.Fatal("refresh kept the footer cached on an index derivative")
 	}
 }

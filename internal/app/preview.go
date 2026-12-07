@@ -282,7 +282,7 @@ func (a *App) folderItems(sp *space.Space, rel string) []previewItem {
 // file changed.
 const (
 	previewMaxBlocks = 25
-	maxPreviewThumbs = 8
+	maxPreviewThumbs = 4
 )
 
 func (a *App) touchThumb(key string) {
@@ -850,6 +850,7 @@ func (a *App) docPreview(c *ui.Context) {
 					Width:           previewThumbW,
 					Theme:           dt,
 					Page:            pageStyle(a.paperDark),
+					PlainCode:       true,
 					LoadImage:       d.thumbImageResource,
 					LoadNoteSection: func(ref string) (editor.NoteSection, error) { return a.loadNoteSectionFor(d, ref) },
 				})

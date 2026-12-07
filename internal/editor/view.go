@@ -64,27 +64,30 @@ type databaseResourceState struct {
 }
 
 type Editor struct {
-	noteSectionRows []int
-	noteSections    map[string]*noteSectionCache
-	loadNoteSection func(string) (NoteSection, error)
-	openNoteSection func(string)
-	notePendingID   string
-	notePendingAt   time.Time
-	notePendingWait bool
-	noteAncestors   map[string]bool
-	notesDoc        *document.Document
-	notesRevision   uint64
-	notesKey        string
-	noteRefs        []noteReferences
-	noteOrder       []string
-	imageResize     imageResize
-	linkRevision    uint64
-	wikiHover       wikiHoverState
-	services        ui.Services
-	pairs           []autoPair
-	pairRevision    uint64
-	noAutoPair      bool
-	hoverID         string
+	noteSectionRows            []int
+	noteSections               map[string]*noteSectionCache
+	loadNoteSection            func(string) (NoteSection, error)
+	openNoteSection            func(string)
+	notePendingID              string
+	notePendingAt              time.Time
+	notePendingWait            bool
+	noteAncestors              map[string]bool
+	noteFolded                 map[string]bool
+	notePointerChild           *Editor
+	notePointerX, notePointerY float32
+	notesDoc                   *document.Document
+	notesRevision              uint64
+	notesKey                   string
+	noteRefs                   []noteReferences
+	noteOrder                  []string
+	imageResize                imageResize
+	linkRevision               uint64
+	wikiHover                  wikiHoverState
+	services                   ui.Services
+	pairs                      []autoPair
+	pairRevision               uint64
+	noAutoPair                 bool
+	hoverID                    string
 	*Buffer
 	Scroll                                         ui.ScrollState
 	RequestFocus                                   bool
@@ -338,6 +341,7 @@ type Editor struct {
 	codeLex                     map[string]*codeLexCache
 	spaceWidths                 map[ui.Font]float32
 	codeNoWrap                  bool
+	plainCode                   bool
 	codeWrapOverride            map[string]bool
 	codeScrollX                 map[string]float32
 	codeBarDrag                 string
@@ -760,9 +764,13 @@ const (
 type Options struct {
 	// Resizing keeps offscreen shaping cached during an interactive resize.
 	// Hosts must clear it on release; the final layout is always exact.
-	Resizing             bool
-	NoAutoPair           bool
-	CodeNoWrap           bool
+	Resizing   bool
+	NoAutoPair bool
+	CodeNoWrap bool
+	// PlainCode draws code blocks without syntax highlighting, as a
+	// thumbnail does: colors are illegible at preview size and the token
+	// spans would otherwise be retained for every previewed document.
+	PlainCode            bool
 	CodeMaxHeight        float32
 	ImageMaxHeight       float32
 	FontSize, LineHeight float32
@@ -1098,6 +1106,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 		o.Resizing = true
 	}
 	e.noAutoPair, e.autoSpace, e.copyPlainText, e.codeNoWrap = o.NoAutoPair, o.AutoSpace, o.CopyPlainText, o.CodeNoWrap
+	e.plainCode = o.PlainCode
 	e.codeMaxHeight, e.imageMaxHeight = o.CodeMaxHeight, o.ImageMaxHeight
 	if e.ReadOnly {
 		o.Attach = nil
@@ -1391,6 +1400,9 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				}
 				services := c.Services()
 				surface.HandleInput(func(ev ui.InputEvent) bool {
+					if e.noteSectionPointerInput(ev, services.ReadClipboard, services.WriteClipboard, o.OpenLink) {
+						return true
+					}
 					return e.input(ev, services.ReadClipboard, services.WriteClipboard, o.OpenLink)
 				})
 				e.bodyContextMenu(c, surface, o, services.ReadClipboard, services.WriteClipboard)
@@ -2472,7 +2484,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					e.paintMath(p, bounds, r, t)
 				}
 				previewSelected := e.mathPreviewSelected && r.mathHidden && r.math != nil && r.leaf.Block.ID == e.mathPreviewID && (e.focused || e.ctxMenuOpen) && !e.ReadOnly && !e.printing
-				textSelected := (e.focused || e.ctxMenuOpen || e.selMenuOpen()) && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID
+				textSelected := (e.focused || e.noteSectionChild || e.ctxMenuOpen || e.selMenuOpen()) && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID
 				if len(e.blocks.ids) == 0 && (previewSelected || textSelected) {
 					if r.mathHidden && r.math != nil {
 						w, h := r.math.W*r.mathScale, (r.math.Ascent+r.math.Descent)*r.mathScale

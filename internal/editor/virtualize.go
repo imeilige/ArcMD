@@ -727,8 +727,16 @@ func (e *Editor) blockShapeKey(b *document.Block, font ui.Font, header bool) sha
 func (e *Editor) blockSpans(b *document.Block, font ui.Font, header bool, theme *ui.Theme) []ui.Span {
 	pg := e.page
 	if b.Kind == "code" {
+		if e.plainCode {
+			return []ui.Span{{Text: b.Text(), Color: pg.CodeText}}
+		}
 		if e.codeLex == nil {
 			e.codeLex = map[string]*codeLexCache{}
+		}
+		if len(e.codeLex) >= 16 {
+			clear(e.codeLex)
+		} else if cachedCodeSpans(e.codeLex) >= 32000 {
+			clear(e.codeLex)
 		}
 		spans := codeSpansFor(b.ID, b.Language, b.Text(), pg, e.codeLex)
 		if len(spans) == 0 {

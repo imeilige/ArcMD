@@ -186,21 +186,35 @@ func (e *Engine) ImageURLs() []string {
 
 // RelocateImages rebases all retained states as a file-system operation, not
 // an editing step. Undo must never restore URLs relative to the old folder.
-func (e *Engine) RelocateImages(urls map[string]string) {
+func (e *Engine) RelocateImages(urls map[string]string, covers ...map[string]string) {
 	change := func(url string) string {
 		if to, ok := urls[url]; ok {
 			return to
 		}
 		return url
 	}
+	var coverChange map[string]string
+	if len(covers) > 0 {
+		coverChange = covers[0]
+	}
+	rebase := func(doc *Document) {
+		if doc == nil {
+			return
+		}
+		oldCover := doc.Cover
+		doc.MapImages(change)
+		if oldCover != "" && coverChange != nil {
+			if to, ok := coverChange[oldCover]; ok {
+				doc.Cover = to
+			}
+		}
+	}
 	e.notifyBeforeChange()
-	e.Doc.MapImages(change)
+	rebase(e.Doc)
 	for _, entries := range [][]historyEntry{e.undo, e.redo} {
 		for ei := range entries {
 			h := &entries[ei]
-			if h.state.Doc != nil {
-				h.state.Doc.MapImages(change)
-			}
+			rebase(h.state.Doc)
 			for ri := range h.runs {
 				if h.runs[ri].Image.URL != "" {
 					h.runs[ri].Image.URL = change(h.runs[ri].Image.URL)

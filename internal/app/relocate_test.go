@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 )
@@ -106,6 +107,59 @@ func TestMovedDocumentKeepsImages(t *testing.T) {
 				t.Error("image no longer resolves after moving the document")
 			}
 		})
+	}
+}
+
+func TestMoveSharedCoverKeepsValidCover(t *testing.T) {
+	a, _ := newTestApp(t)
+	r := root(a)
+	sp := a.state.ActiveSpace()
+	sp.AttachmentsDir = "_附件"
+	for _, dir := range []string{"2026/assets", "2026-12", "_附件"} {
+		if err := os.MkdirAll(filepath.Join(r, filepath.FromSlash(dir)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, cover := pngFile(t, "cover.png")
+	if err := os.WriteFile(filepath.Join(r, "2026", "assets", "cover.png"), cover, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const rel = "2026/2026-12-02.md"
+	const md = "---\ncover: assets/cover.png\n---\n\n# Day\n\nbody\n"
+	if err := vault.Write(r, rel, md); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(r, "2026/2026-12-03.md", "# Other\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open(rel)
+
+	a.moveInto(rel, "2026-12")
+	const moved = "2026-12/2026-12-02.md"
+	if a.doc == nil || a.doc.rel != moved {
+		t.Fatalf("document did not follow the move: %+v", a.doc)
+	}
+	if err := a.doc.ed.Doc.Validate(); err != nil {
+		t.Fatalf("live cover became invalid: %v", err)
+	}
+	text, err := vault.Read(r, moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := editor.ImportMarkdown(text)
+	if err := doc.Validate(); err != nil {
+		t.Fatalf("saved cover became invalid: %v", err)
+	}
+	if doc.Cover != "_附件/cover.png" {
+		t.Fatalf("cover = %q, want the space-relative asset", doc.Cover)
+	}
+	full, err := resolveSpaceImage(a.state.ActiveSpace(), moved, doc.Cover)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(full); err != nil || info.IsDir() {
+		t.Fatalf("moved cover does not resolve: %v", err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 )
@@ -116,12 +117,6 @@ type Prefs struct {
 	// Keys rebind commands, by their IDs, to shortcuts written as
 	// "Cmd+Shift+K"; a command left out keeps its default.
 	Keys map[string]string `json:"keys,omitempty"`
-	// NoAutoUpdate leaves new versions to the user: a background check
-	// then only says one is out, instead of downloading it.
-	NoAutoUpdate bool `json:"noAutoUpdate,omitempty"`
-	// PendingUpdate is the version ArcMD restarted to install; the launch
-	// that runs it says ArcMD was updated, then clears it.
-	PendingUpdate string `json:"pendingUpdate,omitempty"`
 	// TourSeen is set once the tour of the window was finished or skipped.
 	// Until then every launch shows it: the first of a new installation,
 	// and the first after an update from a version that had no tour.
@@ -135,6 +130,75 @@ type Prefs struct {
 	// SpacesDir overrides the default parent folder for newly created spaces;
 	// "" uses the built-in default (~/.arcmd/spaces).
 	SpacesDir string `json:"spacesDir,omitempty"`
+	// SearchIndex limits full-text indexing for large folders and file types.
+	// Name-only documents still appear in the command bar by title.
+	SearchIndex SearchIndex `json:"searchIndex,omitzero"`
+}
+
+// SearchIndex holds the command bar's index exclusions. Folder entries may be
+// absolute paths or paths relative to a space root. Extensions are normalized
+// with a leading dot and lower-case, e.g. ".pdf".
+type SearchIndex struct {
+	NameOnlyFolders    []string `json:"nameOnlyFolders,omitempty"`
+	NameOnlyExtensions []string `json:"nameOnlyExtensions,omitempty"`
+}
+
+// Empty reports whether the index has no name-only rules.
+func (s SearchIndex) Empty() bool {
+	return len(s.NameOnlyFolders) == 0 && len(s.NameOnlyExtensions) == 0
+}
+
+// NameOnly reports whether fullPath or rel is covered by a rule. rel is
+// slash-separated and relative to the space root.
+func (s SearchIndex) NameOnly(fullPath, rel string) bool {
+	rel = filepath.ToSlash(filepath.Clean(filepath.FromSlash(rel)))
+	for _, folder := range s.NameOnlyFolders {
+		folder = filepath.Clean(folder)
+		if filepath.IsAbs(folder) {
+			r, err := filepath.Rel(folder, fullPath)
+			if err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+				return true
+			}
+			continue
+		}
+		rule := filepath.ToSlash(folder)
+		if rel == rule || strings.HasPrefix(rel, rule+"/") {
+			return true
+		}
+	}
+	low := strings.ToLower(rel)
+	for _, ext := range s.NameOnlyExtensions {
+		if ext != "" && strings.HasSuffix(low, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+// NormalizeNameOnlyExtensions parses a comma/space separated list such as
+// "pdf, .epub  .zip" into normalized suffixes.
+func NormalizeNameOnlyExtensions(raw string) []string {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '，' || unicode.IsSpace(r)
+	})
+	out := make([]string, 0, len(fields))
+	seen := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		ext := strings.ToLower(strings.TrimSpace(field))
+		ext = strings.TrimPrefix(ext, "*")
+		if ext == "" || ext == "." {
+			continue
+		}
+		if !strings.HasPrefix(ext, ".") {
+			ext = "." + ext
+		}
+		if _, dup := seen[ext]; dup {
+			continue
+		}
+		seen[ext] = struct{}{}
+		out = append(out, ext)
+	}
+	return out
 }
 
 // AI selects a model service and its streaming protocol.
@@ -453,6 +517,32 @@ func (p *Prefs) normalize() {
 	} else {
 		p.SpacesDir = ""
 	}
+	p.SearchIndex.NameOnlyFolders = normalizeNameOnlyFolders(p.SearchIndex.NameOnlyFolders)
+	p.SearchIndex.NameOnlyExtensions = NormalizeNameOnlyExtensions(strings.Join(p.SearchIndex.NameOnlyExtensions, " "))
+}
+
+func normalizeNameOnlyFolders(items []string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		item = filepath.Clean(item)
+		if item == "." {
+			continue
+		}
+		if _, dup := seen[item]; dup {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	return out
 }
 
 func normalizeToolbarItems(items []string) []string {

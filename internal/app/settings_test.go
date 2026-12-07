@@ -447,6 +447,59 @@ func TestSettingsCloseButtonAndShortcutSearch(t *testing.T) {
 	}
 }
 
+func TestSearchIndexSettings(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.prefs.SearchIndex.NameOnlyFolders = []string{filepath.Join(a.cfg.DocumentsDir, "Archive")}
+	a.prefs.SearchIndex.NameOnlyExtensions = []string{".zip"}
+	a.openSettings(tabGeneral)
+	tt.Frame()
+	scrollSettingsTo(t, tt, "搜索索引")
+	if !tt.HasText("索引") || !tt.HasText("搜索索引") || !tt.HasText("仅索引文件名的后缀") || !tt.HasText("Archive") {
+		t.Fatalf("search index settings missing: %q", tt.Texts())
+	}
+
+	scrollSettingsTo(t, tt, "后缀，例如 .pdf")
+	if err := tt.Click("后缀，例如 .pdf"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type(".PDF")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if err := tt.Click("后缀，例如 .pdf"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("epub")
+	if err := tt.Click("添加"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.prefs.SearchIndex.NameOnlyExtensions; len(got) != 3 || got[0] != ".zip" || got[1] != ".pdf" || got[2] != ".epub" {
+		t.Fatalf("extensions = %q", got)
+	}
+
+	if err := tt.Click("移除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(a.prefs.SearchIndex.NameOnlyFolders) != 0 {
+		t.Fatalf("folder rule not removed: %q", a.prefs.SearchIndex.NameOnlyFolders)
+	}
+	if err := tt.Click("移除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.prefs.SearchIndex.NameOnlyExtensions; len(got) != 2 || got[0] != ".pdf" || got[1] != ".epub" {
+		t.Fatalf("extension rule not removed: %q", got)
+	}
+	if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+		if f, err := os.Create(filepath.Join(dir, "settings-search-index.png")); err == nil {
+			_ = png.Encode(f, tt.Image())
+			_ = f.Close()
+		}
+	}
+}
+
 func TestSettingsDefaultSpacesDirChangeAndReset(t *testing.T) {
 	a, tt := newTestApp(t)
 	origPersonalRoot := a.state.ActiveSpace().Root

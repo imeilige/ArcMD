@@ -8,7 +8,20 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const maxHighlightBytes = 512 * 1024
+// Code blocks above this size are drawn as plain text. Tokenizing a very
+// large block retains token spans for every line, which costs far more
+// memory than the colors are worth while reading.
+const maxHighlightBytes = 64 * 1024
+
+// maxHighlightSpans bounds one block even below maxHighlightBytes: a
+// minified file can produce hundreds of thousands of tokens in a few
+// kilobytes.
+const maxHighlightSpans = 40000
+
+// Markdown source editing highlights only the visible lines but must still
+// classify the whole file to resume multi-line states, so it keeps a larger
+// byte ceiling than rich code blocks.
+const maxSourceHighlightBytes = 512 * 1024
 
 // SourceHighlightCache computes and caches per-line rune-offset TextRanges
 // for raw Markdown source editing, allowing callers to submit only the
@@ -27,7 +40,7 @@ type SourceHighlightCache struct {
 // [firstLine, lastLine] inclusive. Calling it on unchanged text and theme is
 // O(visible lines).
 func (c *SourceHighlightCache) VisibleRanges(text string, pg Page, firstLine, lastLine int) []ui.TextRange {
-	if c == nil || text == "" || len(text) > maxHighlightBytes {
+	if c == nil || text == "" || len(text) > maxSourceHighlightBytes {
 		return nil
 	}
 	if !c.valid || c.text != text || c.tokens != pg.Tokens || c.baseText != pg.CodeText || c.caption != pg.Caption || c.marker != pg.Marker {

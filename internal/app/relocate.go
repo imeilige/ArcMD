@@ -23,6 +23,7 @@ import (
 type movingDocument struct {
 	rel, original string
 	urls          map[string]string
+	covers        map[string]string
 	live          *document
 }
 
@@ -152,12 +153,14 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 				return to, copied, readErr
 			}
 			var newURL string
+			var coverRel string
 			switch {
 			case src.ID == dst.ID && inFolder:
 				// An attachment of a space with an attachment folder stays
 				// in it; only the URL follows the document's new directory,
 				// so nothing is copied twice.
 				newURL = docRelativeURL(targetDir, destRel)
+				coverRel = destRel
 			default:
 				// The picture is copied beside the document at its new
 				// place — or into the destination space's attachment folder
@@ -203,6 +206,7 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 				if made != "" {
 					created = append(created, made)
 				}
+				coverRel = fileRel
 				if hasExclusiveAssets && strings.HasPrefix(file, oldExclusiveAssetsFull+string(filepath.Separator)) {
 					migratedFromExclusive = append(migratedFromExclusive, file)
 				}
@@ -223,8 +227,16 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 				newURL += "#" + oldFrag
 			}
 			d.urls[old] = newURL
+			if _, isCover := d.covers[old]; isCover {
+				switch {
+				case model.ValidCover(newURL):
+					d.covers[old] = newURL
+				case coverRel != "" && model.ValidCover(escapeImagePath(coverRel)):
+					d.covers[old] = escapeImagePath(coverRel)
+				}
+			}
 		}
-		text, rewriteErr := relocateText(d.rel, d.original, d.urls)
+		text, rewriteErr := relocateText(d.rel, d.original, d.urls, d.covers)
 		if rewriteErr != nil {
 			return to, copied, rewriteErr
 		}
@@ -238,7 +250,7 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 	err = history.CopyTo(a.historyRoot(src), rel, a.historyRoot(dst), to, func(name, text string) (string, error) {
 		for _, d := range docs {
 			if d.rel == name {
-				return relocateText(name, text, d.urls)
+				return relocateText(name, text, d.urls, d.covers)
 			}
 		}
 		return text, nil
@@ -256,8 +268,8 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 			}
 			continue
 		}
-		d.live.ed.RelocateImages(d.urls)
-		text, _ := relocateText(d.rel, d.original, d.urls)
+		d.live.ed.RelocateImages(d.urls, d.covers)
+		text, _ := relocateText(d.rel, d.original, d.urls, d.covers)
 		d.live.diskText = text
 		d.live.baseline, _ = d.live.ed.Committed().Digest()
 		d.live.rememberBaseline(d.live.ed.Committed())
@@ -308,14 +320,14 @@ func (a *App) movingDocuments(sp *space.Space, rel string) ([]*movingDocument, e
 			}
 		}
 		if vault.IsPDF(p.Path) || vault.IsBook(p.Path) || vault.IsMDZ(p.Path) {
-			docs = append(docs, &movingDocument{rel: p.Path, urls: map[string]string{}, live: live})
+			docs = append(docs, &movingDocument{rel: p.Path, urls: map[string]string{}, covers: map[string]string{}, live: live})
 			continue
 		}
 		text, err := readFile(sp, p.Path)
 		if err != nil {
 			return nil, err
 		}
-		d := &movingDocument{rel: p.Path, original: text, urls: map[string]string{}, live: live}
+		d := &movingDocument{rel: p.Path, original: text, urls: map[string]string{}, covers: map[string]string{}, live: live}
 		if vault.IsWhiteboard(p.Path) || vault.IsDatabase(p.Path) {
 			docs = append(docs, d)
 			continue
@@ -326,6 +338,9 @@ func (a *App) movingDocuments(sp *space.Space, rel string) ([]*movingDocument, e
 				return err
 			}
 			doc.MapImages(func(url string) string { d.urls[url] = url; return url })
+			if doc.Cover != "" {
+				d.covers[doc.Cover] = doc.Cover
+			}
 			return nil
 		}
 		if err := collect(text); err != nil {
@@ -334,6 +349,9 @@ func (a *App) movingDocuments(sp *space.Space, rel string) ([]*movingDocument, e
 		if d.live != nil {
 			for _, url := range d.live.ed.ImageURLs() {
 				d.urls[url] = url
+			}
+			if cover := d.live.ed.Doc.Cover; cover != "" {
+				d.covers[cover] = cover
 			}
 		}
 		histRoot := a.historyRoot(sp)
@@ -370,7 +388,7 @@ func imageDocument(rel, text string) (*model.Document, error) {
 	return model.Decode(text)
 }
 
-func relocateText(rel, text string, urls map[string]string) (string, error) {
+func relocateText(rel, text string, urls map[string]string, covers ...map[string]string) (string, error) {
 	if vault.IsWhiteboard(rel) || vault.IsPDF(rel) || vault.IsBook(rel) || vault.IsMDZ(rel) || vault.IsDatabase(rel) {
 		return text, nil
 	}
@@ -382,12 +400,18 @@ func relocateText(rel, text string, urls map[string]string) (string, error) {
 		return text, nil
 	}
 	mapURLs := func(doc *model.Document) {
+		oldCover := doc.Cover
 		doc.MapImages(func(url string) string {
 			if to, ok := urls[url]; ok {
 				return to
 			}
 			return url
 		})
+		if oldCover != "" && len(covers) > 0 && covers[0] != nil {
+			if to, ok := covers[0][oldCover]; ok {
+				doc.Cover = to
+			}
+		}
 	}
 	if vault.IsMarkdown(rel) {
 		if strings.HasPrefix(strings.TrimSpace(text), "{") {

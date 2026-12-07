@@ -1,14 +1,18 @@
 package editor
 
 import (
+	"bytes"
 	"fmt"
 	"image"
+	"image/png"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -105,6 +109,99 @@ func TestImagePreviewKeyboardAndEscape(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	if e.imageViewer.open {
 		t.Fatal("Escape did not close preview")
+	}
+}
+
+func TestImageAlignmentMenu(t *testing.T) {
+	bitmap := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 200, 120)))
+	e, tt := imageTester("![description](photo.png)", 900, ImageResource{Bitmap: bitmap}, nil, nil)
+	if err := tt.RightClick("查看图片：photo.png"); err != nil {
+		t.Fatalf("right-click image: %v", err)
+	}
+	menu := tt.Menu()
+	for _, label := range []string{"大小与对齐"} {
+		if !slices.Contains(menu, label) {
+			t.Fatalf("image context menu missing %q: %v", label, menu)
+		}
+	}
+
+	for _, tc := range []struct{ label, want string }{
+		{"左对齐", "left"},
+		{"居中", ""},
+		{"右对齐", "right"},
+	} {
+		if err := tt.ChooseMenuItem("大小与对齐", tc.label); err != nil {
+			t.Fatalf("choose %s: %v", tc.label, err)
+		}
+		tt.Frame()
+		if got := e.Doc.Blocks[0].Align; got != tc.want {
+			t.Fatalf("align after %s = %q, want %q", tc.label, got, tc.want)
+		}
+		if err := tt.RightClick("查看图片：photo.png"); err != nil {
+			t.Fatalf("reopen image menu after %s: %v", tc.label, err)
+		}
+	}
+}
+
+func TestImageContextMenuCopiesPNG(t *testing.T) {
+	bitmap := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 120, 80)))
+	_, tt := imageTester("![description](photo.png)", 900, ImageResource{Bitmap: bitmap}, nil, nil)
+	if err := tt.RightClick("查看图片：photo.png"); err != nil {
+		t.Fatalf("right-click image: %v", err)
+	}
+	if err := tt.ChooseMenuItem("复制图片"); err != nil {
+		t.Fatalf("copy image: %v", err)
+	}
+	data, err := tt.ClipboardData().Read(transfer.PNG)
+	if err != nil {
+		t.Fatalf("clipboard missing PNG: %v", err)
+	}
+	decoded, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("invalid copied PNG: %v", err)
+	}
+	if got := decoded.Bounds().Size(); got != (image.Point{X: 120, Y: 80}) {
+		t.Fatalf("copied image size = %v, want 120x80", got)
+	}
+}
+
+func TestImageCommandCCopiesPNG(t *testing.T) {
+	bitmap := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 120, 80)))
+	_, tt := imageTester("![description](photo.png)", 900, ImageResource{Bitmap: bitmap}, nil, nil)
+	if err := tt.Click("查看图片：photo.png"); err != nil {
+		t.Fatalf("select image: %v", err)
+	}
+	tt.Key(ui.Cmd, ui.KeyC)
+	data, err := tt.ClipboardData().Read(transfer.PNG)
+	if err != nil {
+		t.Fatalf("command-C clipboard missing PNG: %v", err)
+	}
+	decoded, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("invalid command-C PNG: %v", err)
+	}
+	if got := decoded.Bounds().Size(); got != (image.Point{X: 120, Y: 80}) {
+		t.Fatalf("command-C copied image size = %v, want 120x80", got)
+	}
+}
+
+func TestImageMenuCommandCopiesPNG(t *testing.T) {
+	bitmap := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 120, 80)))
+	_, tt := imageTester("![description](photo.png)", 900, ImageResource{Bitmap: bitmap}, nil, nil)
+	if err := tt.Click("查看图片：photo.png"); err != nil {
+		t.Fatalf("select image: %v", err)
+	}
+	tt.Command("copy")
+	data, err := tt.ClipboardData().Read(transfer.PNG)
+	if err != nil {
+		t.Fatalf("Edit > Copy clipboard missing PNG: %v", err)
+	}
+	decoded, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("invalid Edit > Copy PNG: %v", err)
+	}
+	if got := decoded.Bounds().Size(); got != (image.Point{X: 120, Y: 80}) {
+		t.Fatalf("Edit > Copy image size = %v, want 120x80", got)
 	}
 }
 

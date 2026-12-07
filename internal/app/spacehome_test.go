@@ -900,7 +900,7 @@ func TestSpaceHomeDraftsFollowTheirSpace(t *testing.T) {
 		tt.Key(0, ui.KeyN)
 		tt.Frame()
 		if a.home.morphView != homeMorphComposer {
-			t.Fatal("composer did not open")
+			t.Fatalf("composer did not open: view=%v modal=%v doc=%v", a.home.morphView, a.modalBlocksSidebarKeys(), a.doc != nil)
 		}
 	}
 	openComposer()

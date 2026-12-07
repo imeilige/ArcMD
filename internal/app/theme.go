@@ -3,8 +3,10 @@ package app
 import (
 	"fmt"
 	"image"
+	"maps"
 	"math"
 	"math/rand/v2"
+	"sync"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -823,6 +825,7 @@ func pageStyleWith(dark bool, cfg *prefs.StyleConfig) editor.Page {
 	if cfg == nil {
 		return p
 	}
+	p = clonePageMaps(p)
 	if cfg.BoldWeight > 0 {
 		p.BoldWeight = cfg.BoldWeight
 	}
@@ -953,6 +956,24 @@ func pageStyle(dark bool) editor.Page {
 		p.ImageShadow = ui.Hex("#00000026")
 		return p
 	}
+	return lightPageStyle()
+}
+
+// clonePageMaps gives a caller its own color tables before it overrides
+// entries. The base page styles are shared immutable values.
+func clonePageMaps(p editor.Page) editor.Page {
+	p.CellFills = maps.Clone(p.CellFills)
+	p.TextColors = maps.Clone(p.TextColors)
+	p.Highlights = maps.Clone(p.Highlights)
+	p.Tints = maps.Clone(p.Tints)
+	p.Covers = maps.Clone(p.Covers)
+	p.Callouts = maps.Clone(p.Callouts)
+	p.Whiteboard.Strokes = maps.Clone(p.Whiteboard.Strokes)
+	p.Whiteboard.Fills = maps.Clone(p.Whiteboard.Fills)
+	return p
+}
+
+var lightPageStyle = sync.OnceValue(func() editor.Page {
 	return editor.Page{
 		ImageShadow: ui.Hex("#00000014"),
 		MathBorder:  ui.Hex("#DEE0E3"),
@@ -1089,7 +1110,7 @@ func pageStyle(dark bool) editor.Page {
 			},
 		},
 	}
-}
+})
 
 // searchMark marks the query in the command bar's text hits: the find
 // box's yellow, and in a dark theme a dimmer one that keeps light text
@@ -1105,7 +1126,7 @@ func searchMark(t *ui.Theme) ui.Color {
 // light theme's hues and text colors are lifted, so that what a document
 // keeps by name (text colors, highlights, cell fills, callout tones) reads
 // as the same color on either paper.
-func darkPageStyle() editor.Page {
+var darkPageStyle = sync.OnceValue(func() editor.Page {
 	return editor.Page{
 		MathBorder:  ui.Hex("#393B40"),
 		MathShadow:  ui.Hex("#00000059"),
@@ -1234,7 +1255,7 @@ func darkPageStyle() editor.Page {
 			},
 		},
 	}
-}
+})
 
 // whiteboardSVGPalette converts editor.WhiteboardStyle tokens into a pure Go SVG palette.
 func whiteboardSVGPalette(wb editor.WhiteboardStyle) whiteboard.Palette {
@@ -1258,108 +1279,6 @@ func whiteboardSVGPalette(wb editor.WhiteboardStyle) whiteboard.Palette {
 	}
 	return pal
 }
-
-// bannerLook are the colors of the update banners above the spaces
-// (updateview.go), after Cra's BannerPalette.
-type bannerLook struct {
-	// fill and hover grade from the card's top-left to its bottom-right.
-	fill, hover                [2]ui.Color
-	title, secondary, tertiary ui.Color
-	accent, icon, hoverIcon    ui.Color
-	heart, tile                ui.Color
-}
-
-// bannerColors take the banner's colors from the space, as Cra measures
-// Arc's on its purple space: a white card fading toward the bottom right,
-// text a dark tint of the space, the heart a paler space color, icons the
-// space color. On a pale space those tones would vanish into the white
-// card, so their brightness is capped where the icon keeps the purple
-// space's contrast on white.
-func bannerColors(l spaceLook) bannerLook {
-	h, s, v := space.HSB(0.55, 0.45, 0.75) // a purple, for a space without one
-	if space.ValidHex(l.Look.Accent) {
-		h, s, v = space.HSB(space.Components(l.Look.Accent))
-	}
-	hsb := func(s, v float64, a float32) ui.Color {
-		r, g, b := space.FromHSB(h, min(max(s, 0), 1), min(max(v, 0), 1))
-		return ui.RGBA(uint8(math.Round(r*255)), uint8(math.Round(g*255)), uint8(math.Round(b*255)), a)
-	}
-	lin := func(x float64) float64 {
-		if x <= 0.04045 {
-			return x / 12.92
-		}
-		return math.Pow((x+0.055)/1.055, 2.4)
-	}
-	iconLum := func(v float64) float64 {
-		r, g, b := space.FromHSB(h, min(s*0.89, 1), min(v*0.913, 1))
-		return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b)
-	}
-	dark := l.Dark
-	if !dark && iconLum(v) > 0.21 {
-		lo, hi := 0.0, v
-		for range 20 {
-			m := (lo + hi) / 2
-			if iconLum(m) > 0.21 {
-				hi = m
-			} else {
-				lo = m
-			}
-		}
-		v = lo
-	}
-	if dark {
-		accent := hsb(s*0.55, 0.95, 1)
-		return bannerLook{
-			fill:  [2]ui.Color{white.Alpha(0.12), white.Alpha(0.07)},
-			hover: [2]ui.Color{white.Alpha(0.16), white.Alpha(0.11)},
-			title: l.text, secondary: l.text.Alpha(0.7), tertiary: l.text.Alpha(0.4),
-			accent: accent, icon: accent, hoverIcon: hsb(s*0.4, 1, 1),
-			heart: hsb(s*0.5, 0.95, 0.45), tile: white.Alpha(0.03),
-		}
-	}
-	ink := hsb(s*1.2, 0.216, 1)
-	return bannerLook{
-		fill:  [2]ui.Color{white.Alpha(0.94), white.Alpha(0.58)},
-		hover: [2]ui.Color{white.Alpha(0.96), white.Alpha(0.66)},
-		title: ink, secondary: ink.Alpha(0.7), tertiary: ink.Alpha(0.36),
-		accent: hsb(s*0.9, min(1, max(v, 0.55)*1.04), 1),
-		icon:   hsb(s*0.89, v*0.913, 1), hoverIcon: hsb(s*1.28, v*0.78, 1),
-		heart: hsb(s*0.735, v, 0.6), tile: black.Alpha(0.015),
-	}
-}
-
-// toastLook are the colors of the update toast, as Cra's ShinyToast: a
-// fill from the space's colors, top to bottom, with a darker outline.
-type toastLook struct{ top, bottom, outline, text ui.Color }
-
-func toastColors(l spaceLook) toastLook {
-	var r, g, b float64
-	n := 0
-	for _, c := range l.Look.Colors {
-		if space.ValidHex(c) {
-			cr, cg, cb := space.Components(c)
-			r, g, b, n = r+cr, g+cg, b+cb, n+1
-		}
-	}
-	h, sat := 0.0, 0.0
-	if n > 0 {
-		h, sat, _ = space.HSB(r/float64(n), g/float64(n), b/float64(n))
-	}
-	hsb := func(s, v float64) ui.Color {
-		r, g, b := space.FromHSB(h, s, v)
-		return ui.RGB(uint8(math.Round(r*255)), uint8(math.Round(g*255)), uint8(math.Round(b*255)))
-	}
-	if l.Dark {
-		s := min(0.76, sat*1.9)
-		return toastLook{hsb(s, 0.40), hsb(s, 0.31), hsb(s, 0.24), white}
-	}
-	s := min(0.19, sat*0.3)
-	return toastLook{hsb(s, 0.89), hsb(min(0.25, s*1.3), 0.85), hsb(s, 0.61), black}
-}
-
-// updaterButton is the update window's wide button, Arc's
-// UpdaterButtonBackgroundColor: white, black in the dark.
-func updaterButton(t *ui.Theme) ui.Color { return pick(t, white, black) }
 
 // tourLook are the colors of the first-run tour (tour.go): the scrim over
 // the window and the ring round what a step points at, and, for the

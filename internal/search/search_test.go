@@ -44,6 +44,54 @@ func TestExplicitFilesDoNotScanTheirParents(t *testing.T) {
 	}
 }
 
+func TestNameOnlyEntriesSkipContent(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "Notes.md", "searchable body")
+	write(t, root, "Archive/Big.pdf", "needle that must stay out")
+	write(t, root, "logs/run.pdf", "another needle")
+	p := &plain{}
+	nameOnly := func(rel string) bool {
+		return strings.HasPrefix(rel, "Archive/") || strings.HasSuffix(strings.ToLower(rel), ".pdf")
+	}
+	roots := []Root{{Space: "sp", Path: root, NameOnly: nameOnly}}
+	cachePath := filepath.Join(t.TempDir(), "cache.bin")
+	ix, changed := RefreshToCache(nil, roots, cachePath, p.extract, nil)
+	if !changed || ix.Len() != 3 || p.reads != 1 {
+		t.Fatalf("name-only index: changed=%v len=%d reads=%d", changed, ix.Len(), p.reads)
+	}
+	if hits := ix.Search("needle", nil, 10); len(hits) != 0 {
+		t.Fatalf("name-only content searched: %+v", hits)
+	}
+	if hits := ix.Search("searchable", nil, 10); len(hits) != 1 || hits[0].Path != "Notes.md" {
+		t.Fatalf("full-text entry missing: %+v", hits)
+	}
+	stats := ix.Stats()
+	if stats.NameOnlyEntries != 2 || stats.TotalTextBytes != int64(len("searchable body")) {
+		t.Fatalf("stats = %+v", stats)
+	}
+
+	loaded, err := LoadCache(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.Stats().NameOnlyEntries; got != 2 {
+		t.Fatalf("loaded name-only entries = %d, want 2", got)
+	}
+	if hits := loaded.Search("needle", nil, 10); len(hits) != 0 {
+		t.Fatalf("loaded name-only content searched: %+v", hits)
+	}
+
+	p.reads = 0
+	roots[0].NameOnly = nil
+	ix, changed = RefreshToCache(loaded, roots, cachePath, p.extract, nil)
+	if !changed || p.reads != 2 {
+		t.Fatalf("removing rules: changed=%v reads=%d", changed, p.reads)
+	}
+	if hits := ix.Search("needle", nil, 10); len(hits) != 2 {
+		t.Fatalf("content not restored: %+v", hits)
+	}
+}
+
 func write(t *testing.T, root, rel, text string) {
 	t.Helper()
 	p := filepath.Join(root, filepath.FromSlash(rel))
@@ -127,6 +175,18 @@ func TestSearchLiveAndLimits(t *testing.T) {
 	var empty *Index
 	if empty.Search("words", nil, 10) != nil || empty.Len() != 0 {
 		t.Error("nil index")
+	}
+}
+
+func TestSearchFastPaths(t *testing.T) {
+	a := t.TempDir()
+	write(t, a, "Notes.md", "安静的知识库\nMixed Needle and NEEDLE")
+	ix := Refresh(nil, []Root{{Space: "a", Path: a}}, (&plain{}).extract)
+	if hits := ix.Search("知识库", nil, 10); len(hits) != 1 || hits[0].Count != 1 || hits[0].Snippet[hits[0].Match[0]:hits[0].Match[1]] != "知识库" {
+		t.Fatalf("Chinese exact search = %+v", hits)
+	}
+	if hits := ix.Search("needle", nil, 10); len(hits) != 1 || hits[0].Count != 2 {
+		t.Fatalf("ASCII case-fold search = %+v", hits)
 	}
 }
 

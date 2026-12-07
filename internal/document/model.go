@@ -174,7 +174,7 @@ type Block struct {
 	Widths      []float32       `json:"widths,omitempty"`
 	// Color is a callout's color, one of CalloutColors (version 2).
 	Color string `json:"color,omitempty"`
-	// Folded hides what a heading or list item holds (version 4).
+	// Folded hides what a heading, list item, quote or toggle holds (version 4).
 	Folded bool `json:"folded,omitempty"`
 	// Background is a table cell's (version 4) or text block's (version 11)
 	// fill, one of TextHighlights; ColSpan and RowSpan merge a cell with the
@@ -871,7 +871,7 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 			return errors.New("document: invalid block color")
 		}
 		if b.Folded && !canHoldFold(b) {
-			return errors.New("document: only headings and list items fold")
+			return errors.New("document: only headings, list items, toggles, quotes and code blocks fold")
 		}
 		if (b.ColSpan != 0 || b.RowSpan != 0) && b.Kind != "cell" {
 			return errors.New("document: cell attributes outside a cell")

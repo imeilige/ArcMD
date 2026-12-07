@@ -269,7 +269,6 @@ func (a *App) sidebar(c *ui.Context, floating bool) {
 				a.favStripOver = false
 			}
 			a.pagerView(c, favShown)
-			a.updateBanner(c)
 			padded("foot", func() { a.spaceBar(c) })
 		})
 	})
