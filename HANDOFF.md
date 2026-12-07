@@ -1,18 +1,18 @@
 # ArcMD 内存与搜索优化交接
 
-更新：2026-12-07 12:16 CST
+更新：2026-12-07 12:50 CST
 
 ## 当前状态
 
-- 已拉取并合并上游 `upstream/main`（`09db29c`，v0.6.1），本地分支 `codex/personal` 上保留标签页与内存优化改动。
-- 本地版本已统一为 `1.6.1`，对应上游 `0.6.1`。
+- 已合并上游 `upstream/main`（`6b795d1`，v0.7.0）到本地分支 `codex/personal`：合并提交 `008801b`，桌宠移除提交 `40d6087`。
+- 本地版本已统一为 `1.7.0`，对应上游 `0.7.0`。
+- 已永久移除小海狸桌宠：删除 `internal/app/pet*.go` 与 `assets/beaver-pet.png`，并清掉设置、命令栏、i18n、编辑器输入活动钩子与 `prefs` 字段；`AGENTS.md` 已写入永久约束。
 - 已移除在线更新、自动更新设置与后台检查代码；新版本改为从 GitHub Releases 手动安装。
-- 已清理 `AGENTS.md` 中旧的自动更新说明与设置入口描述；`internal/i18n/en.go` 里少量更新界面死文案未动（无运行时开销）。
-- 新 DMG（含“索引”设置、移动封面修复与左上角对齐修复）：`dist/darwin-arm64/arcmd-1.6.1-arm64.dmg`，SHA-256 `799035a0893a3b07f82748aa21e9dde486f414896832ced311af738f6dd40a0f`；`codesign --verify --deep --strict` 通过，DMG 内含 `ArcMD.app` 与 `Applications` 快捷方式。
-- 2026-12-07 12:16 修复折叠侧边栏时左上角红绿灯/展开按钮低于标签条：主窗口 `TrafficLightPosition.Y` 由 20 调为 16，标题栏高度回到 46，与标签条同一中线；未替换正在运行的 `/Applications/ArcMD.app`。全量测试、`go vet`、格式检查与 Linux/Windows 交叉编译均通过。
-- 2026-12-06 22:39 已安装包含“移动封面修复”的构建到 `/Applications/ArcMD.app` 并重启（PID 92206）；旧构建备份在 `/tmp/ArcMD-1.6.1-coverfix-previous-20261206-223941.app`。
-- 工作区仍有未提交改动，已恢复并解决 stash 冲突；不要 reset/checkout。
-- 全量测试、静态检查、格式检查和 Linux/Windows 交叉编译均已通过。
+- 保留本地标签页、内存/搜索优化、移动文档封面修复与左上角对齐修复：主窗口 `TrafficLightPosition.Y = 16`；Windows 客户端标题按钮在标签条存在时下移 40，与页面工具栏右侧按钮同一中线。
+- 新 DMG：`dist/darwin-arm64/arcmd-1.7.0-arm64.dmg`，SHA-256 `76665f8724e253c25cbd76477a3a7a902a00ed1620cd7a7d1d66a248504caf4e`；`codesign --verify --deep --strict` 通过，版本 `1.7.0`，DMG 内含 `ArcMD.app` 与指向 `/Applications` 的快捷方式。
+- 验证通过：`gofmt -l .`、`go vet ./...`、`go test ./...`、Linux/Windows 交叉编译、`ARCMD_SNAPSHOT` 界面快照。
+- 未替换、未退出正在运行的 `/Applications/ArcMD.app`；如需安装请用户手动挂载 DMG。
+- 已创建每天 17:00 的自动提交并推送自动化（automationId `096f1a03-c1c5-4661-9a35-87e565addf18`）：构建通过才提交，普通 push 当前分支到 `origin`（`imeilige/ArcMD`），禁止 force。
 
 ## 版本号规则
 
@@ -114,7 +114,9 @@ README 徽章与 `docs/building.md`；`CHANGELOG.md` 最上方记录本地版本
 
 ## 下一步
 
+- 用户手动安装 1.7.0 后，在真实窗口确认左上角红绿灯/展开按钮与标签条对齐。
 - 在真实 15,791 篇文档库上复测新版内存与搜索卡顿。
+- 后续合并上游时继续删除桌宠相关文件与入口。
 - 不自动退出或替换正在运行的 ArcMD，先征得用户同意。
 
 ## 待验证
@@ -125,7 +127,8 @@ README 徽章与 `docs/building.md`；`CHANGELOG.md` 最上方记录本地版本
 
 ## 约束
 
-- 工作区有大量未提交改动，不要 reset/checkout，不要碰无关文件。
-- 不 commit；不自动退出或替换正在运行的 ArcMD。
+- 在构建/测试通过的连贯节点自动 commit；不要提交仍带冲突标记或无法编译的中间状态。
+- 每天 17:00 的自动化会把当前分支普通 push 到 `origin`；其他时候默认不 push、不改写历史、不覆盖用户提交。
+- 不自动退出或替换正在运行的 ArcMD。
 - 保持 `CGO_ENABLED=0`、Linux/Windows 交叉编译和领域包不依赖 UI 的约定。
 - 只为 macOS 删除 build tag 排除的 Linux/Windows 实现不会降低 macOS 内存，不要做无效删除。
