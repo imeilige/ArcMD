@@ -75,6 +75,23 @@ gofmt -l .                                           # 必须无输出
 
 改动完成前至少跑：`gofmt -l .`、`go vet ./...`、`go test ./...`、Linux/Windows 交叉编译。改了界面就跑 Snapshot 并看图。
 
+## 打包与产物路径（固定）
+
+- **唯一输出根目录是仓库根的 `dist/`**，对应 `mygo.json` 的 `"out": "dist"`；不要修改这个字段。
+- 打包命令固定为：
+
+  ```sh
+  CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build
+  ```
+
+  **禁止**追加 `-o` / `--o`，也禁止把输出目录改成 `dist/<版本号>`、`dist/<分支名>`、`dist/pr<N>`、`dist/<功能名>`。MyGo 会在输出根目录下自动建 `<goos>-<goarch>`；再传 `-o` 会多套一层目录，导致每次打包的 app/dmg 位置都不一样。
+- macOS Apple Silicon 产物必须固定在：
+  - `dist/darwin-arm64/ArcMD.app`
+  - `dist/darwin-arm64/arcmd-<version>-arm64.dmg`
+  - 需要校验文件时放 `dist/darwin-arm64/SHA256SUMS`。
+- 历史构建、分支试验或临时功能构建不要留在 `dist/`；需要保留时移到仓库外（例如 `~/Documents/ArcMD-builds/<版本或分支>/`），再用上面的固定命令重新生成当前产物。
+- 打包完成后先确认上述固定路径存在，再做 `codesign --verify --deep --strict`、读取 `Info.plist` 版本、计算 SHA-256 和挂载 DMG 检查内容；报告里只引用这些固定路径。
+
 ## MyGo 使用约定
 
 - **先查源码，不要凭印象写 API。** MyGo 更新很快，网上资料常常过时。以 module cache 中当前版本为准：

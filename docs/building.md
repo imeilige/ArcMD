@@ -18,6 +18,13 @@ and notarization. Add `-platform darwin/universal` for a package supporting
 both Apple Silicon and Intel Macs. Package metadata lives in `mygo.json`;
 keep its version in sync with `internal/app.Version`.
 
+The macOS output path is fixed: keep `"out": "dist"` in `mygo.json` and do
+not pass `-o` / `--o` to `mygo build`. MyGo appends `<goos>-<goarch>` itself;
+an extra `-o dist/<version>` or `-o dist/<branch>` creates a second nesting
+level and moves the app/DMG between builds. Archive old experiments outside
+the repository instead of adding version- or branch-named folders under
+`dist/`.
+
 This personal branch uses `1.x.y` for upstream `0.x.y` (for example,
 `0.6.1` upstream is `1.6.1` locally). Keep the minor and patch numbers
 aligned with upstream so the base release stays obvious; local-only

@@ -10,6 +10,7 @@
 - 已移除在线更新、自动更新设置与后台检查代码；新版本改为从 GitHub Releases 手动安装。
 - 保留本地标签页、内存/搜索优化、移动文档封面修复与左上角对齐修复：主窗口 `TrafficLightPosition.Y = 16`；Windows 客户端标题按钮在标签条存在时下移 40，与页面工具栏右侧按钮同一中线。
 - 新 DMG：`dist/darwin-arm64/arcmd-1.7.0-arm64.dmg`，SHA-256 `76665f8724e253c25cbd76477a3a7a902a00ed1620cd7a7d1d66a248504caf4e`；`codesign --verify --deep --strict` 通过，版本 `1.7.0`，DMG 内含 `ArcMD.app` 与指向 `/Applications` 的快捷方式。
+- 打包输出已固定为 `dist/darwin-arm64/`：`mygo.json` 保持 `"out": "dist"`，`mygo build` 禁止再传 `-o`；`dist/1.6.1`、`dist/pr14`、`dist/tab-batch` 等是按版本/分支遗留的历史目录，不要继续使用。
 - 验证通过：`gofmt -l .`、`go vet ./...`、`go test ./...`、Linux/Windows 交叉编译、`ARCMD_SNAPSHOT` 界面快照。
 - 未替换、未退出正在运行的 `/Applications/ArcMD.app`；如需安装请用户手动挂载 DMG。
 - 已创建每天 17:00 的自动提交并推送自动化（automationId `096f1a03-c1c5-4661-9a35-87e565addf18`）：构建通过才提交，普通 push 当前分支到 `origin`（`imeilige/ArcMD`），禁止 force。
