@@ -34,13 +34,16 @@ and MCP commands synchronize live over a loopback Bearer-token IPC endpoint
 `internal/app` follows MyGo's immediate mode: `App` is the state, and
 `App.View(c)` rebuilds the window from it every frame.
 
-On KDE Wayland with alpha compositing, the main and detached document
-windows request client decorations before mapping. ArcMD draws the
-rounded frame and places minimize, maximize, and close in the existing top
-chrome. The main window anchors the buttons outside animated panels so they
-stay accessible while the layout changes. Alt or F10 opens the native menu
-without a permanent menu row. Other sessions keep their existing window
-frame. Use a desktop capture to check the outer corners; in-app snapshots
+On Windows and on KDE Wayland with alpha compositing, the main and detached
+document windows place minimize, maximize, and close inside ArcMD's existing
+top chrome (`windowbuttons.go`). Windows keeps `TitleBarHidden` with
+`HideWindowButtons: true` (retaining native shadow, rounded corners, vibrancy,
+and top-edge resizing) and marks maximize with `ui.Element.MaximizeButton` for
+Windows 11 Snap Layouts; KDE Wayland requests frameless client decorations and
+draws the rounded frame. The main window anchors the buttons outside animated
+panels so they stay accessible while the layout changes. Alt or F10 opens the
+native menu without a permanent menu row. Other sessions keep their existing
+window frame. Use a desktop capture to check the outer corners; in-app snapshots
 cannot show the compositor's decorations.
 
 | File | Role |

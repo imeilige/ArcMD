@@ -343,3 +343,107 @@ func TestStoreExternalHistoryRoundTripAndLegacyDefault(t *testing.T) {
 		t.Fatalf("legacy load ExternalHistory = %+v, %v", legacy, err)
 	}
 }
+
+func TestCleanAssetsDirNameAndDocSubdirAssets(t *testing.T) {
+	cases := []struct {
+		in    string
+		want  string
+		valid bool
+	}{
+		{"", "", true},
+		{"  ", "", true},
+		{"assets", "", true},
+		{"  images  ", "images", true},
+		{"附件", "附件", true},
+		{"my_media-1", "my_media-1", true},
+		{".", "", false},
+		{"..", "", false},
+		{".hidden", "", false},
+		{"node_modules", "", false},
+		{"a/b", "", false},
+		{`a\b`, "", false},
+		{"a:b", "", false},
+		{"a*b", "", false},
+		{"a?b", "", false},
+		{`a"b`, "", false},
+		{"a<b", "", false},
+		{"a>b", "", false},
+		{"a|b", "", false},
+		{"foo.assets", "", false},
+		{"foo.ASSETS", "", false},
+	}
+	for _, c := range cases {
+		got, ok := CleanAssetsDirName(c.in)
+		if got != c.want || ok != c.valid {
+			t.Errorf("CleanAssetsDirName(%q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.valid)
+		}
+	}
+
+	var s Space
+	if s.AssetsName() != "assets" {
+		t.Fatalf("default AssetsName = %q, want assets", s.AssetsName())
+	}
+	if !s.SetAssetsDirName("images") || s.AssetsName() != "images" {
+		t.Fatalf("SetAssetsDirName(images) = %+v", s)
+	}
+	if s.SetAssetsDirName("bad/name") || s.AssetsName() != "images" {
+		t.Fatalf("invalid SetAssetsDirName mutated state: %+v", s)
+	}
+	if !s.SetAssetsDirName("assets") || s.AssetsDirName != "" || s.AssetsName() != "assets" {
+		t.Fatalf("SetAssetsDirName(assets) = %+v", s)
+	}
+
+	// Mutual exclusion rules.
+	s.SetDocSubdirAssets(true)
+	if !s.DocSubdirAssets || s.PerDocAssets {
+		t.Fatalf("SetDocSubdirAssets(true) = %+v", s)
+	}
+	s.SetPerDocAssets(true)
+	if !s.PerDocAssets || s.DocSubdirAssets || s.AttachmentsDir != "" {
+		t.Fatalf("SetPerDocAssets(true) did not clear DocSubdirAssets: %+v", s)
+	}
+	s.SetDocSubdirAssets(true)
+	if !s.SetAttachmentsDir("media") || !s.DocSubdirAssets || s.AttachmentsDir != "media" || s.PerDocAssets {
+		t.Fatalf("SetAttachmentsDir(media) should preserve DocSubdirAssets: %+v", s)
+	}
+	if !s.SetAttachmentsDir("") || s.DocSubdirAssets || s.AttachmentsDir != "" || s.PerDocAssets {
+		t.Fatalf("SetAttachmentsDir('') should reset all modes: %+v", s)
+	}
+
+	// Store round-trip and conflicting migration.
+	path := filepath.Join(t.TempDir(), "spaces.json")
+	store := NewStore(path)
+	st, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp := st.Add("Work", "/work")
+	sp.SetAttachmentsDir("media")
+	sp.SetDocSubdirAssets(true)
+	sp.SetAssetsDirName("images")
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Load()
+	if err != nil || got.Version != CurrentVersion {
+		t.Fatalf("reload failed: %+v, %v", got, err)
+	}
+	g := got.Spaces[0]
+	if g.AttachmentsDir != "media" || !g.DocSubdirAssets || g.AssetsDirName != "images" || g.PerDocAssets {
+		t.Fatalf("round trip mismatch: %+v", g)
+	}
+
+	// Conflicting JSON: perDocAssets + docSubdirAssets + invalid assetsDirName.
+	raw := `{"version":14,"spaces":[{"id":"a","name":"A","root":"/a","perDocAssets":true,"docSubdirAssets":true,"assetsDirName":"../bad"}]}`
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sanitized, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sa := sanitized.Spaces[0]
+	if !sa.PerDocAssets || sa.DocSubdirAssets || sa.AssetsDirName != "" {
+		t.Fatalf("conflicting fields survived migrate: %+v", sa)
+	}
+}

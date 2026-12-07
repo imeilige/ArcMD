@@ -274,6 +274,7 @@ func (a *App) actions() []action {
 		cmd(i18n.T("新建文档"), a.keyLabel("new-doc"), func() { a.newDoc(dir) })
 		cmd(i18n.T("新建白板"), a.keyLabel("new-board"), func() { a.newWhiteboard(dir) })
 		cmd(i18n.T("新建数据库"), a.keyLabel("new-database"), func() { a.newDatabase(dir) })
+		cmd(i18n.T("从网页链接导入…"), "", func() { a.openWebClipModal(dir, "") })
 		cmd(i18n.T("导入文件夹…"), "", a.pickAndImportFolder)
 		cmd(i18n.T("从 CSV 导入数据库…"), "", func() { a.pickAndImportCSV(nil) })
 		cmd(i18n.T("从 Notion 导出导入 (ZIP)…"), "", a.pickAndImportNotionZIP)
@@ -303,8 +304,10 @@ func (a *App) actions() []action {
 				cmd(i18n.T("将版本历史移至 ArcMD 数据目录"), "", func() { a.setSpaceExternalHistory(active, true) })
 			}
 			cmd(i18n.T("选择附件目录…"), "", func() { a.chooseAttachmentsFolder(active) })
+			cmd(i18n.T("使用文档旁的 assets/文档名 附件目录"), "", func() { a.setBesideDocSubdirAssets(active) })
 			cmd(i18n.T("使用文档同名的 .assets 附件目录"), "", func() { a.setPerDocAssets(active, true) })
 			cmd(i18n.T("恢复默认附件目录"), "", func() { a.setAttachmentsFolder(active, "") })
+			cmd(i18n.T("自定义默认附件目录名…"), "", func() { a.openAssetsDirNameModal(active) })
 			cmd(i18n.T("清理未引用附件…"), "", func() { a.openAttachmentCleanup(active) })
 		}
 	}
@@ -421,6 +424,17 @@ func (a *App) actions() []action {
 		minimap = i18n.T("隐藏文档小地图")
 	}
 	cmd(minimap, a.keyLabel("minimap"), a.toggleMinimap)
+	petCmd := i18n.T("隐藏小海狸伙伴")
+	if a.prefs.PetHidden {
+		petCmd = i18n.T("显示小海狸伙伴")
+	}
+	cmd(petCmd, "", a.togglePet)
+	if a.petEnabled() {
+		cmd(i18n.T("摸摸小海狸"), "", a.petPokeNow)
+		if a.prefs != nil && a.prefs.PetCustomPos {
+			cmd(i18n.T("重置小海狸位置"), "", a.resetPetPosition)
+		}
+	}
 	space := i18n.T("开启中英文自动加空格")
 	if a.prefs.AutoSpace {
 		space = i18n.T("关闭中英文自动加空格")

@@ -48,16 +48,14 @@ type mermaidViewer struct {
 	diag       mermaid.Diagram
 }
 
-// watchMermaid tracks the Mermaid block currently under the caret so it opens
-// its live-preview editor card while focused.
-func (e *Editor) watchMermaid() {
-	e.mermaidEditing = ""
-	if !e.focused || e.printing || e.ReadOnly {
-		return
+// watchMermaid keeps the live editor open while editing its source.
+func (e *Editor) watchMermaid() { e.mermaidEditing = e.activeMermaid() }
+
+func (e *Editor) activeMermaid() string {
+	if b := e.activeSourceBlock(e.mermaidEditing); isMermaidBlock(b) {
+		return b.ID
 	}
-	if leaf := e.Engine.LeafAt(e.Caret); isMermaidBlock(leaf.Block) && e.Anchor >= leaf.Start && e.Anchor <= leaf.End {
-		e.mermaidEditing = leaf.Block.ID
-	}
+	return ""
 }
 
 // exitMermaid exits an open Mermaid block on Tab into the block below, or adds

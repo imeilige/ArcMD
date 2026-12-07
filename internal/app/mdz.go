@@ -614,6 +614,7 @@ func (a *App) mdzEditorOptions(c *ui.Context, width float32, focus, showRail boo
 	opts.CropImage = nil
 	opts.PickCover = nil
 	opts.Footer = nil
+	opts.ShowWordBadge = false
 	opts.Bookmarks = nil
 	opts.ToggleBookmark = nil
 	opts.LabelBookmark = nil
@@ -1426,15 +1427,8 @@ func (a *App) unpackMDZAsDocument(d *document) {
 }
 
 func writeUnpackedAsset(sp *space.Space, docDir, docRel, origName string, data []byte) (string, error) {
-	writeDir := path.Join(docDir, assetsDir)
-	urlDir := assetsDir
-	folderMode := false
-	if folder := attachmentFolder(sp); folder != "" {
-		writeDir, urlDir, folderMode = folder, folder, true
-	} else if perDocAssets(sp) && docRel != "" {
-		docAssets := vault.DocAssetsDirName(docRel)
-		writeDir, urlDir = path.Join(docDir, docAssets), docAssets
-	}
+	dest := resolveDocAssetDest(sp, docDir, docRel)
+	writeDir, urlDir, folderMode := dest.writeDir, dest.urlDir, dest.folderMode
 	base := assetName(origName)
 	ext := vault.FileExt(base)
 	stem := strings.TrimSuffix(base, ext)

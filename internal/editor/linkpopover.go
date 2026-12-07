@@ -299,6 +299,8 @@ func (e *Editor) linkPopover(c *ui.Context, surface ui.Element) {
 			apply := labelSubmitted || address.Submitted()
 			ui.Row(c).Gap(6).Children(func() {
 				if ui.Button(c, i18n.T("打开链接")).Disabled(!safeLinkURL(e.linkURL)).Clicked() && e.openLink != nil {
+					// Where the link leads must not stay covered by the popover.
+					e.linkOpen = false
 					e.openLink(strings.TrimSpace(e.linkURL))
 				}
 				if ui.Button(c, i18n.T("移除链接")).Clicked() {

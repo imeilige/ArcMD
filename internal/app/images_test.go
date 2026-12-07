@@ -135,6 +135,7 @@ func TestImageComponentSnapshot(t *testing.T) {
 	for _, mode := range []string{"light", "dark", "narrow", "preview"} {
 		t.Run(mode, func(t *testing.T) {
 			a, tt, file, _ := parentImagesApp(t)
+			a.pasteNow = func() time.Time { return time.Date(2026, 12, 6, 19, 25, 3, 0, time.Local) }
 			root := filepath.Dir(file)
 			if err := vault.Write(root, "assets/app-window.png", "broken picture"); err != nil {
 				t.Fatal(err)
@@ -160,7 +161,7 @@ func TestImageComponentSnapshot(t *testing.T) {
 			tt.Advance(time.Second)
 			tt.ClickAt(50, 700)
 			if mode == "preview" {
-				if err := tt.Click("查看图片：粘贴的图片.png"); err != nil {
+				if err := tt.Click("查看图片：20261206-192503.png"); err != nil {
 					t.Fatal(err)
 				}
 				tt.Key(0, ui.KeyEnter)

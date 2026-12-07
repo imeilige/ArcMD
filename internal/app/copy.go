@@ -421,7 +421,8 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 		}
 		coverURLs := map[string]string{}
 		srcDocAssets := vault.DocAssetsDirName(d.rel)
-		usesPerDocAssets := perDocAssets(dst)
+		srcAssetsName := attachmentAssetsName(src)
+		usesPerDocAssets := perDocAssets(dst) || besideDocSubdirAssets(dst) || docSubdirAssets(dst)
 		if !usesPerDocAssets {
 			for old := range d.urls {
 				if _, _, section := wiki.ParseSectionRef(old); section {
@@ -429,7 +430,7 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 				}
 				oldBase, _, _ := strings.Cut(old, "#")
 				cleanRel := path.Clean(strings.ReplaceAll(unescapeImagePath(oldBase), `\`, "/"))
-				if firstPathSegEqualFold(cleanRel, srcDocAssets) {
+				if firstPathSegEqualFold(cleanRel, srcDocAssets) || hasSubdirAssetsPrefix(cleanRel, srcAssetsName, d.rel) {
 					usesPerDocAssets = true
 					break
 				}
@@ -447,7 +448,7 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 				oldBase, oldFrag, hasFrag := strings.Cut(old, "#")
 				if vault.IsWhiteboard(oldBase) || vault.IsPDF(oldBase) || vault.IsBook(oldBase) {
 					clean := strings.TrimPrefix(path.Clean(unescapeImagePath(oldBase)), "/")
-					if !underAssetsOrAttachmentFolder(clean, attachmentFolder(src)) {
+					if !underAssetsOrAttachmentFolder(clean, attachmentFolder(src), srcAssetsName) {
 						continue
 					}
 				}
@@ -470,66 +471,21 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 				}
 				var newURL, coverURL string
 				switch {
-				case src.ID == dst.ID && inFolder:
+				case src.ID == dst.ID && inFolder && !docSubdirAssets(dst):
 					// An attachment in the space's shared attachment folder stays
 					// put; only the copied document's relative URL updates.
 					newURL = docRelativeURL(targetDir, asset)
 					coverURL = escapeImagePath(asset)
 				default:
-					folderMode := attachmentFolder(dst) != ""
-					destDir, useFolder := targetDir, false
-					destAssetsName := assetsDir
-					orig := oldBase
-					rebasedOrig := false
-					cleanRel := path.Clean(strings.ReplaceAll(unescapeImagePath(oldBase), `\`, "/"))
-					fromDocAssets := firstPathSegEqualFold(cleanRel, srcDocAssets)
-					if folderMode {
-						destDir, useFolder = attachmentFolder(dst), true
-						clean := cleanRel
-						for strings.HasPrefix(clean, "../") {
-							clean = strings.TrimPrefix(clean, "../")
-						}
-						orig = clean
-						switch {
-						case attachmentFolder(src) != "" && attachmentFolder(src) != "." && strings.HasPrefix(asset, attachmentFolder(src)+"/"):
-							orig = strings.TrimPrefix(asset, attachmentFolder(src)+"/")
-						default:
-							if rest, stripped := stripLeadingAssetsSegment(clean); stripped {
-								orig = rest
-							}
-						}
-					} else if perDocAssets(dst) || fromDocAssets {
-						destAssetsName = vault.DocAssetsDirName(target)
-						rest := path.Base(cleanRel)
-						if r, stripped := stripLeadingAssetsSegment(cleanRel); stripped {
-							rest = r
-						}
-						orig = path.Join(destAssetsName, rest)
-						rebasedOrig = true
-					}
-					fileRel, made, firstUsed, copyErr := publishCopyIn(dst.Root, destDir, orig, destAssetsName, data, useFolder)
+					var made string
+					var copyErr error
+					_, made, newURL, coverURL, copyErr = copyDocAssetForRelocate(src, dst, d.rel, targetDir, target, oldBase, asset, data)
 					if copyErr != nil {
 						return "", copyErr
 					}
 					if made != "" {
 						created = append(created, made)
 						a.markSelfWrite(made)
-					}
-					switch {
-					case useFolder:
-						newURL = docRelativeURL(targetDir, fileRel)
-						coverURL = escapeImagePath(fileRel)
-					case firstUsed:
-						if !rebasedOrig {
-							newURL = oldBase
-							coverURL = oldBase
-						} else {
-							newURL = escapeImagePath(orig)
-							coverURL = newURL
-						}
-					default:
-						newURL = escapeImagePath(path.Join(destAssetsName, path.Base(fileRel)))
-						coverURL = newURL
 					}
 				}
 				if hasFrag {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 // imageKey is a picture resolution's cache key: the document showing it and
@@ -60,12 +62,202 @@ func perDocAssets(sp *space.Space) bool {
 	return sp != nil && !sp.IsExternal() && sp.AttachmentsDir == "" && sp.PerDocAssets
 }
 
-func attachmentModeLabel(sp *space.Space) string {
+// attachmentAssetsName returns the space's beside-document attachment
+// folder name ("assets" when not customized).
+func attachmentAssetsName(sp *space.Space) string {
+	if sp == nil || sp.IsExternal() {
+		return assetsDir
+	}
+	return sp.AssetsName()
+}
+
+// docSubdirAssets reports whether sp organizes attachments into per-document
+// subdirectories (either beside-doc <assets>/<doc>/ or <folder>/<docSubdir>/).
+func docSubdirAssets(sp *space.Space) bool {
+	return sp != nil && !sp.IsExternal() && !perDocAssets(sp) && sp.DocSubdirAssets
+}
+
+// besideDocSubdirAssets reports whether sp places attachments into
+// <docDir>/<assetsName>/<doc>/ beside each document.
+func besideDocSubdirAssets(sp *space.Space) bool {
+	return sp != nil && !sp.IsExternal() && sp.AttachmentsDir == "" && !sp.PerDocAssets && sp.DocSubdirAssets
+}
+
+type docAssetDest struct {
+	writeDir   string
+	urlDir     string
+	folderMode bool
+}
+
+// resolveDocAssetDest returns the space-relative writeDir, urlDir, and whether
+// URLs should be computed relative to docDir for docRel in sp.
+func resolveDocAssetDest(sp *space.Space, docDir, docRel string, existingURLs ...string) docAssetDest {
+	if docDir == "." {
+		docDir = ""
+	}
+	if sp == nil || sp.IsExternal() {
+		return docAssetDest{
+			writeDir: path.Join(docDir, assetsDir),
+			urlDir:   assetsDir,
+		}
+	}
 	if folder := attachmentFolder(sp); folder != "" {
+		writeDir := folder
+		if sp.DocSubdirAssets && docRel != "" {
+			if sub := spaceDocSubdirName(sp.Root, folder, docRel, existingURLs...); sub != "" {
+				writeDir = path.Join(folder, sub)
+			}
+		}
+		return docAssetDest{
+			writeDir:   writeDir,
+			urlDir:     writeDir,
+			folderMode: true,
+		}
+	}
+	if perDocAssets(sp) && docRel != "" {
+		docAssets := vault.DocAssetsDirName(docRel)
+		return docAssetDest{
+			writeDir: path.Join(docDir, docAssets),
+			urlDir:   docAssets,
+		}
+	}
+	aname := attachmentAssetsName(sp)
+	if sp.DocSubdirAssets && docRel != "" {
+		subRel := vault.DocSubdirAssetsDirName(docRel, aname)
+		return docAssetDest{
+			writeDir: path.Join(docDir, subRel),
+			urlDir:   subRel,
+		}
+	}
+	return docAssetDest{
+		writeDir: path.Join(docDir, aname),
+		urlDir:   aname,
+	}
+}
+
+// spaceDocSubdirName picks the subdirectory name under a space-level attachment
+// folder for docRel, reusing any existing subdir referenced by existingURLs and
+// disambiguating cross-folder stem collisions with parent folder prefixes.
+func spaceDocSubdirName(root, folder, docRel string, existingURLs ...string) string {
+	cleanDoc := path.Clean(filepath.ToSlash(docRel))
+	stem := vault.DocAssetSubdirName(cleanDoc)
+	if stem == "" {
+		return ""
+	}
+	docDir := path.Dir(cleanDoc)
+	if docDir == "." {
+		docDir = ""
+	}
+	folderPrefix := ""
+	if folder != "." {
+		folderPrefix = folder + "/"
+	}
+	for _, raw := range existingURLs {
+		base, _, _ := strings.Cut(raw, "#")
+		decoded := strings.ReplaceAll(unescapeImagePath(base), `\`, "/")
+		if decoded == "" || isRemoteImageURL(decoded) || strings.HasPrefix(strings.ToLower(decoded), "data:") ||
+			path.IsAbs(decoded) || strings.ContainsAny(decoded, `:`+"\x00") {
+			continue
+		}
+		candRel := path.Clean(path.Join(docDir, decoded))
+		if candRel == "." || candRel == ".." || strings.HasPrefix(candRel, "../") {
+			continue
+		}
+		var rest string
+		if folder == "." {
+			rest = candRel
+		} else if strings.HasPrefix(candRel, folderPrefix) {
+			rest = strings.TrimPrefix(candRel, folderPrefix)
+		} else {
+			continue
+		}
+		seg, tail, ok := strings.Cut(rest, "/")
+		if !ok || seg == "" || tail == "" {
+			continue
+		}
+		if _, ok := existingFile(root, candRel); ok {
+			return seg
+		}
+	}
+
+	docs, _ := vault.List(root)
+	hasConflict := false
+	otherDocs := make([]string, 0, len(docs))
+	for _, d := range docs {
+		p := path.Clean(filepath.ToSlash(d.Path))
+		if p == cleanDoc {
+			continue
+		}
+		if folder != "." && strings.HasPrefix(p, folderPrefix) {
+			continue
+		}
+		otherDocs = append(otherDocs, p)
+		if strings.EqualFold(vault.DocAssetSubdirName(p), stem) {
+			hasConflict = true
+		}
+	}
+	baseCand := stem
+	if hasConflict && docDir != "" {
+		baseCand = strings.ReplaceAll(docDir, "/", "-") + "-" + stem
+	}
+	isTaken := func(cand string) bool {
+		if cand == "" || cand == "." || cand == ".." {
+			return true
+		}
+		for _, other := range otherDocs {
+			oStem := vault.DocAssetSubdirName(other)
+			if strings.EqualFold(oStem, cand) {
+				oDir := path.Dir(other)
+				if oDir == "." {
+					oDir = ""
+				}
+				// Another doc without prefix or same prefix would naturally claim cand.
+				if oDir == "" || strings.EqualFold(strings.ReplaceAll(oDir, "/", "-")+"-"+oStem, cand) {
+					return true
+				}
+			} else {
+				oDir := path.Dir(other)
+				if oDir != "." && oDir != "" && strings.EqualFold(strings.ReplaceAll(oDir, "/", "-")+"-"+oStem, cand) {
+					return true
+				}
+			}
+		}
+		if full, err := vault.Resolve(root, path.Join(folder, cand)); err == nil {
+			if fi, stErr := os.Stat(full); stErr == nil && fi.IsDir() {
+				if entries, rErr := os.ReadDir(full); rErr == nil && len(entries) > 0 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for i := 1; ; i++ {
+		cand := baseCand
+		if i > 1 {
+			cand = fmt.Sprintf("%s-%d", baseCand, i)
+		}
+		if !isTaken(cand) {
+			return cand
+		}
+	}
+}
+
+func attachmentModeLabel(sp *space.Space) string {
+	aname := attachmentAssetsName(sp)
+	if folder := attachmentFolder(sp); folder != "" {
+		if sp != nil && sp.DocSubdirAssets {
+			return fmt.Sprintf(i18n.T("%s/文档名"), folder)
+		}
 		return folder
 	}
 	if perDocAssets(sp) {
 		return i18n.T("文档同名的 .assets")
+	}
+	if besideDocSubdirAssets(sp) {
+		return fmt.Sprintf(i18n.T("%s/文档名"), aname)
+	}
+	if aname != assetsDir {
+		return fmt.Sprintf(i18n.T("文档旁的 %s"), aname)
 	}
 	return i18n.T("文档旁的 assets")
 }
@@ -183,6 +375,16 @@ func (a *App) chooseAttachmentsFolder(sp *space.Space) {
 // goes back to an assets folder beside each document. Documents already
 // pointing where the folder moved to are relinked, then spaces.json keeps
 // the choice.
+func (a *App) finishAttachmentModeChange(sp *space.Space) {
+	a.saveState()
+	a.invalidateResolvedImages()
+	delete(a.attachmentRelinks, sp.ID)
+	delete(a.pageTrees, sp.ID)
+	if sp == a.state.ActiveSpace() {
+		a.refreshTree()
+	}
+}
+
 func (a *App) setAttachmentsFolder(sp *space.Space, dir string) {
 	if sp == nil || sp.IsExternal() {
 		return
@@ -207,13 +409,7 @@ func (a *App) setAttachmentsFolder(sp *space.Space, dir string) {
 		a.notify("附件目录必须在空间文件夹内。")
 		return
 	}
-	a.saveState()
-	a.invalidateResolvedImages()
-	delete(a.attachmentRelinks, sp.ID)
-	delete(a.pageTrees, sp.ID)
-	if sp == a.state.ActiveSpace() {
-		a.refreshTree()
-	}
+	a.finishAttachmentModeChange(sp)
 	a.notify("附件目录已设为「%s」。", attachmentModeLabel(sp))
 }
 
@@ -222,14 +418,105 @@ func (a *App) setPerDocAssets(sp *space.Space, on bool) {
 		return
 	}
 	sp.SetPerDocAssets(on)
-	a.saveState()
-	a.invalidateResolvedImages()
-	delete(a.attachmentRelinks, sp.ID)
-	delete(a.pageTrees, sp.ID)
-	if sp == a.state.ActiveSpace() {
-		a.refreshTree()
-	}
+	a.finishAttachmentModeChange(sp)
 	a.notify("附件目录已设为「%s」。", attachmentModeLabel(sp))
+}
+
+func (a *App) setBesideDocSubdirAssets(sp *space.Space) {
+	if sp == nil || sp.IsExternal() {
+		return
+	}
+	sp.SetAttachmentsDir("")
+	sp.SetPerDocAssets(false)
+	sp.SetDocSubdirAssets(true)
+	a.finishAttachmentModeChange(sp)
+	a.notify("附件目录已设为「%s」。", attachmentModeLabel(sp))
+}
+
+func (a *App) setDocSubdirAssets(sp *space.Space, on bool) {
+	if sp == nil || sp.IsExternal() {
+		return
+	}
+	sp.SetDocSubdirAssets(on)
+	a.finishAttachmentModeChange(sp)
+	a.notify("附件目录已设为「%s」。", attachmentModeLabel(sp))
+}
+
+func (a *App) setAssetsDirName(sp *space.Space, name string) bool {
+	if sp == nil || sp.IsExternal() {
+		return false
+	}
+	if !sp.SetAssetsDirName(name) {
+		return false
+	}
+	a.finishAttachmentModeChange(sp)
+	a.notify("默认附件目录名已设为「%s」。", sp.AssetsName())
+	return true
+}
+
+type assetsDirNameModal struct {
+	open    bool
+	spaceID string
+	name    string
+}
+
+func (a *App) openAssetsDirNameModal(sp *space.Space) {
+	if sp == nil || sp.IsExternal() {
+		return
+	}
+	a.assetsNameModal = assetsDirNameModal{
+		open:    true,
+		spaceID: sp.ID,
+		name:    sp.AssetsDirName,
+	}
+}
+
+func (a *App) assetsDirNameView(c *ui.Context) {
+	m := &a.assetsNameModal
+	if !m.open {
+		return
+	}
+	sp := a.state.Get(m.spaceID)
+	if sp == nil || sp.IsExternal() {
+		m.open = false
+		return
+	}
+	a.spaceModal(c, "assets-dir-name", &m.open, func(t *ui.Theme) {
+		ui.Column(c.Key("assets-dir-name-body")).Width(380).Gap(12).Children(func() {
+			ui.Text(c, i18n.T("自定义默认附件目录名")).FontSize(16).FontWeight(600)
+			ui.Text(c, fmt.Sprintf(i18n.T("修改「%s」在文档旁使用的默认附件目录名称（留空为 assets）。现有目录中的附件不会自动迁移。"), sp.Name)).
+				FontSize(12).TextColor(t.TextMuted)
+			in := a.textInput(c.Key("assets-dir-name-input"), &m.name).AutoFocus().Placeholder(assetsDir).Label(i18n.T("默认目录名"))
+			_, valid := space.CleanAssetsDirName(m.name)
+			if !valid {
+				ui.Text(c, i18n.T("目录名不能为空白符号或包含路径分隔符、特殊字符，也不能使用隐藏名、node_modules 或以 .assets 结尾。")).
+					FontSize(12).TextColor(t.Warning)
+			}
+			submit := func() {
+				if valid && a.setAssetsDirName(sp, m.name) {
+					m.open = false
+				}
+			}
+			if in.Submitted() {
+				submit()
+			}
+			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+				if a.button(c, "assets-dir-name-reset", i18n.T("恢复默认"), sbtnGhost, false).Clicked() {
+					m.name = ""
+					if a.setAssetsDirName(sp, "") {
+						m.open = false
+					}
+				}
+				ui.Spacer(c).Grow(1)
+				if a.button(c, "assets-dir-name-cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
+					m.open = false
+				}
+				if a.button(c, "assets-dir-name-ok", i18n.T("确定"), sbtnPrimary, !valid).Clicked() {
+					submit()
+				}
+			})
+		})
+	})
 }
 
 // attachmentMatches lists where url may live under the space's attachment
@@ -274,7 +561,7 @@ func attachmentMatches(sp *space.Space, root, docRel, url string) []string {
 		add(path.Join(folder, strings.TrimPrefix(clean, folder+"/")))
 	}
 	add(path.Join(folder, base))
-	if seg, rest, ok := strings.Cut(clean, "/"); ok && vault.IsAssetsDirName(seg) {
+	if seg, rest, ok := strings.Cut(clean, "/"); ok && vault.IsAssetsDirNameWith(seg, attachmentAssetsName(sp)) {
 		add(path.Join(folder, rest))
 	}
 	if len(matches) > 0 {
@@ -534,7 +821,14 @@ func (a *App) relinkAttachments(sp *space.Space, moves map[string]string) {
 	}
 	job.running = true
 	// Workers own immutable inputs and never access live application state.
-	snapshot := space.Space{ID: sp.ID, Root: sp.Root, AttachmentsDir: sp.AttachmentsDir}
+	snapshot := space.Space{
+		ID:              sp.ID,
+		Root:            sp.Root,
+		AttachmentsDir:  sp.AttachmentsDir,
+		PerDocAssets:    sp.PerDocAssets,
+		DocSubdirAssets: sp.DocSubdirAssets,
+		AssetsDirName:   sp.AssetsDirName,
+	}
 	moves = maps.Clone(job.moves)
 	post := a.runAsync
 	if post == nil && a.win != nil {
@@ -743,7 +1037,7 @@ func (a *App) attachmentsTouched(sp *space.Space, events []mygo.FileEvent) bool 
 		if under(e.Path) || under(e.OldPath) {
 			return true
 		}
-		if e.Op == mygo.FileRename && vault.IsAssetsDirName(path.Base(e.OldPath)) {
+		if e.Op == mygo.FileRename && vault.IsAssetsDirNameWith(path.Base(e.OldPath), attachmentAssetsName(sp)) {
 			return true
 		}
 	}

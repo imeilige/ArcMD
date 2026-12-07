@@ -101,10 +101,12 @@ func exportSourceDoc(d *document) (root, dir string, source *document, err error
 		dir = ""
 	}
 	spCopy := &space.Space{
-		ID:             d.space.ID,
-		Root:           root,
-		AttachmentsDir: d.space.AttachmentsDir,
-		PerDocAssets:   d.space.PerDocAssets,
+		ID:              d.space.ID,
+		Root:            root,
+		AttachmentsDir:  d.space.AttachmentsDir,
+		PerDocAssets:    d.space.PerDocAssets,
+		DocSubdirAssets: d.space.DocSubdirAssets,
+		AssetsDirName:   d.space.AssetsDirName,
 	}
 	relCopy := nameOnDisk
 	if d.space.IsExternal() {

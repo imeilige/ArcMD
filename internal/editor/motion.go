@@ -543,10 +543,7 @@ func (e *Editor) syncCodeCardHoverTargets() {
 		if d.kind != "code" || d.id == "" {
 			return
 		}
-		targetHover := float32(0)
-		if e.hovered(d.rect, 0) || (e.langOpen && e.langID == d.id) {
-			targetHover = 1
-		}
+		targetHover := e.codeCardHoverTarget(*d)
 		if cm, ok := m.codeCards[d.id]; ok {
 			if math.Abs(float64(targetHover-cm.hover)) >= 0.01 {
 				m.moving = true
@@ -573,10 +570,7 @@ func (e *Editor) recordCodeCards(snap bool, decay, openAlpha, hoverAlpha float32
 		if d.codeFolded {
 			targetOpen = 0
 		}
-		targetHover := float32(0)
-		if e.hovered(d.rect, 0) || (e.langOpen && e.langID == d.id) {
-			targetHover = 1
-		}
+		targetHover := e.codeCardHoverTarget(*d)
 		cur, ok := m.codeCards[d.id]
 		if snap || !ok {
 			m.codeCards[d.id] = codeCardMotion{

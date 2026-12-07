@@ -1324,7 +1324,7 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 }
 
 // copyBlockContent puts block id on the clipboard with ArcMD's structured
-// fragment, as the block menu's copy does.
+// fragment without changing the user's selection.
 func (e *Editor) copyBlockContent(id string) {
 	start, end := -1, -1
 	for _, leaf := range e.Doc.Leaves() {
@@ -1338,9 +1338,12 @@ func (e *Editor) copyBlockContent(id string) {
 	if start < 0 || e.services == (ui.Services{}) {
 		return
 	}
+	anchor, caret := e.Positions()
+	explicit := e.Explicit
 	e.SetSelection(start, end)
 	e.copySelection(e.services.WriteClipboard)
-	e.SetSelection(start, start)
+	e.SetSelection(anchor, caret)
+	e.Explicit = explicit
 }
 
 // copyQuoteContent puts the text of quote block id on the clipboard without

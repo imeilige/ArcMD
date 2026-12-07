@@ -220,7 +220,9 @@ var namedHighlights = map[string]string{
 	"gray": "light-gray", "grey": "light-gray", "lightgray": "light-gray", "lightgrey": "light-gray",
 }
 
-func matchTextColorCSS(val string) string {
+// Explicit Markdown colors allow lighter grays without changing
+// the default-ink filtering used for imported rich text.
+func matchTextColorCSS(val string, allowLightGray bool) string {
 	v := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(val, "!important")))
 	if name := namedTextColors[v]; name != "" {
 		return name
@@ -240,7 +242,11 @@ func matchTextColorCSS(val string) string {
 		return ""
 	}
 	if hi-lo < 20 {
-		if hi >= 90 && hi <= 200 {
+		grayCap := uint8(200)
+		if allowLightGray {
+			grayCap = 235
+		}
+		if hi >= 90 && hi <= grayCap {
 			return "gray"
 		}
 		return ""
@@ -292,12 +298,12 @@ func nearestPaletteColor(r, g, b uint8, palette map[string]string, order []strin
 
 // applyNodeRichStyle enriches style from an HTML element's tag, data-*
 // attributes and inline CSS.
-func applyNodeRichStyle(n *xhtml.Node, style document.Style) document.Style {
+func applyNodeRichStyle(n *xhtml.Node, style document.Style, allowLightGray bool) document.Style {
 	if n.DataAtom == atom.Mark {
 		style.Highlight = "light-yellow"
 	}
 	if n.DataAtom == atom.Font && style.Color == "" {
-		if c := matchTextColorCSS(attr(n, "color")); c != "" {
+		if c := matchTextColorCSS(attr(n, "color"), allowLightGray); c != "" {
 			style.Color = c
 		}
 	}
@@ -320,7 +326,7 @@ func applyNodeRichStyle(n *xhtml.Node, style document.Style) document.Style {
 	}
 	props := parseCSSProps(attr(n, "style"))
 	if style.Color == "" {
-		if c := matchTextColorCSS(props["color"]); c != "" {
+		if c := matchTextColorCSS(props["color"], allowLightGray); c != "" {
 			style.Color = c
 		}
 	}
@@ -589,7 +595,7 @@ func parseInlineHTMLNodeSlice(nodes []*xhtml.Node, base document.Style, softBrea
 				comments = append(comments, document.InlineComment{Offset: u16Len, Text: raw})
 			}
 		case xhtml.ElementNode:
-			next := applyNodeRichStyle(c, styled(c, style))
+			next := applyNodeRichStyle(c, styled(c, style), true)
 			next = applyElementTagStyle(c, next)
 			switch c.DataAtom {
 			case atom.Br:
@@ -818,7 +824,7 @@ func applyInlineHTMLToken(raw string, stack *[]htmlStyleFrame, style *document.S
 			atom.Small, atom.Abbr, atom.Q:
 			if tt == xhtml.StartTagToken {
 				*stack = append(*stack, htmlStyleFrame{tag: name, style: *style})
-				next := applyNodeRichStyle(node, styled(node, *style))
+				next := applyNodeRichStyle(node, styled(node, *style), true)
 				next = applyElementTagStyle(node, next)
 				*style = next
 				if tok.DataAtom == atom.Q {

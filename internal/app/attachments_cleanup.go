@@ -84,6 +84,10 @@ func (a *App) cachedLocalImageRefCount(sp *space.Space, targetEval string) int {
 // every resident document (plus optional undo/redo stacks), every markdown/arcmd
 // /database file on disk, and space templates. Keys are canonicalPath(full).
 func (a *App) collectSpaceAttachmentRefs(sp *space.Space, includeUndo bool) map[string]int {
+	return a.collectSpaceAttachmentRefsExcept(sp, includeUndo, "")
+}
+
+func (a *App) collectSpaceAttachmentRefsExcept(sp *space.Space, includeUndo bool, excludeRel string) map[string]int {
 	counts := map[string]int{}
 	if sp == nil || sp.IsExternal() {
 		return counts
@@ -179,7 +183,7 @@ func (a *App) collectSpaceAttachmentRefs(sp *space.Space, includeUndo bool) map[
 
 	resident := map[string]bool{}
 	for _, d := range a.residentDocuments() {
-		if d.space != sp || d.loadErr != nil {
+		if d.space != sp || d.loadErr != nil || (excludeRel != "" && d.rel == excludeRel) {
 			continue
 		}
 		resident[d.rel] = true
@@ -229,7 +233,7 @@ func (a *App) collectSpaceAttachmentRefs(sp *space.Space, includeUndo bool) map[
 	docs, err := vault.List(sp.Root)
 	if err == nil {
 		for _, entry := range docs {
-			if resident[entry.Path] || vault.IsWhiteboard(entry.Path) || vault.IsPDF(entry.Path) || vault.IsBook(entry.Path) || vault.IsMDZ(entry.Path) {
+			if (excludeRel != "" && entry.Path == excludeRel) || resident[entry.Path] || vault.IsWhiteboard(entry.Path) || vault.IsPDF(entry.Path) || vault.IsBook(entry.Path) || vault.IsMDZ(entry.Path) {
 				continue
 			}
 			if vault.IsDatabase(entry.Path) {
@@ -252,6 +256,9 @@ func (a *App) collectSpaceAttachmentRefs(sp *space.Space, includeUndo bool) map[
 
 	if tpls, terr := templates.List(sp.Root); terr == nil {
 		for _, tpl := range tpls {
+			if excludeRel != "" && tpl.Path == excludeRel {
+				continue
+			}
 			text, rerr := vault.Read(sp.Root, tpl.Path)
 			if rerr != nil {
 				continue
@@ -302,12 +309,13 @@ func isAttachmentCandidatePath(sp *space.Space, relSlash string) bool {
 	if vault.IsDocument(relSlash) {
 		return false
 	}
+	aname := attachmentAssetsName(sp)
 	parts := strings.Split(relSlash, "/")
 	for _, seg := range parts[:max(0, len(parts)-1)] {
 		if strings.HasPrefix(seg, ".") || seg == "node_modules" {
 			return false
 		}
-		if vault.IsAssetsDirName(seg) {
+		if vault.IsAssetsDirNameWith(seg, aname) {
 			return true
 		}
 	}
@@ -401,6 +409,39 @@ func formatAttachmentBytes(n int64) string {
 	}
 }
 
+func addCleanableAttachmentAncestors(sp *space.Space, fileRel string, out map[string]bool) {
+	if sp == nil || sp.IsExternal() {
+		return
+	}
+	aname := attachmentAssetsName(sp)
+	folder := attachmentFolder(sp)
+	cur := filepath.ToSlash(fileRel)
+	for {
+		i := strings.LastIndexByte(cur, '/')
+		if i <= 0 {
+			break
+		}
+		cur = cur[:i]
+		if cur == "." || cur == ".." {
+			break
+		}
+		cleanable := false
+		for _, seg := range strings.Split(cur, "/") {
+			if vault.IsAssetsDirNameWith(seg, aname) {
+				cleanable = true
+				break
+			}
+		}
+		if !cleanable && folder != "" && folder != "." && strings.HasPrefix(cur, folder+"/") {
+			cleanable = true
+		}
+		if !cleanable {
+			break
+		}
+		out[cur] = true
+	}
+}
+
 func (a *App) runAttachmentCleanup() {
 	m := &a.cleanupModal
 	sp := a.state.Get(m.spaceID)
@@ -411,6 +452,7 @@ func (a *App) runAttachmentCleanup() {
 	var trashed int
 	var freed int64
 	var failed int
+	dirCandidates := map[string]bool{}
 	for _, it := range m.items {
 		if !it.selected {
 			continue
@@ -425,6 +467,27 @@ func (a *App) runAttachmentCleanup() {
 		}
 		trashed++
 		freed += it.size
+		addCleanableAttachmentAncestors(sp, it.rel, dirCandidates)
+	}
+	if len(dirCandidates) > 0 {
+		dirs := make([]string, 0, len(dirCandidates))
+		for d := range dirCandidates {
+			dirs = append(dirs, d)
+		}
+		sort.Slice(dirs, func(i, j int) bool {
+			di, dj := strings.Count(dirs[i], "/"), strings.Count(dirs[j], "/")
+			if di != dj {
+				return di > dj
+			}
+			return len(dirs[i]) > len(dirs[j])
+		})
+		for _, d := range dirs {
+			if full, rErr := vault.Resolve(sp.Root, d); rErr == nil {
+				if entries, rdErr := os.ReadDir(full); rdErr == nil && len(entries) == 0 {
+					_ = os.Remove(full)
+				}
+			}
+		}
 	}
 	m.open = false
 	a.invalidateResolvedImages()

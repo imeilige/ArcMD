@@ -1,0 +1,354 @@
+package app
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	model "github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/ui"
+)
+
+func fillerParagraphs(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "Paragraph %d fills the page.\n\n", i)
+	}
+	return b.String()
+}
+
+func writePage(t *testing.T, a *App, rel, markdown string) {
+	t.Helper()
+	if err := vault.Write(root(a), rel, markdown); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+}
+
+func headingBlock(t *testing.T, d *document, text string) *model.Block {
+	t.Helper()
+	for _, b := range d.ed.Doc.Blocks {
+		if b.Kind == "heading" && b.Text() == text {
+			return b
+		}
+	}
+	t.Fatalf("no heading %q in %s", text, d.rel)
+	return nil
+}
+
+// pageY is where block id shows, from the top of the page and negative
+// above it.
+func pageY(t *testing.T, d *document, id string) float32 {
+	t.Helper()
+	leaf, ok := d.ed.Engine.LeafByID(id)
+	if !ok {
+		t.Fatalf("no text in block %s of %s", id, d.rel)
+	}
+	r, _, ok := d.ed.BoundsForRange(ui.TextInputRange{Start: leaf.Start, End: leaf.Start})
+	if !ok {
+		t.Fatalf("no place for block %s of %s", id, d.rel)
+	}
+	return r.Y - d.ed.Scroll.Y
+}
+
+func atTopOfPage(t *testing.T, d *document, id string) bool {
+	t.Helper()
+	// A jump leaves 48 DIP above the heading, whose first line sits a
+	// little lower; before it the heading is hundreds of DIPs below.
+	y := pageY(t, d, id)
+	return y >= 0 && y <= 120
+}
+
+func TestFollowLinkJumpsToHeading(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Guide.md", "# Guide\n\n[Jump](#目标)\n\n"+fillerParagraphs(40)+"## 目标\n\nTarget body.\n\n"+fillerParagraphs(40))
+	a.open("Guide.md")
+	settle(tt)
+	target := headingBlock(t, a.doc, "目标")
+	if y := pageY(t, a.doc, target.ID); y < 600 {
+		t.Fatalf("the heading shows at %.0f from the top; the test needs it off-screen", y)
+	}
+	surface, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("no page")
+	}
+	jump := func() (float32, float32) {
+		t.Helper()
+		leaf, _ := a.doc.ed.Engine.LeafByID(a.doc.ed.Doc.Blocks[1].ID)
+		r, _, ok := a.doc.ed.BoundsForRange(ui.TextInputRange{Start: leaf.Start + 1, End: leaf.Start + 1})
+		if !ok {
+			t.Fatal("no bounds for the link")
+		}
+		return surface.X + r.X + 2, surface.Y + r.Y + r.H/2 - a.doc.ed.Scroll.Y
+	}
+
+	x, y := jump()
+	tt.ClickAtWith(ui.Cmd, x, y)
+	settle(tt)
+	if a.doc.rel != "Guide.md" || !atTopOfPage(t, a.doc, target.ID) {
+		t.Fatalf("⌘-clicking the link left %s with the heading at %.0f", a.doc.rel, pageY(t, a.doc, target.ID))
+	}
+
+	// The popover closes over where the link leads.
+	a.doc.ed.Scroll.Y = 0
+	tt.Frame()
+	x, y = jump()
+	tt.ClickAt(x, y)
+	tt.Frame()
+	if !tt.HasText("编辑链接") {
+		t.Fatalf("clicking the link did not open its popover: %q", tt.Texts())
+	}
+	if err := tt.Click("打开链接"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if tt.HasText("编辑链接") {
+		t.Fatalf("the popover stayed open over the heading: %q", tt.Texts())
+	}
+	if !atTopOfPage(t, a.doc, target.ID) {
+		t.Fatalf("opening the link from its popover left the heading at %.0f", pageY(t, a.doc, target.ID))
+	}
+
+	// A heading that isn't there says so instead of doing nothing.
+	scroll := a.doc.ed.Scroll.Y
+	a.notices = nil
+	a.followLink("#不存在")
+	if len(a.notices) == 0 || !strings.Contains(a.notices[len(a.notices)-1], "找不到链接目标") {
+		t.Fatalf("a link to a missing heading said nothing; notices %v", a.notices)
+	}
+	settle(tt)
+	if a.doc.ed.Scroll.Y != scroll {
+		t.Fatalf("a link to a missing heading scrolled from %.0f to %.0f", scroll, a.doc.ed.Scroll.Y)
+	}
+}
+
+func TestFollowLinkMatchesHeadings(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Guide.md", "# Guide\n\n"+fillerParagraphs(40)+
+		"## Getting Started\n\nIntro.\n\n"+fillerParagraphs(20)+
+		"## What's New?\n\nIntro.\n\n"+fillerParagraphs(20)+
+		"## 重复\n\nFirst.\n\n"+fillerParagraphs(20)+
+		"## 重复\n\nSecond.\n\n"+fillerParagraphs(40))
+	a.open("Guide.md")
+	settle(tt)
+	var repeated []*model.Block
+	for _, b := range a.doc.ed.Doc.Blocks {
+		if b.Kind == "heading" && b.Text() == "重复" {
+			repeated = append(repeated, b)
+		}
+	}
+	for _, c := range []struct{ fragment, heading string }{
+		{"#getting-started", "Getting Started"},
+		{"#Getting%20Started", "Getting Started"},
+		{"#whats-new", "What's New?"},
+		{"#WHAT'S NEW?", "What's New?"},
+		{"#重复", "重复"},
+	} {
+		a.doc.ed.Scroll.Y = 0
+		tt.Frame()
+		a.followLink(c.fragment)
+		settle(tt)
+		if !atTopOfPage(t, a.doc, headingBlock(t, a.doc, c.heading).ID) {
+			t.Errorf("%s left %q at %.0f", c.fragment, c.heading, pageY(t, a.doc, headingBlock(t, a.doc, c.heading).ID))
+		}
+	}
+	// Of two headings with one name, the link goes to the first.
+	if len(repeated) != 2 || pageY(t, a.doc, repeated[1].ID) <= 120 {
+		t.Errorf("the link did not go to the first of two headings with one name")
+	}
+}
+
+func TestFollowLinkToHeadingAtEnd(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Guide.md", "# Guide\n\n"+fillerParagraphs(60)+"## 尾\n\nEnd.\n")
+	a.open("Guide.md")
+	settle(tt)
+	a.followLink("#尾")
+	settle(tt)
+	// The page cannot scroll past its end, so the heading shows lower.
+	if y := pageY(t, a.doc, headingBlock(t, a.doc, "尾").ID); y < 0 || y > 600 {
+		t.Fatalf("the last heading shows at %.0f", y)
+	}
+}
+
+func TestFollowLinkUnfoldsTheHeading(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Guide.md", "# Guide\n\n"+fillerParagraphs(40)+"## 容器\n\nIntro.\n\n### 目标\n\nTarget body.\n\n"+fillerParagraphs(40))
+	a.open("Guide.md")
+	settle(tt)
+	a.doc.ed.Engine.ToggleFold(headingBlock(t, a.doc, "容器").ID)
+	tt.Frame()
+	if !headingBlock(t, a.doc, "容器").Folded {
+		t.Fatal("the heading did not fold")
+	}
+	target := headingBlock(t, a.doc, "目标")
+	a.followLink("#目标")
+	settle(tt)
+	if headingBlock(t, a.doc, "容器").Folded {
+		t.Fatal("the link left folded the heading that hides its target")
+	}
+	if !atTopOfPage(t, a.doc, target.ID) {
+		t.Fatalf("the hidden heading shows at %.0f after following the link", pageY(t, a.doc, target.ID))
+	}
+}
+
+func TestFollowLinkFromSourceMode(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Guide.md", "# Guide\n\n"+fillerParagraphs(40)+"## 目标\n\nTarget body.\n\n"+fillerParagraphs(40))
+	a.open("Guide.md")
+	settle(tt)
+	a.doc.toggleMode()
+	settle(tt)
+	if !a.doc.source {
+		t.Fatal("the document did not enter source mode")
+	}
+	a.notices = nil
+	a.followLink("#不存在")
+	if len(a.notices) == 0 || !strings.Contains(a.notices[len(a.notices)-1], "找不到链接目标") {
+		t.Fatalf("a link to a missing heading said nothing; notices %v", a.notices)
+	}
+	if !a.doc.source {
+		t.Fatal("a link to a missing heading left source mode")
+	}
+	a.followLink("#目标")
+	settle(tt)
+	if a.doc.source || !atTopOfPage(t, a.doc, headingBlock(t, a.doc, "目标").ID) {
+		t.Fatalf("following the link from source mode: source=%v heading at %.0f", a.doc.source, pageY(t, a.doc, headingBlock(t, a.doc, "目标").ID))
+	}
+}
+
+func TestFollowLinkOfOtherAddresses(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Guide.md", "# Guide\n\n"+fillerParagraphs(40)+"## 目标\n\nTarget body.\n\n"+fillerParagraphs(40))
+	a.open("Guide.md")
+	settle(tt)
+	a.followLink("#目标")
+	settle(tt)
+	scroll := a.doc.ed.Scroll.Y
+
+	var opened string
+	a.openExternal = func(target string) { opened = target }
+	a.notices = nil
+	a.followLink("https://example.com/page#section")
+	if opened != "https://example.com/page#section" {
+		t.Fatalf("the web address opened as %q", opened)
+	}
+	a.followLink("#")
+	if len(a.notices) != 0 || a.doc.ed.Scroll.Y != scroll {
+		t.Fatalf("an empty fragment did something: notices %v, scroll %.0f then %.0f", a.notices, scroll, a.doc.ed.Scroll.Y)
+	}
+}
+
+func TestFollowLinkJumpsToHeadingOfAnotherDocument(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Guide.md", "# Guide\n\n[Other](Other.md#用法)\n")
+	writePage(t, a, "Other.md", "# Other\n\n"+fillerParagraphs(40)+"## 用法\n\nUsage body.\n\n"+fillerParagraphs(40))
+	a.open("Guide.md")
+	settle(tt)
+	a.followLink("Other.md#用法")
+	settle(tt)
+	if a.doc.rel != "Other.md" {
+		t.Fatalf("the link opened %q", a.doc.rel)
+	}
+	if !atTopOfPage(t, a.doc, headingBlock(t, a.doc, "用法").ID) {
+		t.Fatalf("the other document's heading shows at %.0f", pageY(t, a.doc, headingBlock(t, a.doc, "用法").ID))
+	}
+
+	// Without the heading the document still opens, and the link says so.
+	a.notices = nil
+	a.followLink("Guide.md#缺的标题")
+	if len(a.notices) == 0 || !strings.Contains(a.notices[len(a.notices)-1], "找不到链接目标") {
+		t.Fatalf("a link to a missing heading of another document said nothing; notices %v", a.notices)
+	}
+	settle(tt)
+	if a.doc.rel != "Guide.md" {
+		t.Fatalf("the link opened %q", a.doc.rel)
+	}
+}
+
+// With autosave off, the heading is reached once the user has said what to
+// do with the document open now.
+func TestFollowLinkKeepsUnsavedDraftInTab(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Guide.md", "# Guide\n\n[Other](Other.md#用法)\n")
+	writePage(t, a, "Other.md", "# Other\n\n"+fillerParagraphs(40)+"## 用法\n\nUsage body.\n\n"+fillerParagraphs(40))
+	a.open("Guide.md")
+	settle(tt)
+	a.prefs.NoAutosave = true
+	draft := func() {
+		t.Helper()
+		a.doc.ed.ReplaceText(nil, "Draft ")
+		tt.Frame()
+		if !a.doc.dirty() {
+			t.Fatal("the document did not stay unsaved")
+		}
+	}
+	draft()
+	a.followLink("Other.md#用法")
+	settle(tt)
+	if a.unsaved.open || a.doc.rel != "Other.md" {
+		t.Fatalf("following the link prompted or did not open %q: open=%v doc=%q", "Other.md", a.unsaved.open, a.doc.rel)
+	}
+	if !atTopOfPage(t, a.doc, headingBlock(t, a.doc, "用法").ID) {
+		t.Fatalf("the linked heading shows at %.0f", pageY(t, a.doc, headingBlock(t, a.doc, "用法").ID))
+	}
+	// A tab holds the unsaved draft while the link opens another document.
+	if !a.activateTab(place{space: a.state.ActiveSpace().ID, rel: "Guide.md"}) {
+		t.Fatal("could not return to the Guide.md tab")
+	}
+	tt.Frame()
+	if a.doc.rel != "Guide.md" || !a.doc.dirty() {
+		t.Fatalf("returning to the tab lost the draft: doc=%q dirty=%v", a.doc.rel, a.doc.dirty())
+	}
+}
+
+func TestFollowLinkJumpsInDocumentWindow(t *testing.T) {
+	a, tt := newTestApp(t)
+	var made []*fakeWindow
+	a.newWindow = func(title string, view func(*ui.Context), close func() bool) windowHandle {
+		w := &fakeWindow{title: title, view: view, close: close}
+		made = append(made, w)
+		return w
+	}
+	writePage(t, a, "Guide.md", "# Guide\n\n[Other](Other.md#用法)\n")
+	writePage(t, a, "Other.md", "# Other\n\n"+fillerParagraphs(40)+"## 用法\n\nUsage body.\n\n"+fillerParagraphs(40))
+	a.open("Other.md")
+	settle(tt)
+	a.openInWindow(a.state.ActiveSpace(), "Other.md")
+	a.open("Guide.md")
+	window := ui.NewTester(made[0].view, 900, 700)
+	settle(window)
+
+	a.followLink("Other.md#用法")
+	settle(window)
+	other := a.windows[0].doc
+	if made[0].focused != 1 || a.doc.rel != "Guide.md" || other.rel != "Other.md" {
+		t.Fatalf("the link focused the window %d times on %q, with %q in the main window", made[0].focused, other.rel, a.doc.rel)
+	}
+	if !atTopOfPage(t, other, headingBlock(t, other, "用法").ID) {
+		t.Fatalf("the heading in the window shows at %.0f", pageY(t, other, headingBlock(t, other, "用法").ID))
+	}
+}
+
+func TestExternalLinkedFileJumpsToHeading(t *testing.T) {
+	a, tt := newTestApp(t)
+	file := externalFile(t, "Start.md", "[Next](Next.md#标题)")
+	next := filepath.Join(filepath.Dir(file), "Next.md")
+	if err := os.WriteFile(next, []byte("# Next\n\n"+fillerParagraphs(40)+"## 标题\n\nBody.\n\n"+fillerParagraphs(40)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !a.openSystemFile(file) {
+		t.Fatal("open")
+	}
+	a.followLink("Next.md#标题")
+	settle(tt)
+	if a.doc.fullPath() != next {
+		t.Fatalf("the link opened %q", a.doc.fullPath())
+	}
+	if !atTopOfPage(t, a.doc, headingBlock(t, a.doc, "标题").ID) {
+		t.Fatalf("the linked file's heading shows at %.0f", pageY(t, a.doc, headingBlock(t, a.doc, "标题").ID))
+	}
+}

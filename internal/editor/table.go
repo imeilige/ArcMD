@@ -8,6 +8,7 @@ package editor
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
@@ -380,26 +381,31 @@ func (e *Editor) cellEnter() bool {
 		return focusCellAt(table, nextRow, colIdx)
 	}
 
-	// Double-Enter on a trailing blank data row at column 0 exits the table
-	// cleanly into a paragraph below.
-	if rowIdx >= 1 && colIdx == 0 {
+	// Enter on a blank trailing data row (from any column) exits the table
+	// cleanly into a paragraph below, trimming the extra blank row when more
+	// than one data row exists and no vertical merge spans into it.
+	if rowIdx >= 1 {
+		covered := document.CoveredCells(table)
 		rowEmpty := true
 		for _, cell := range table.Children[rowIdx].Children {
-			if strings.TrimSpace(cell.Text()) != "" {
+			if covered[cell] {
+				continue
+			}
+			if tableCellHasContent(cell) {
 				rowEmpty = false
 				break
 			}
 		}
 		if rowEmpty {
 			tableID := table.ID
-			trimTrailing := len(table.Children) > 2
+			trimTrailing := len(table.Children) > 2 && !tableRowHasIncomingSpan(table, rowIdx)
 			e.Engine.Edit(func() {
 				if trimTrailing {
 					e.Engine.TableDelete(tableID, true, rowIdx)
 				}
 				if parent, idx := findParentBlocks(&e.Doc.Blocks, tableID); parent != nil {
 					next := document.NewBlock("paragraph", "")
-					*parent = append((*parent)[:idx+1], append([]*document.Block{next}, (*parent)[idx+1:]...)...)
+					*parent = slices.Insert(*parent, idx+1, next)
 					e.Engine.FocusBlock(next.ID)
 				}
 			})
@@ -426,6 +432,107 @@ func (e *Editor) cellEnter() bool {
 		return focusCellAt(updated, len(updated.Children)-1, targetCol)
 	}
 	return true
+}
+
+func tableRowHasIncomingSpan(table *document.Block, rowIdx int) bool {
+	for r := 0; r < rowIdx && r < len(table.Children); r++ {
+		for _, cell := range table.Children[r].Children {
+			_, spanRows := document.Span(cell)
+			if r+spanRows > rowIdx {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func tableCellHasContent(cell *document.Block) bool {
+	if cell == nil {
+		return false
+	}
+	if strings.TrimSpace(cell.Text()) != "" {
+		return true
+	}
+	return slices.ContainsFunc(cell.Runs, document.Run.IsImage)
+}
+
+func (e *Editor) atTableBottomLastLine(position int) (*document.Block, bool) {
+	leaf := e.Engine.LeafAt(position)
+	if leaf.Block == nil || leaf.Block.Kind != "cell" {
+		return nil, false
+	}
+	table, rowIdx, _, ok := e.Doc.CellAt(leaf.Block.ID)
+	if !ok || table == nil || len(table.Children) == 0 {
+		return nil, false
+	}
+	_, spanRows := document.Span(leaf.Block)
+	if rowIdx+spanRows < len(table.Children) {
+		return nil, false
+	}
+	if idx := e.rowIndexAt(position); idx >= 0 {
+		cur := e.ensureRow(idx)
+		if cur.layout != nil {
+			local := max(0, min(position-cur.leaf.Start, cur.leaf.End-cur.leaf.Start))
+			if lineIdx, count := visualLineIndex(cur.layout, local); count > 1 && lineIdx < count-1 {
+				return nil, false
+			}
+		}
+	}
+	return table, true
+}
+
+// exitTrailingTableDown appends and focuses an empty paragraph when pressing
+// Down on the last visual line of a table's bottom row with no following block
+// in the same container (top-level document or column).
+func (e *Editor) exitTrailingTableDown(position int) bool {
+	if e.ReadOnly || e.Anchor != e.Caret {
+		return false
+	}
+	table, ok := e.atTableBottomLastLine(position)
+	if !ok {
+		return false
+	}
+	parent, idx := findParentBlocks(&e.Doc.Blocks, table.ID)
+	if parent == nil || idx != len(*parent)-1 {
+		return false
+	}
+	tableID := table.ID
+	e.UnmarkText()
+	e.clearBlocks()
+	e.tableSel = tableSelection{}
+	e.Engine.Edit(func() {
+		if p, i := findParentBlocks(&e.Doc.Blocks, tableID); p != nil {
+			next := document.NewBlock("paragraph", "")
+			*p = slices.Insert(*p, i+1, next)
+			e.Engine.FocusBlock(next.ID)
+		}
+	})
+	e.sync()
+	e.reveal, e.vertical = true, false
+	return true
+}
+
+// focusBlockAfterTable is a fallback for Down at the bottom line of a table
+// when a following sibling exists in the same container but spatial vertical
+// movement did not advance into it (e.g. a folded or zero-height sibling).
+func (e *Editor) focusBlockAfterTable(position int) bool {
+	if e.Anchor != e.Caret {
+		return false
+	}
+	table, ok := e.atTableBottomLastLine(position)
+	if !ok {
+		return false
+	}
+	parent, idx := findParentBlocks(&e.Doc.Blocks, table.ID)
+	if parent == nil || idx+1 >= len(*parent) {
+		return false
+	}
+	nextID := (*parent)[idx+1].ID
+	e.Engine.Reveal(nextID)
+	e.Engine.FocusBlock(nextID)
+	e.sync()
+	e.reveal, e.vertical = true, false
+	return e.Caret != position
 }
 
 // paintTables draws the bars, pins, dashed seam previews, row/column drag slots,

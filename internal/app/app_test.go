@@ -33,6 +33,9 @@ func newTestApp(t testing.TB) (*App, *ui.Tester) {
 		sp.Theme.TimeGradient = false
 		sp.Theme.Noise = 0
 	}
+	if a.prefs != nil {
+		a.prefs.PetHidden = true
+	}
 	// Tests never reach a model service: listing models fails unless a
 	// test lists them itself.
 	a.qa.listModels = func(agent.Settings) ([]string, error) { return nil, errors.New("offline") }
@@ -255,12 +258,15 @@ func TestResolveLink(t *testing.T) {
 	a, _ := newTestApp(t)
 	d := openDocument(a.state.ActiveSpace(), "journal/today.md", "", false)
 	for url, want := range map[string]string{"ideas.md": "journal/ideas.md", "../Welcome.arcmd#top": "Welcome.arcmd", "/a/b.md": "a/b.md"} {
-		if got, ok := d.resolveLink(url); !ok || got != want {
+		if got, _, ok := d.resolveLink(url); !ok || got != want {
 			t.Errorf("resolveLink(%q) = %q, %v; want %q", url, got, ok, want)
 		}
 	}
+	if _, fragment, ok := d.resolveLink("../Welcome.arcmd#top"); !ok || fragment != "top" {
+		t.Errorf("resolveLink fragment = %q, %v; want top", fragment, ok)
+	}
 	for _, url := range []string{"https://x.dev/a.md", "#h", "image.png", "../../out.md"} {
-		if got, ok := d.resolveLink(url); ok {
+		if got, _, ok := d.resolveLink(url); ok {
 			t.Errorf("resolveLink(%q) = %q, want none", url, got)
 		}
 	}

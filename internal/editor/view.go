@@ -122,6 +122,7 @@ type Editor struct {
 	cacheTheme                                     ui.Theme
 	ready, focused, dragging, reveal               bool
 	selectionDrag                                  selectionDrag
+	pressedCodeID, contextCodeID                   string
 	preferredX                                     float32
 	vertical                                       bool
 	lastInput                                      time.Time
@@ -195,6 +196,7 @@ type Editor struct {
 	readingSize, readingLine  float32
 	pageZoom                  float32
 	onZoom                    func(float32)
+	onActivity                func(InputActivity)
 	zoomWheelAccum            float32
 	fontFamily                string
 	openLink                  func(string)
@@ -254,11 +256,8 @@ type Editor struct {
 	// fades the blocks but the caret's, as focus mode does.
 	typewriter, dim bool
 	// header is the page's icon and cover (header.go).
-	header headerState
-	// A preview click can select the formula or just position its context
-	// menu. Neither opens TeX until the user activates the source.
-	mathPreviewID               string
-	mathPreviewSelected         bool
+	header                      headerState
+	sourcePreview               sourcePreview
 	mathEditing, laidMath       string
 	mermaidEditing, laidMermaid string
 	boardEditing, laidBoard     string
@@ -386,10 +385,11 @@ type Editor struct {
 	inlineValidBox  tex.Box
 	inlineValidID   string
 	inlinePopRect   ui.Rect
+	inlinePopSource ui.Rect
 	inlinePopLayout *ui.TextLayout
-	inlinePopTextX  float32
 	inlinePopStart  int
 	inlinePopLen    int
+	inlineScroll    inlineSourceScroll
 	smartBack       smartRollback
 	mathFence       mathFenceRollback
 	tableDrag       tableRowDrag
@@ -761,6 +761,15 @@ const (
 	ImageFlipV
 )
 
+// InputActivity identifies an interactive editing action in the editor.
+type InputActivity uint8
+
+const (
+	ActivityType InputActivity = iota + 1
+	ActivityEnter
+	ActivityDelete
+)
+
 type Options struct {
 	// Resizing keeps offscreen shaping cached during an interactive resize.
 	// Hosts must clear it on release; the final layout is always exact.
@@ -778,6 +787,8 @@ type Options struct {
 	// OnZoom, when set, receives updated zoom values from ⌘/Ctrl+wheel and trackpad pinch.
 	Zoom   float32
 	OnZoom func(float32)
+	// OnActivity, when set, receives lightweight typing/enter/delete signals.
+	OnActivity func(InputActivity)
 	// Column is the text column's width, 0 for 820. FullWidth spans the full
 	// viewport width, keeping only the side gutters. Code keeps its monospace.
 	FontFamily   string
@@ -923,6 +934,7 @@ type Options struct {
 	ReadOnlyNotice     string
 	HideFrontmatter    bool
 	CompactMargins     bool
+	ShowWordBadge      bool
 	// Database Linked View embed integration callbacks.
 	LoadDatabase     func(target string) (*database.Store, dbview.Options, uint64, error)
 	OpenDatabase     func(target, viewID string, split bool)
@@ -1022,7 +1034,7 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 		return
 	}
 	e.readOnlySpace = false
-	e.mathPreviewID = ""
+	e.sourcePreview = sourcePreview{}
 	e.revealFoldedCodeForEdit(r)
 	if !e.Composing() && r == nil && e.Anchor == e.Caret && text != "" {
 		if leaf := e.Engine.LeafAt(e.Caret); isAtomicVisualBlock(leaf.Block) {
@@ -1052,6 +1064,9 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 	if e.isSlashDismissed(leaf.Block.ID) && (!strings.HasPrefix(leaf.Block.Text(), "/") || (text == "/" && leaf.Block.Text() == "/")) {
 		e.clearSlashDismissed(leaf.Block.ID)
 	}
+	if text != "" {
+		e.emitActivity(ActivityType)
+	}
 }
 func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.TextInputRange) {
 	if e.ReadOnly {
@@ -1060,7 +1075,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		return
 	}
 	e.readOnlySpace = false
-	e.mathPreviewID = ""
+	e.sourcePreview = sourcePreview{}
 	e.revealFoldedCodeForEdit(r)
 	if !e.Composing() && r == nil && e.Anchor == e.Caret && text != "" {
 		if leaf := e.Engine.LeafAt(e.Caret); isAtomicVisualBlock(leaf.Block) {
@@ -1090,6 +1105,15 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		e.pairRevision = e.Revision()
 	}
 	e.reveal = true
+	if text != "" {
+		e.emitActivity(ActivityType)
+	}
+}
+
+func (e *Editor) emitActivity(kind InputActivity) {
+	if e.onActivity != nil {
+		e.onActivity(kind)
+	}
 }
 
 func View(c *ui.Context, e *Editor, o Options) ui.Element {
@@ -1133,6 +1157,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	e.typewriter, e.dim, e.bindings = o.Typewriter, o.Dim, o.Bindings
 	e.onCustomizeToolbar = o.OnCustomizeToolbar
 	e.onZoom = o.OnZoom
+	e.onActivity = o.OnActivity
 	if !e.openReveal.checked {
 		e.openReveal = openReveal{checked: true, pending: o.DrawAnnotations && hasAnnotations(e.Doc.Blocks)}
 	}
@@ -1173,6 +1198,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 		e.findShortcuts(c)
 	}
 	e.revealCaret()
+	e.watchSourcePreview()
 	e.watchMath()
 	e.watchMermaid()
 	e.watchInline()
@@ -1337,8 +1363,8 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				} else {
 					e.focused = surface.Focused()
 				}
-				// Layout used the old focus. Rebuild now if the TeX source panel should change.
-				if wasFocused != e.focused && e.activeDisplayMath() != e.mathEditing {
+				// Layout used the old focus. Rebuild if a source panel should change.
+				if wasFocused != e.focused && (e.activeDisplayMath() != e.mathEditing || e.activeMermaid() != e.mermaidEditing) {
 					c.After(0)
 				}
 				px, py, geomInside := surface.PointerPosition()
@@ -1441,6 +1467,9 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 		if !e.disableFind {
 			e.findBox(c)
 		}
+		if o.ShowWordBadge {
+			e.wordCornerBadge(c, rightReserve+minimapRoom)
+		}
 	})
 	if !e.ReadOnly {
 		e.popups(c, surface)
@@ -1528,6 +1557,15 @@ func (e *Editor) HasZoomModal() bool {
 	return e.imageViewer.open || e.mermaidViewer.open ||
 		e.boardModalID != "" || e.pdfModalID != "" || e.bookModalID != "" ||
 		e.boardEditing != "" || e.pdfBrowsing != ""
+}
+
+// HasFullscreenModal reports whether an editor-owned full-window modal or
+// lightbox (image viewer, image cropper, Mermaid preview, or fullscreen
+// embedded whiteboard/PDF/book modal) covers the window chrome.
+func (e *Editor) HasFullscreenModal() bool {
+	return e.imageViewer.open || e.mermaidViewer.open ||
+		(e.cropper.open && e.cropper.bitmap != nil) ||
+		e.boardModalID != "" || e.pdfModalID != "" || e.bookModalID != ""
 }
 
 func (e *Editor) layout(o Options) {
@@ -1729,12 +1767,8 @@ func (e *Editor) layout(o Options) {
 		}
 		// The handle sits beside the block's first line.
 		hy := y + 2
-		if start < len(e.rows) && e.rows[start].codeFolded {
-			hy = y + codeHeaderHeight(z)/2 - 12
-		} else if start < len(e.rows) && e.rows[start].layout != nil {
-			r := e.rows[start]
-			c := r.layout.Caret(0)
-			hy = r.y + c.Y + max(c.H, 20)/2 - 12
+		if start < len(e.rows) {
+			hy = e.blockHandleY(y, e.rows[start])
 		}
 		hx := e.padding - 30
 		if b.Kind == "table" {
@@ -1850,6 +1884,26 @@ func (e *Editor) layout(o Options) {
 	if e.laidBlank {
 		e.height += starterRoom
 	}
+}
+
+// blockHandleY returns the vertical position of a top-level block's 24x24
+// margin handle, aligning with the picture top for images (or vertically
+// centered when shorter than 24 DIP) and with the first line otherwise.
+func (e *Editor) blockHandleY(y float32, r row) float32 {
+	if r.codeFolded {
+		return y + codeHeaderHeight(e.zoomFactor())/2 - 12
+	}
+	if r.picture != nil {
+		if r.picture.bounds.H < 24 {
+			return r.picture.bounds.Y + r.picture.bounds.H/2 - 12
+		}
+		return r.picture.bounds.Y
+	}
+	if r.layout != nil {
+		c := r.layout.Caret(0)
+		return r.y + c.Y + max(c.H, 20)/2 - 12
+	}
+	return y + 2
 }
 
 func (e *Editor) layoutOptions() Options {
@@ -2313,7 +2367,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					e.paintColumn(p, r, d)
 				}
 			case "code":
-				e.paintCodeCardDecoration(p, bounds, d, ddx, ddy, t)
+				e.paintCodeCardDecoration(p, bounds, d, ddx, ddy)
 			case "raw":
 				pg := e.page
 				p.Fill(r, pg.CodeFill, 8)
@@ -2483,7 +2537,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					// The source well is a background, below the selection and TeX.
 					e.paintMath(p, bounds, r, t)
 				}
-				previewSelected := e.mathPreviewSelected && r.mathHidden && r.math != nil && r.leaf.Block.ID == e.mathPreviewID && (e.focused || e.ctxMenuOpen) && !e.ReadOnly && !e.printing
+				previewSelected := e.sourcePreview.selected && r.leaf.Block.ID == e.sourcePreview.id && (r.mathHidden && r.math != nil || r.mermaidHidden && r.mermaid != nil) && (e.focused || e.ctxMenuOpen) && !e.ReadOnly && !e.printing
 				textSelected := (e.focused || e.noteSectionChild || e.ctxMenuOpen || e.selMenuOpen()) && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID
 				if len(e.blocks.ids) == 0 && (previewSelected || textSelected) {
 					if r.mathHidden && r.math != nil {
@@ -2692,7 +2746,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	inlineCaretDoc, hasInlineCaret := e.paintInlineMathPopover(p, bounds, t)
 	caretMoving := false
 	caretBlock := e.Engine.LeafAt(e.Caret).Block
-	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.mathPreviewID != caretBlock.ID {
+	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.sourcePreview.id != caretBlock.ID {
 		var targetDoc ui.Rect
 		hasTarget := false
 		if hasInlineCaret {
@@ -2711,7 +2765,11 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			caretMoving = moving
 			if caret || moving {
 				cur = offset(cur)
-				p.Fill(cur, t.Text, 0.85)
+				if hasInlineCaret {
+					p.Clip(offset(e.inlinePopSource), 0, func() { p.Fill(cur, t.Text, 0.85) })
+				} else {
+					p.Fill(cur, t.Text, 0.85)
+				}
 			}
 		}
 	}
@@ -3172,7 +3230,7 @@ func (e *Editor) structuralPointer(ev ui.InputEvent) bool {
 		if e.hoverControl(ev.X, ev.Y, ev.Clicks) {
 			return true
 		}
-		if r, ok := e.endParagraphRect(); ok && ev.Mods == 0 && r.Contains(ev.X, ev.Y) {
+		if ev.Mods == 0 && e.endParagraphHit(ev.X, ev.Y) {
 			e.insertEmptyParagraphAt(len(e.Doc.Blocks))
 			return true
 		}
@@ -3371,14 +3429,16 @@ func (e *Editor) blur() {
 	e.clearBlocks()
 	e.blocks.marquee, e.blocks.marqueeArm = false, false
 	e.dragging = false
+	e.pressedCodeID = ""
 	e.pendingLink = linkSpan{}
 	e.pendingToggleID = ""
 	e.inlineEditing = ""
 	e.inlineMath = inlineMathEdit{}
 	e.inlinePopRect = ui.Rect{}
 	e.inlinePopLayout = nil
-	e.mathPreviewID, e.mathEditing = "", ""
-	e.mermaidEditing = ""
+	e.inlineScroll = inlineSourceScroll{}
+	e.sourcePreview = sourcePreview{}
+	e.mathEditing, e.mermaidEditing = "", ""
 	e.slashOpen = false
 	e.resetSlashSub()
 	e.wiki.open = false

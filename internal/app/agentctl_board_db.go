@@ -94,16 +94,9 @@ func (a *App) ctlWhiteboardWrite(raw []byte) (any, error) {
 	boardRel := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(p.Path), `\`, "/"), "/")
 	if boardRel == "" {
 		stem := "diagram-" + space.NewID()[:6]
-		attachDir := attachmentFolder(sp)
 		if embedDocRel != "" {
-			if attachDir != "" {
-				boardRel = path.Join(attachDir, stem+vault.ExtWhiteboard)
-			} else if perDocAssets(sp) {
-				boardRel = path.Join(vault.DocAssetsRel(embedDocRel), stem+vault.ExtWhiteboard)
-			} else {
-				docDir := cleanRelDir(path.Dir(embedDocRel))
-				boardRel = path.Join(docDir, assetsDir, stem+vault.ExtWhiteboard)
-			}
+			dest := resolveDocAssetDest(sp, cleanRelDir(path.Dir(embedDocRel)), embedDocRel)
+			boardRel = path.Join(dest.writeDir, stem+vault.ExtWhiteboard)
 		} else {
 			boardRel = stem + vault.ExtWhiteboard
 		}

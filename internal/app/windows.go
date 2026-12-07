@@ -215,12 +215,17 @@ func (a *App) windowView(c *ui.Context, w *docWindow) {
 			ui.Box(c).Grow(1)
 			winW, _ := c.Size()
 			a.documentCornerWidth(c, d, winW)
-			if iconButton(c, "window-main", iconWindowBack, i18n.T("在主窗口中打开"), i18n.T("在主窗口中打开"), false).Clicked() {
-				a.backToMain(w)
-			}
-			ui.Box(c).Width(bar.Right)
-			if win, ok := w.win.(*mygo.Window); ok && hasAppWindowControls() {
-				windowButtons(c, win)
+			winCap := a.docCaptionWindow(w)
+			ui.Row(c.Key("window-actions")).Shrink(0).AlignItems(ui.Center).Children(func() {
+				if iconButton(c, "window-main", iconWindowBack, i18n.T("在主窗口中打开"), i18n.T("在主窗口中打开"), false).Clicked() {
+					a.backToMain(w)
+				}
+				if winCap != nil {
+					windowButtons(c, winCap, t, !a.docCaptionBlocked(d))
+				}
+			})
+			if bar.Right > 0 {
+				ui.Box(c).Width(bar.Right)
 			}
 		})
 		if d.loadErr != nil {

@@ -66,7 +66,7 @@ func TestInlineMathSourceDragSelection(t *testing.T) {
 		t.Fatal("source popover did not open")
 	}
 	start := e.inlinePopStart
-	x, y := bounds.X+e.inlinePopTextX, bounds.Y+e.inlinePopRect.Y+e.inlinePopRect.H/2
+	x, y := bounds.X+e.inlinePopSource.X, bounds.Y+e.inlinePopRect.Y+e.inlinePopRect.H/2
 	point := func(i int) float32 { return x + e.inlinePopLayout.Caret(i).X }
 	a, z := point(6), point(9)
 	tt.Press(a, y)
@@ -116,7 +116,7 @@ func TestInlineMathSourcePointerStaysInPopover(t *testing.T) {
 			if e.inlinePopLayout == nil {
 				t.Fatal("source popover did not open")
 			}
-			x := bounds.X + e.inlinePopTextX
+			x := bounds.X + e.inlinePopSource.X
 			y := bounds.Y + e.inlinePopRect.Y + e.inlinePopRect.H/2
 			point := func(i int) float32 { return x + e.inlinePopLayout.Caret(i).X }
 			if name == "right click" {
@@ -634,6 +634,51 @@ func TestClickingAfterLinkPlacesCaretWithoutOpeningPopover(t *testing.T) {
 	tt.Frame()
 	if !e.linkOpen || !tt.HasText("编辑链接") {
 		t.Fatal("clicking directly inside link glyphs did not open link popover")
+	}
+}
+
+// "Open link" in the link popover closes it: where the link leads must not
+// stay covered by the popover.
+func TestLinkPopoverOpenLinkClosesPopover(t *testing.T) {
+	url := "https://github.com/Ciao1019/ArcMD/issues/20"
+	e := New("- [" + url + "](" + url + ")")
+	var opened string
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, e, Options{Width: 820, Theme: c.Theme(), OpenLink: func(u string) { opened = u }})
+	}, 820, 600)
+	tt.Frame()
+
+	b, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("missing editor surface")
+	}
+	r := e.rows[0]
+	rects := r.layout.SelectionRects(ui.TextInputRange{Start: 0, End: r.leaf.End - r.leaf.Start})
+	if len(rects) == 0 {
+		t.Fatal("missing link selection rects")
+	}
+	linkRect := rects[0]
+	x := b.X + r.x + linkRect.X + linkRect.W/2
+	y := b.Y + r.y + linkRect.Y + linkRect.H/2
+	tt.ClickAt(x, y)
+	tt.Frame()
+	if !e.linkOpen || !tt.HasText("编辑链接") {
+		t.Fatal("clicking the link did not open the link popover")
+	}
+	if err := tt.Click("打开链接"); err != nil {
+		t.Fatalf("click 打开链接: %v", err)
+	}
+	tt.Frame()
+	if opened != url {
+		t.Fatalf("打开链接 opened %q, want %q", opened, url)
+	}
+	if e.linkOpen {
+		t.Fatal("the popover stayed open after opening the link")
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if tt.HasText("编辑链接") {
+		t.Fatalf("the popover still shows after opening the link: %q", tt.Texts())
 	}
 }
 

@@ -52,7 +52,7 @@ func TestMathReadingAndEditing(t *testing.T) {
 	x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8
 	nextY, rev := e.rows[2].rect.Y, e.Revision()
 	tt.ClickAt(x, y)
-	if r = e.rows[1]; !r.mathHidden || r.mathPanel != 0 || e.mathPreviewID != r.leaf.Block.ID || e.rows[2].rect.Y != nextY || e.Revision() != rev {
+	if r = e.rows[1]; !r.mathHidden || r.mathPanel != 0 || e.sourcePreview.id != r.leaf.Block.ID || e.rows[2].rect.Y != nextY || e.Revision() != rev {
 		t.Fatal("first click should select the formula without expanding, reflowing, or editing it")
 	}
 	tt.Advance(time.Second)
@@ -160,7 +160,7 @@ func TestDisplayMathClickSelectionIsLimitedToTheTarget(t *testing.T) {
 	}
 	click(0)
 	click(1)
-	if !e.rows[0].mathHidden || !e.rows[1].mathHidden || e.mathPreviewID != e.rows[1].leaf.Block.ID {
+	if !e.rows[0].mathHidden || !e.rows[1].mathHidden || e.sourcePreview.id != e.rows[1].leaf.Block.ID {
 		t.Fatal("clicking a different formula should move the selection without opening either formula")
 	}
 	e.SetReadOnly(true)

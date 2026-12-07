@@ -1,6 +1,7 @@
 package mermaid
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -47,13 +48,10 @@ type flowSubgraph struct {
 	id     string
 	title  string
 	parent int
-	nodes  []int
-	depth  int
 	titleW float32
 	titleH float32
 	topPad float32
-	x, y   float32
-	w, h   float32
+	flowBox
 }
 
 type flowLayoutItem struct {
@@ -63,8 +61,7 @@ type flowLayoutItem struct {
 	isLabel   bool
 	rank      int
 	order     int
-	x, y      float32
-	w, h      float32
+	flowBox
 	leftHalf  float32
 	rightHalf float32
 	crossPos  float32
@@ -104,7 +101,6 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 			if n.subgraph < 0 && len(sgStack) > 0 {
 				sg := sgStack[len(sgStack)-1]
 				n.subgraph = sg
-				subgraphs[sg].nodes = append(subgraphs[sg].nodes, idx)
 			}
 			return idx
 		}
@@ -123,9 +119,6 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 			subgraph: sg,
 		})
 		nodeMap[id] = idx
-		if sg >= 0 {
-			subgraphs[sg].nodes = append(subgraphs[sg].nodes, idx)
-		}
 		return idx
 	}
 
@@ -135,13 +128,11 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 		case strings.HasPrefix(low, "subgraph ") || low == "subgraph":
 			id, title := parseSubgraphHeader(strings.TrimSpace(raw[len("subgraph"):]), len(subgraphs))
 			parent := -1
-			depth := 0
 			if len(sgStack) > 0 {
 				parent = sgStack[len(sgStack)-1]
-				depth = subgraphs[parent].depth + 1
 			}
 			sgIdx := len(subgraphs)
-			subgraphs = append(subgraphs, &flowSubgraph{id: id, title: title, parent: parent, depth: depth})
+			subgraphs = append(subgraphs, &flowSubgraph{id: id, title: title, parent: parent})
 			sgStack = append(sgStack, sgIdx)
 			continue
 		case low == "end":
@@ -341,8 +332,7 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 			subgraph:  n.subgraph,
 			dummyEdge: -1,
 			rank:      n.rank,
-			w:         n.w,
-			h:         n.h,
+			flowBox:   flowBox{w: n.w, h: n.h},
 		}
 	}
 
@@ -361,8 +351,11 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 			continue
 		}
 		sg := -1
-		if nodes[e.from].subgraph >= 0 && nodes[e.from].subgraph == nodes[e.to].subgraph {
-			sg = nodes[e.from].subgraph
+		for si := nodes[e.from].subgraph; si >= 0; si = subgraphs[si].parent {
+			if nodeInSubgraph(nodes[e.to].subgraph, si, subgraphs) {
+				sg = si
+				break
+			}
 		}
 		labelRank := rU + span/2
 		prev := e.from
@@ -381,8 +374,7 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 				dummyEdge: ei,
 				isLabel:   isLbl,
 				rank:      r,
-				w:         dw,
-				h:         dh,
+				flowBox:   flowBox{w: dw, h: dh},
 			})
 			e.dummies = append(e.dummies, dIdx)
 			if isLbl {
@@ -413,7 +405,13 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 	}
 
 	// Crossing reduction via alternating barycenter sweeps.
-	for sweep := 0; sweep < 6; sweep++ {
+	// In a clustered graph, finish in edge direction so fan-out targets
+	// are ordered with their siblings before the frames are packed.
+	sweeps := 6
+	if len(subgraphs) != 0 {
+		sweeps++
+	}
+	for sweep := 0; sweep < sweeps; sweep++ {
 		if sweep%2 == 0 {
 			for r := 1; r <= maxRank; r++ {
 				sortFlowRankByBarycenter(ranks[r], preds, items)
@@ -624,7 +622,13 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 		}
 	}
 
-	for pass := 0; pass < 5; pass++ {
+	// Finish clustered layouts from the leaves toward the roots. An entry
+	// node then aligns with its branches inside the frame.
+	passes := 5
+	if len(subgraphs) != 0 {
+		passes++
+	}
+	for pass := 0; pass < passes; pass++ {
 		if pass%2 == 0 {
 			for r := 1; r <= maxRank; r++ {
 				relaxFlowRankCross(ranks[r], preds, items, itemGap)
@@ -757,57 +761,24 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 			it.x = it.crossPos - it.w/2
 			it.y = rankCenter[it.rank] - it.h/2
 		}
-		if it.node != nil {
-			it.node.x = it.x
-			it.node.y = it.y
-		}
 	}
 
-	// Compute subgraph bounding boxes bottom-up (deepest first).
 	var diag Diagram
 	diag.Kind = "flowchart"
 
 	if len(subgraphs) > 0 {
-		sgOrder := make([]int, len(subgraphs))
-		for i := range subgraphs {
-			sgOrder[i] = i
+		packFlowSubgraphs(items, subgraphs, horizontal)
+		// Self-loops and back edges use the final order to find a free side.
+		for _, row := range ranks {
+			slices.SortStableFunc(row, func(a, b int) int {
+				return cmp.Compare(items[a].crossPos, items[b].crossPos)
+			})
+			for order, idx := range row {
+				items[idx].order = order
+			}
 		}
-		slices.SortFunc(sgOrder, func(a, b int) int { return subgraphs[b].depth - subgraphs[a].depth })
-		for _, si := range sgOrder {
-			sg := subgraphs[si]
-			minX, minY := float32(1e9), float32(1e9)
-			maxX, maxY := float32(-1e9), float32(-1e9)
-			hasAny := false
-			for _, ni := range sg.nodes {
-				n := nodes[ni]
-				minX = min(minX, n.x)
-				minY = min(minY, n.y)
-				maxX = max(maxX, n.x+n.w)
-				maxY = max(maxY, n.y+n.h)
-				hasAny = true
-			}
-			for _, child := range subgraphs {
-				if child.parent == si && child.w > 0 {
-					minX = min(minX, child.x)
-					minY = min(minY, child.y)
-					maxX = max(maxX, child.x+child.w)
-					maxY = max(maxY, child.y+child.h)
-					hasAny = true
-				}
-			}
-			if !hasAny {
-				continue
-			}
-			pad := float32(16)
-			sg.x = minX - pad
-			sg.y = minY - sg.topPad
-			sg.w = max(maxX-minX+2*pad, sg.titleW+2*pad)
-			sg.h = maxY - minY + sg.topPad + pad
-		}
-		// Emit shallowest subgraphs first so nested boxes paint on top of outer ones.
-		slices.SortFunc(sgOrder, func(a, b int) int { return subgraphs[a].depth - subgraphs[b].depth })
-		for _, si := range sgOrder {
-			sg := subgraphs[si]
+		// An enclosing subgraph is declared before any of its children.
+		for _, sg := range subgraphs {
 			if sg.w <= 0 {
 				continue
 			}
@@ -831,6 +802,12 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 				Align: -1,
 				Role:  RoleSubgraph,
 			})
+		}
+	}
+
+	for _, it := range items {
+		if it.node != nil {
+			it.node.x, it.node.y = it.x, it.y
 		}
 	}
 
@@ -1069,8 +1046,7 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 			rU, rV := items[e.from].rank, items[e.to].rank
 			if horizontal {
 				if abs32(sp[1]-firstD.crossPos) >= 1 {
-					stagger := sideStagger(outPortIdx[ei], outPortTotal[ei], firstD.crossPos < sp[1])
-					bendX := chStart[rU] + dirSign*min(rankGap[rU]*0.45, 14+stagger*7)
+					bendX := chStart[rU] + dirSign*flowElbowInset(rankGap[rU], outPortIdx[ei], outPortTotal[ei], firstD.crossPos < sp[1])
 					pts = append(pts, [2]float32{bendX, sp[1]}, [2]float32{bendX, firstD.crossPos})
 				}
 				for idxD, di := range e.dummies {
@@ -1088,14 +1064,12 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 				}
 				lastD := items[e.dummies[len(e.dummies)-1]]
 				if abs32(lastD.crossPos-ep[1]) >= 1 {
-					stagger := sideStagger(inPortIdx[ei], inPortTotal[ei], lastD.crossPos < ep[1])
-					bendX2 := chEnd[rV-1] - dirSign*min(rankGap[rV-1]*0.45, 14+stagger*7)
+					bendX2 := chEnd[rV-1] - dirSign*flowElbowInset(rankGap[rV-1], inPortIdx[ei], inPortTotal[ei], lastD.crossPos < ep[1])
 					pts = append(pts, [2]float32{bendX2, lastD.crossPos}, [2]float32{bendX2, ep[1]})
 				}
 			} else {
 				if abs32(sp[0]-firstD.crossPos) >= 1 {
-					stagger := sideStagger(outPortIdx[ei], outPortTotal[ei], firstD.crossPos < sp[0])
-					bendY := chStart[rU] + dirSign*min(rankGap[rU]*0.45, 14+stagger*7)
+					bendY := chStart[rU] + dirSign*flowElbowInset(rankGap[rU], outPortIdx[ei], outPortTotal[ei], firstD.crossPos < sp[0])
 					pts = append(pts, [2]float32{sp[0], bendY}, [2]float32{firstD.crossPos, bendY})
 				}
 				for idxD, di := range e.dummies {
@@ -1113,8 +1087,7 @@ func layoutFlowchart(lines []string, measure MeasureFunc) (Diagram, error) {
 				}
 				lastD := items[e.dummies[len(e.dummies)-1]]
 				if abs32(lastD.crossPos-ep[0]) >= 1 {
-					stagger := sideStagger(inPortIdx[ei], inPortTotal[ei], lastD.crossPos < ep[0])
-					bendY2 := chEnd[rV-1] - dirSign*min(rankGap[rV-1]*0.45, 14+stagger*7)
+					bendY2 := chEnd[rV-1] - dirSign*flowElbowInset(rankGap[rV-1], inPortIdx[ei], inPortTotal[ei], lastD.crossPos < ep[0])
 					pts = append(pts, [2]float32{lastD.crossPos, bendY2}, [2]float32{ep[0], bendY2})
 				}
 			}
@@ -1443,6 +1416,14 @@ func flowPortPoint(n *flowNode, horizontal, reversedAxis, outgoing bool, off flo
 	return [2]float32{px, py}
 }
 
+// Distribute parallel bends within the near half of the open channel.
+// Clamping each bend separately makes the inner branches share a stroke.
+func flowElbowInset(span float32, index, total int, negative bool) float32 {
+	first := min(14, span/4)
+	step := min(7, (span/2-first)/float32(max(1, total-1)))
+	return first + sideStagger(index, total, negative)*step
+}
+
 func routeAdjacentFlowEdge(
 	sp, ep [2]float32,
 	chStart, chEnd float32,
@@ -1465,13 +1446,11 @@ func routeAdjacentFlowEdge(
 			return [][2]float32{sp, ep}, (chStart + chEnd) / 2, sp[1]
 		}
 		if bendNearTarget {
-			stagger := sideStagger(inIdx, inTotal, sp[1] < ep[1])
-			bendX := chEnd - dirSign*min(chSpan*0.30, 14+stagger*7)
+			bendX := chEnd - dirSign*flowElbowInset(chSpan, inIdx, inTotal, sp[1] < ep[1])
 			pts = [][2]float32{sp, {bendX, sp[1]}, {bendX, ep[1]}, ep}
 			return pts, (chStart + bendX) / 2, sp[1]
 		}
-		stagger := sideStagger(outIdx, outTotal, ep[1] < sp[1])
-		bendX := chStart + dirSign*min(chSpan*0.30, 14+stagger*7)
+		bendX := chStart + dirSign*flowElbowInset(chSpan, outIdx, outTotal, ep[1] < sp[1])
 		pts = [][2]float32{sp, {bendX, sp[1]}, {bendX, ep[1]}, ep}
 		return pts, (bendX + chEnd) / 2, ep[1]
 	}
@@ -1486,13 +1465,11 @@ func routeAdjacentFlowEdge(
 		return [][2]float32{sp, ep}, sp[0], (chStart + chEnd) / 2
 	}
 	if bendNearTarget {
-		stagger := sideStagger(inIdx, inTotal, sp[0] < ep[0])
-		bendY := chEnd - dirSign*min(chSpan*0.30, 14+stagger*7)
+		bendY := chEnd - dirSign*flowElbowInset(chSpan, inIdx, inTotal, sp[0] < ep[0])
 		pts = [][2]float32{sp, {sp[0], bendY}, {ep[0], bendY}, ep}
 		return pts, sp[0], (chStart + bendY) / 2
 	}
-	stagger := sideStagger(outIdx, outTotal, ep[0] < sp[0])
-	bendY := chStart + dirSign*min(chSpan*0.30, 14+stagger*7)
+	bendY := chStart + dirSign*flowElbowInset(chSpan, outIdx, outTotal, ep[0] < sp[0])
 	pts = [][2]float32{sp, {sp[0], bendY}, {ep[0], bendY}, ep}
 	return pts, ep[0], (bendY + chEnd) / 2
 }

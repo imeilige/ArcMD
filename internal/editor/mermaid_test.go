@@ -3,6 +3,7 @@ package editor
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/egoist/mygo/ui"
@@ -21,13 +22,26 @@ func TestMermaidReadingAndEditing(t *testing.T) {
 		t.Fatalf("expected collapsed mermaid diagram at rest, hidden=%v panel=%v", r.mermaidHidden, r.mermaidPanel)
 	}
 
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	bounds, _ := tt.Find("文档")
-	tt.ClickAt(bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mermaidTop+12)
-	tt.Frame()
-
+	nextY, rev := e.rows[2].rect.Y, e.Revision()
+	x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mermaidTop+12
+	outsideX, edgeY := int(bounds.X+r.rect.X+8), int(y-13)
+	before := tt.Image()
+	tt.ClickAt(x, y)
+	if r = e.rows[1]; !r.mermaidHidden || r.mermaidPanel != 0 || e.rows[2].rect.Y != nextY || e.Revision() != rev {
+		t.Fatal("first click should select the diagram without opening source or reflowing the page")
+	}
+	selected := tt.Image()
+	if selected.RGBAAt(int(x), edgeY) == before.RGBAAt(int(x), edgeY) ||
+		selected.RGBAAt(outsideX, edgeY) != before.RGBAAt(outsideX, edgeY) || len(e.BlockSelection()) != 0 {
+		t.Fatal("first click should highlight just the diagram")
+	}
+	tt.Advance(time.Second)
+	tt.ClickAt(x, y)
 	r = e.rows[1]
-	if r.mermaidHidden || r.mermaidPanel == 0 || r.y <= r.rect.Y+r.mermaidTop {
-		t.Fatalf("click did not expand mermaid preview + source well: hidden=%v panel=%v r.y=%v", r.mermaidHidden, r.mermaidPanel, r.y)
+	if r.mermaidHidden || r.mermaidPanel == 0 || r.y <= r.rect.Y+r.mermaidTop || e.Revision() != rev {
+		t.Fatalf("second click did not expand mermaid preview + source well: hidden=%v panel=%v r.y=%v", r.mermaidHidden, r.mermaidPanel, r.y)
 	}
 
 	e.SetSelection(r.leaf.End, r.leaf.End)
@@ -42,6 +56,69 @@ func TestMermaidReadingAndEditing(t *testing.T) {
 	tt.Frame()
 	if !e.rows[1].mermaidHidden || e.rows[1].mermaidPanel != 0 {
 		t.Fatalf("expected mermaid to collapse after leaving block")
+	}
+}
+
+func TestMermaidActivationIsLimitedToTheTarget(t *testing.T) {
+	e, tt := newTester(integralMarkdown + "\n\n" + flowMermaidMD + "\n\nAfter")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	b, _ := tt.Find("文档")
+	math, diagram := e.rows[0], e.rows[1]
+	tt.ClickAt(b.X+math.rect.X+math.rect.W/2, b.Y+math.rect.Y+math.mathTop+8)
+	x, y := b.X+diagram.rect.X+diagram.rect.W/2, b.Y+diagram.rect.Y+diagram.mermaidTop+12
+	tt.ClickAt(x, y)
+	if !e.rows[0].mathHidden || !e.rows[1].mermaidHidden || e.sourcePreview.id != diagram.leaf.Block.ID || !e.sourcePreview.selected {
+		t.Fatal("a click on a different block should move the preview selection without expanding it")
+	}
+	tt.Key(0, ui.KeyEnter)
+	if e.rows[1].mermaidHidden || !e.rows[0].mathHidden {
+		t.Fatal("Enter should expand only the selected diagram")
+	}
+	e.SetReadOnly(true)
+	tt.Frame()
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+	if !e.rows[1].mermaidHidden || !e.mermaidViewer.open {
+		t.Fatal("double-clicking in a locked document should enlarge the diagram without opening its source")
+	}
+}
+
+func TestMermaidContextMenuKeepsSourceState(t *testing.T) {
+	e, tt := newTester("Before\n\n" + flowMermaidMD + "\n\nAfter")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	focus(e, tt)
+	b, _ := tt.Find("文档")
+	r := e.rows[1]
+	x, y := b.X+r.rect.X+r.rect.W/2, b.Y+r.rect.Y+r.mermaidTop+12
+	rev := e.Revision()
+	tt.RightClickAt(x, y)
+	if !e.ctxMenuOpen || !e.rows[1].mermaidHidden || e.sourcePreview.selected || e.Revision() != rev {
+		t.Fatal("right-click should open the normal menu without selecting or expanding the preview")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.ClickAt(x, y)
+	if !e.rows[1].mermaidHidden || !e.sourcePreview.selected {
+		t.Fatal("the context menu should not count as a first click")
+	}
+	tt.ClickAt(x, y)
+	if e.rows[1].mermaidHidden {
+		t.Fatal("double click did not expand the diagram")
+	}
+
+	const selected = "flowchart"
+	r = e.rows[1]
+	e.SetSelection(r.leaf.Start, r.leaf.Start+len(selected))
+	tt.Frame()
+	p := r.layout.Caret(1)
+	tt.RightClickAt(b.X+r.x+p.X, b.Y+r.y+p.Y+p.H/2)
+	if !e.ctxMenuOpen || e.rows[1].mermaidHidden {
+		t.Fatal("right-clicking open source collapsed it")
+	}
+	if err := tt.Click("复制"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tt.Clipboard(); got != selected || e.rows[1].mermaidHidden || e.Revision() != rev {
+		t.Fatalf("copy should keep the source open without editing; copied %q, want %q", got, selected)
 	}
 }
 

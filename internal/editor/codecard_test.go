@@ -154,6 +154,158 @@ func TestCodeCardFoldChevronPreviewBadgeAndHeaderDoubleClick(t *testing.T) {
 	}
 }
 
+func TestCodeCardPointerKeepsActiveAppearance(t *testing.T) {
+	const code = "var value = 1"
+	e, tt := newTester("Before\n\n```go\n" + code + "\n```\n\n```go\nvar other = 2\n```\n\nAfter")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	a, b := e.Doc.Blocks[1].ID, e.Doc.Blocks[2].ID
+	surface, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("missing writing surface")
+	}
+	appearance := func(id string) [4]uint32 {
+		d := findCodeDecoration(t, e, id)
+		img := tt.Image()
+		pixel := func(x, y float32) uint32 {
+			p := img.RGBAAt(int(surface.X+x), int(surface.Y+y))
+			return uint32(p.R)<<16 | uint32(p.G)<<8 | uint32(p.B)
+		}
+		colors := [4]uint32{pixel(d.rect.X+d.rect.W-1, d.rect.Y+d.rect.H/2)}
+		for i := range 3 {
+			dot := codeWindowDotRect(d, i)
+			colors[i+1] = pixel(dot.X+dot.W/2, dot.Y+dot.H/2)
+		}
+		return colors
+	}
+	check := func(label string, id string, want [4]uint32) {
+		t.Helper()
+		if got := appearance(id); got != want {
+			t.Fatalf("%s: got %06x, want %06x (border, red, yellow, green)", label, got, want)
+		}
+	}
+	point := func(id string) (float32, float32) {
+		r := e.indexedRow(e.rowIDs[id])
+		return surface.X + r.x + 8, surface.Y + r.y + 7
+	}
+	x, y := point(a)
+	bx, by := point(b)
+	marginX, marginY := surface.X+e.padding/2, y
+	idle := appearance(a)
+	tt.Move(x, y)
+	lit := appearance(a)
+	for i, c := range lit {
+		if c == idle[i] {
+			t.Fatalf("hover did not light sample %d (border, red, yellow, green)", i)
+		}
+	}
+
+	tt.Press(x, y)
+	check("a press inside the card", a, lit)
+	tt.Move(bx, by)
+	check("dragging the selection into B", a, lit)
+	check("B must not light during the drag", b, idle)
+	tt.Release(bx, by)
+	check("A after release over B", a, idle)
+	check("B after release over B", b, lit)
+
+	// Keeping the caret in A should not take the highlight from the pointer.
+	tt.ClickAt(x, y)
+	d := findCodeDecoration(t, e, a)
+	copy := copyButton(d)
+	anchor, caret := e.Positions()
+	cx, cy := surface.X+copy.X+copy.W/2, surface.Y+copy.Y+copy.H/2
+	tt.Press(cx, cy)
+	check("pressing Copy", a, lit)
+	tt.Release(cx, cy)
+	check("releasing Copy", a, lit)
+	if got := tt.Clipboard(); got != code {
+		t.Fatalf("clipboard = %q, want %q", got, code)
+	}
+	if a, c := e.Positions(); a != anchor || c != caret || !e.Focused() {
+		t.Fatal("copy moved the caret or took focus from the writing surface")
+	}
+	tt.Move(bx, by)
+	tt.Key(0, ui.KeyRight)
+	check("A when hovering B with the caret in A", a, idle)
+	check("B when hovering B with the caret in A", b, lit)
+	tt.Move(marginX, marginY)
+	check("A when the pointer is in the margin", a, idle)
+	check("B when the pointer is in the margin", b, idle)
+
+	// The right-click origin, not the retained selection, owns the highlight.
+	tt.Press(x, y)
+	tt.Move(x+30, y)
+	tt.Release(x+30, y)
+	anchor, caret = e.Positions()
+	if anchor == caret {
+		t.Fatal("expected a text selection in A")
+	}
+	tt.RightClickAt(bx, by)
+	tt.Move(marginX, marginY)
+	if !e.ctxMenuOpen {
+		t.Fatal("expected the context menu")
+	}
+	check("the menu must not light the selected card", a, idle)
+	check("the menu keeps its origin lit", b, lit)
+	tt.Key(0, ui.KeyEscape)
+	check("A when the menu closes", a, idle)
+	check("B when the menu closes", b, idle)
+	if a, c := e.Positions(); a != anchor || c != caret || !e.Focused() {
+		t.Fatal("opening and closing the context menu should preserve text selection")
+	}
+
+	h := e.indexedHandle(e.handleIDs[a]).rect
+	hx, hy := surface.X+h.X+h.W/2, surface.Y+h.Y+h.H/2
+	tt.Press(hx, hy)
+	check("holding the block handle", a, lit)
+	tt.Move(marginX, hy-8)
+	if e.dragID != a || !e.dragActive {
+		t.Fatal("expected to be dragging A by its handle")
+	}
+	check("dragging A by its handle", a, lit)
+	check("B must not light during a block drag", b, idle)
+	tt.Release(marginX, hy-8)
+	check("A after releasing the handle in the margin", a, idle)
+	check("B after releasing the handle in the margin", b, idle)
+}
+
+func TestCodeBlockMenuCopyKeepsTextSelection(t *testing.T) {
+	const code = "var value = 1"
+	e, tt := newTester("Before\n\n```go\n" + code + "\n```\n\nAfter")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	id := e.Doc.Blocks[1].ID
+	surface, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("missing writing surface")
+	}
+	r := e.indexedRow(e.rowIDs[id])
+	x, y := surface.X+r.x, surface.Y+r.y+7
+	tt.Press(x+40, y)
+	tt.Move(x+8, y)
+	tt.Release(x+8, y)
+	anchor, caret := e.Positions()
+	if anchor <= caret {
+		t.Fatal("expected a backwards code text selection")
+	}
+	h := e.indexedHandle(e.handleIDs[id]).rect
+	tt.ClickAt(surface.X+h.X+h.W/2, surface.Y+h.Y+h.H/2)
+	if !e.menuOpen {
+		t.Fatal("expected the block handle menu to open")
+	}
+	if err := tt.Click("复制"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := tt.Clipboard(); got != code {
+		t.Fatalf("clipboard = %q, want the full code %q", got, code)
+	}
+	if a, c := e.Positions(); a != anchor || c != caret || !e.Focused() {
+		t.Fatalf("copy lost the original selection: (%d, %d), want (%d, %d)", a, c, anchor, caret)
+	}
+}
+
 func TestCodeCardFoldWithCaretInsideAndAutoUnfoldOnEditFindAndMenu(t *testing.T) {
 	md := "Before\n\n```python\ndef compute(x):\n    return x * 42\n```\n\nAfter"
 	e, tt := newTester(md)
@@ -471,4 +623,25 @@ func TestCodeCardCursorFeedback(t *testing.T) {
 	checkCompact("header expand pill", codeHeaderExpandButton(cd), ui.CursorPointer)
 	checkCompact("footer expand pill", ce.codeExpandRect(cd), ui.CursorPointer)
 	checkCompact("green dot (expandable)", codeWindowDotRect(cd, 2), ui.CursorPointer)
+}
+
+func TestCodeCardSetReadOnlyClearsPressedHighlight(t *testing.T) {
+	e, tt := newTester("```go\nvar x = 1\n```")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	id := e.Doc.Blocks[0].ID
+	surface, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("missing writing surface")
+	}
+	r := e.indexedRow(e.rowIDs[id])
+	tt.Press(surface.X+r.x+8, surface.Y+r.y+7)
+	if e.pressedCodeID != id {
+		t.Fatalf("pressedCodeID = %q, want %q", e.pressedCodeID, id)
+	}
+	e.SetReadOnly(true)
+	tt.Frame()
+	if e.pressedCodeID != "" {
+		t.Fatalf("SetReadOnly did not clear pressedCodeID: %q", e.pressedCodeID)
+	}
 }

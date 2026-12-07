@@ -25,20 +25,22 @@ import (
 )
 
 type spaceSummary struct {
-	ID             string      `json:"id"`
-	Name           string      `json:"name"`
-	Icon           string      `json:"icon,omitempty"`
-	Symbol         string      `json:"symbol,omitempty"`
-	Color          string      `json:"color,omitempty"`
-	Theme          space.Theme `json:"theme"`
-	Root           string      `json:"root"`
-	AttachmentsDir string      `json:"attachmentsDir,omitempty"`
-	PerDocAssets   bool        `json:"perDocAssets,omitempty"`
-	Active         bool        `json:"active"`
-	IsExternal     bool        `json:"isExternal,omitempty"`
-	Pins           []string    `json:"pins,omitempty"`
-	LastOpen       string      `json:"lastOpen,omitempty"`
-	DocCount       int         `json:"docCount"`
+	ID              string      `json:"id"`
+	Name            string      `json:"name"`
+	Icon            string      `json:"icon,omitempty"`
+	Symbol          string      `json:"symbol,omitempty"`
+	Color           string      `json:"color,omitempty"`
+	Theme           space.Theme `json:"theme"`
+	Root            string      `json:"root"`
+	AttachmentsDir  string      `json:"attachmentsDir,omitempty"`
+	PerDocAssets    bool        `json:"perDocAssets,omitempty"`
+	DocSubdirAssets bool        `json:"docSubdirAssets,omitempty"`
+	AssetsDirName   string      `json:"assetsDirName,omitempty"`
+	Active          bool        `json:"active"`
+	IsExternal      bool        `json:"isExternal,omitempty"`
+	Pins            []string    `json:"pins,omitempty"`
+	LastOpen        string      `json:"lastOpen,omitempty"`
+	DocCount        int         `json:"docCount"`
 }
 
 func (a *App) summarizeSpace(sp *space.Space, activeID string) spaceSummary {
@@ -49,20 +51,22 @@ func (a *App) summarizeSpace(sp *space.Space, activeID string) spaceSummary {
 		count = len(docs)
 	}
 	return spaceSummary{
-		ID:             sp.ID,
-		Name:           sp.Name,
-		Icon:           sp.Icon,
-		Symbol:         sp.Symbol,
-		Color:          sp.Color,
-		Theme:          space.ThemeOf(sp),
-		Root:           sp.Root,
-		AttachmentsDir: sp.AttachmentsDir,
-		PerDocAssets:   sp.PerDocAssets,
-		Active:         sp.ID == activeID,
-		IsExternal:     sp.IsExternal(),
-		Pins:           slices.Clone(sp.Pins),
-		LastOpen:       sp.LastOpen,
-		DocCount:       count,
+		ID:              sp.ID,
+		Name:            sp.Name,
+		Icon:            sp.Icon,
+		Symbol:          sp.Symbol,
+		Color:           sp.Color,
+		Theme:           space.ThemeOf(sp),
+		Root:            sp.Root,
+		AttachmentsDir:  sp.AttachmentsDir,
+		PerDocAssets:    sp.PerDocAssets,
+		DocSubdirAssets: sp.DocSubdirAssets,
+		AssetsDirName:   sp.AssetsDirName,
+		Active:          sp.ID == activeID,
+		IsExternal:      sp.IsExternal(),
+		Pins:            slices.Clone(sp.Pins),
+		LastOpen:        sp.LastOpen,
+		DocCount:        count,
 	}
 }
 
@@ -194,17 +198,19 @@ func (a *App) ctlSpaceCreate(raw []byte) (any, error) {
 
 func (a *App) ctlSpaceUpdate(raw []byte) (any, error) {
 	var p struct {
-		Space          string   `json:"space"`
-		Name           *string  `json:"name"`
-		Icon           *string  `json:"icon"`
-		Symbol         *string  `json:"symbol"`
-		Colors         []string `json:"colors"`
-		Appearance     string   `json:"appearance"`
-		Intensity      *float64 `json:"intensity"`
-		Noise          *float64 `json:"noise"`
-		AttachmentsDir *string  `json:"attachmentsDir"`
-		PerDocAssets   *bool    `json:"perDocAssets"`
-		Switch         bool     `json:"switch"`
+		Space           string   `json:"space"`
+		Name            *string  `json:"name"`
+		Icon            *string  `json:"icon"`
+		Symbol          *string  `json:"symbol"`
+		Colors          []string `json:"colors"`
+		Appearance      string   `json:"appearance"`
+		Intensity       *float64 `json:"intensity"`
+		Noise           *float64 `json:"noise"`
+		AttachmentsDir  *string  `json:"attachmentsDir"`
+		PerDocAssets    *bool    `json:"perDocAssets"`
+		DocSubdirAssets *bool    `json:"docSubdirAssets"`
+		AssetsDirName   *string  `json:"assetsDirName"`
+		Switch          bool     `json:"switch"`
 	}
 	if err := decodeParams(raw, &p); err != nil {
 		return nil, err
@@ -255,9 +261,13 @@ func (a *App) ctlSpaceUpdate(raw []byte) (any, error) {
 			return nil, errors.New("cannot set attachments folder on External space")
 		}
 		dir := strings.TrimSpace(*p.AttachmentsDir)
-		if dir == "*.assets" || dir == "${filename}.assets" {
+		switch dir {
+		case "*.assets", "${filename}.assets":
 			sp.SetPerDocAssets(true)
-		} else {
+		case "assets/${filename}", "${assets}/${filename}":
+			sp.SetAttachmentsDir("")
+			sp.SetDocSubdirAssets(true)
+		default:
 			if dir == "-" {
 				dir = ""
 			}
@@ -282,6 +292,28 @@ func (a *App) ctlSpaceUpdate(raw []byte) (any, error) {
 			return nil, errors.New("cannot set attachments folder on External space")
 		}
 		sp.SetPerDocAssets(*p.PerDocAssets)
+		delete(a.pageTrees, sp.ID)
+		a.invalidateResolvedImages()
+	}
+	if p.DocSubdirAssets != nil {
+		if sp.IsExternal() {
+			return nil, errors.New("cannot set attachments folder on External space")
+		}
+		sp.SetDocSubdirAssets(*p.DocSubdirAssets)
+		delete(a.pageTrees, sp.ID)
+		a.invalidateResolvedImages()
+	}
+	if p.AssetsDirName != nil {
+		if sp.IsExternal() {
+			return nil, errors.New("cannot set assets folder name on External space")
+		}
+		name := strings.TrimSpace(*p.AssetsDirName)
+		if name == "-" {
+			name = ""
+		}
+		if !sp.SetAssetsDirName(name) {
+			return nil, fmt.Errorf("invalid assets folder name %q", *p.AssetsDirName)
+		}
 		delete(a.pageTrees, sp.ID)
 		a.invalidateResolvedImages()
 	}

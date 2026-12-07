@@ -606,11 +606,13 @@ func (a *App) planDOCXTasks(job *docxExport) {
 								if sp != nil {
 									secSource = &document{
 										space: &space.Space{
-											ID:             sp.ID,
-											Root:           sp.Root,
-											AttachmentsDir: sp.AttachmentsDir,
-											PerDocAssets:   sp.PerDocAssets,
-											ExternalFiles:  sp.ExternalFiles,
+											ID:              sp.ID,
+											Root:            sp.Root,
+											AttachmentsDir:  sp.AttachmentsDir,
+											PerDocAssets:    sp.PerDocAssets,
+											DocSubdirAssets: sp.DocSubdirAssets,
+											AssetsDirName:   sp.AssetsDirName,
+											ExternalFiles:   sp.ExternalFiles,
 										},
 										rel: rel,
 									}

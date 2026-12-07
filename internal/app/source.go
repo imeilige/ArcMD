@@ -529,6 +529,7 @@ func (a *App) sourcePreviewOptions(c *ui.Context, d *document, width float32) ed
 	opts.Footer = nil
 	opts.Typewriter = false
 	opts.DisableFind = true
+	opts.ShowWordBadge = false
 	opts.HideReadOnlyNotice = true
 	opts.Bookmarks = nil
 	opts.ToggleBookmark = nil
@@ -954,7 +955,22 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 					d.sourceActiveSide = sourceSideCode
 					d.sourceClickPending = true
 				}
-			case ui.InputKeyDown, ui.InputText, ui.InputCommand:
+			case ui.InputText:
+				d.sourceActiveSide = sourceSideCode
+				if !d.ed.ReadOnly && ev.Text != "" {
+					a.petOnActivity(editor.ActivityType)
+				}
+			case ui.InputKeyDown:
+				d.sourceActiveSide = sourceSideCode
+				if !d.ed.ReadOnly {
+					switch ev.Key {
+					case ui.KeyEnter:
+						a.petOnActivity(editor.ActivityEnter)
+					case ui.KeyBackspace, ui.KeyDelete:
+						a.petOnActivity(editor.ActivityDelete)
+					}
+				}
+			case ui.InputCommand:
 				d.sourceActiveSide = sourceSideCode
 			}
 		})

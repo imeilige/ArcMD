@@ -791,8 +791,7 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 				padY = (o.rect.H - o.imgH) / 2
 			}
 			dst := ui.Rect{X: ox, Y: oy + padY, W: o.rect.W, H: max(1, o.rect.H-2*padY)}
-			if o.imageRes.Bitmap != nil {
-				bitmap := o.imageRes.Bitmap
+			if bitmap := o.imageRes.BitmapFor(t.Dark); bitmap != nil {
 				if !e.printing && !e.reduceMotion && dst.Y+dst.H > bounds.Y+e.Scroll.Y && dst.Y < bounds.Y+e.Scroll.Y+e.viewport {
 					frame, next := o.imageRes.frameAt(p.Now())
 					if next > 0 {
@@ -802,7 +801,7 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 				}
 				p.Image(bitmap, dst, ui.Contain)
 			} else if svg := o.imageRes.SVGFor(t.Dark); svg != nil {
-				p.Image(svg, dst, ui.Contain)
+				p.Image(svg, snapSVGRect(dst), ui.Contain)
 			} else if o.imageRes.Loading {
 				rad := min(float32(4), min(dst.W, dst.H)/4)
 				p.Fill(dst, e.page.CodeFill, rad)
@@ -867,13 +866,43 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 	}
 }
 
-// paintInlineMathPopover renders the floating monospace TeX bar beneath an
-// active inline math formula and returns the document-space caret rect inside
-// that bar when active.
+type inlineSourceScroll struct {
+	blockID, source   string
+	start, caret      int
+	width             float32
+	offset, maxOffset float32
+}
+
+const inlineSourceCaretWidth = 2
+
+func (s *inlineSourceScroll) layout(blockID string, start int, source string, caret int, caretX, textWidth, width float32, selecting bool) {
+	same := s.blockID == blockID && s.start == start
+	if !same {
+		s.offset = 0
+	}
+	s.maxOffset = max(0, textWidth-width)
+	// A manual scroll can leave the caret out of view until the next edit
+	// or caret move, rather than snapping back on the next blink frame.
+	if !selecting && (!same || s.source != source || s.caret != caret || s.width != width) {
+		if caretX < s.offset {
+			s.offset = caretX
+		} else if right := caretX + inlineSourceCaretWidth; right > s.offset+width {
+			s.offset = right - width
+		}
+	}
+	s.offset = min(max(0, s.offset), s.maxOffset)
+	s.blockID, s.start, s.source, s.caret, s.width = blockID, start, source, caret, width
+}
+
+// paintInlineMathPopover renders a clipped TeX field next to the active
+// formula and returns its caret in document coordinates. The delimiter
+// labels are outside the scrollable clip.
 func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.Theme) (ui.Rect, bool) {
+	srcLayout := e.inlinePopLayout
 	e.inlinePopRect = ui.Rect{}
 	e.inlinePopLayout = nil
 	if e.printing || e.ReadOnly || (!e.focused && !e.ctxMenuOpen) || e.inlineMath.blockID == "" {
+		e.inlineScroll = inlineSourceScroll{}
 		return ui.Rect{}, false
 	}
 	idx, ok := e.rowIDs[e.inlineMath.blockID]
@@ -890,22 +919,50 @@ func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.The
 		}
 		dx, dy := e.visualOffset(r)
 		anchorX := bounds.X + r.x + dx + o.rect.X
-		anchorY := bounds.Y + r.y + dy + o.rect.Y + o.rect.H + 6
+		anchorY := bounds.Y + r.y + dy + o.rect.Y
+		visible := p.Visible()
+		left, right := max(bounds.X, visible.X), min(bounds.X+bounds.W, visible.X+visible.W)
+		top, bottom := max(bounds.Y, visible.Y), min(bounds.Y+bounds.H, visible.Y+visible.H)
+		if anchorY+o.rect.H <= top || anchorY >= bottom {
+			return ui.Rect{}, false
+		}
 		delim := ui.ShapeText("$", ui.Font{Family: "monospace", Size: 12.5}, 0)
 		dw, dh := delim.Size()
-		srcLayout := ui.ShapeText(o.source, ui.Font{Family: "monospace", Size: 13}, 0)
+		if srcLayout == nil || e.inlineScroll.source != o.source {
+			srcLayout = ui.ShapeText(o.source, ui.Font{Family: "monospace", Size: 13}, 0)
+		}
 		sw, sh := srcLayout.Size()
 		sh = max(sh, 18)
-		hint := ui.ShapeText(i18n.T("输入公式"), ui.Font{Family: "system-ui", Size: 12}, 0)
-		hw, hh := hint.Size()
-		innerW := sw
+		srcStart := r.leaf.Start + o.start + 1
+		srcLen := document.Len(o.source)
+		localCaret := max(0, min(srcLen, e.Caret-srcStart))
+		cr := srcLayout.Caret(localCaret)
+		textWidth := max(sw, cr.X) + inlineSourceCaretWidth
+		preferredWidth := textWidth
+		var hint *ui.TextLayout
+		var hintH float32
 		if o.source == "" {
-			innerW = max(innerW, hw+4)
+			hint = ui.ShapeText(i18n.T("输入公式"), ui.Font{Family: "system-ui", Size: 12}, 0)
+			var hintW float32
+			hintW, hintH = hint.Size()
+			preferredWidth = max(preferredWidth, hintW+4)
 		}
-		popW := max(116, min(max(116, bounds.W-28), dw*2+innerW+30))
+		const pad, gap = 10, 6
+		inset := pad + dw + gap
+		margin := min(14, (right-left)/8)
+		popW := min(max(116, 2*inset+preferredWidth), right-left-2*margin)
 		popH := max(30, sh+12)
-		popX := min(max(bounds.X+14, anchorX), max(bounds.X+14, bounds.X+bounds.W-14-popW))
-		pop := ui.Rect{X: popX, Y: anchorY, W: popW, H: popH}
+		if popW <= 2*inset+inlineSourceCaretWidth || popH > bottom-top {
+			return ui.Rect{}, false
+		}
+		popX := min(max(left+margin, anchorX), right-margin-popW)
+		popY := anchorY + o.rect.H + gap
+		if popY+popH > bottom {
+			popY = anchorY - gap - popH
+		}
+		pop := ui.Rect{X: popX, Y: min(max(top, popY), bottom-popH), W: popW, H: popH}
+		source := ui.Rect{X: pop.X + inset, Y: pop.Y, W: pop.W - 2*inset, H: popH}
+		e.inlineScroll.layout(r.leaf.Block.ID, o.start, o.source, localCaret, cr.X, textWidth, source.W, e.dragging && e.selectionDrag.inlineMath)
 
 		p.Shadow(pop, 8, 0, 4, 14, 0, e.page.MathShadow)
 		p.Fill(pop, e.page.Popover, 8)
@@ -915,37 +972,34 @@ func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.The
 		}
 		p.Stroke(pop, border, 8, 1)
 
-		textX := pop.X + 10 + dw + 6
+		textX := source.X - e.inlineScroll.offset
 		textY := pop.Y + (pop.H-sh)/2
-		p.TextLayout(delim, pop.X+10, pop.Y+(pop.H-dh)/2, e.page.Caption)
-		p.TextLayout(delim, pop.X+pop.W-10-dw, pop.Y+(pop.H-dh)/2, e.page.Caption)
+		p.TextLayout(delim, pop.X+pad, pop.Y+(pop.H-dh)/2, e.page.Caption)
+		p.TextLayout(delim, pop.X+pop.W-pad-dw, pop.Y+(pop.H-dh)/2, e.page.Caption)
 
-		srcStart := r.leaf.Start + o.start + 1
-		srcLen := document.Len(o.source)
 		e.inlinePopRect = ui.Rect{X: pop.X - bounds.X, Y: pop.Y - bounds.Y, W: pop.W, H: pop.H}
-		e.inlinePopTextX = textX - bounds.X
+		e.inlinePopSource = ui.Rect{X: source.X - bounds.X, Y: source.Y - bounds.Y, W: source.W, H: source.H}
 		e.inlinePopLayout = srcLayout
-		e.inlinePopStart = srcStart
-		e.inlinePopLen = srcLen
+		e.inlinePopStart, e.inlinePopLen = srcStart, srcLen
 
-		if e.Anchor != e.Caret {
-			selLo := max(0, min(srcLen, min(e.Anchor, e.Caret)-srcStart))
-			selHi := max(0, min(srcLen, max(e.Anchor, e.Caret)-srcStart))
-			for _, sr := range srcLayout.SelectionRects(ui.TextInputRange{Start: selLo, End: selHi}) {
-				p.Fill(ui.Rect{X: textX + sr.X, Y: textY + sr.Y, W: sr.W, H: sr.H}, t.Selection, 2)
+		p.Clip(source, 0, func() {
+			if e.Anchor != e.Caret {
+				selLo := max(0, min(srcLen, min(e.Anchor, e.Caret)-srcStart))
+				selHi := max(0, min(srcLen, max(e.Anchor, e.Caret)-srcStart))
+				for _, sr := range srcLayout.SelectionRects(ui.TextInputRange{Start: selLo, End: selHi}) {
+					p.Fill(ui.Rect{X: textX + sr.X, Y: textY + sr.Y, W: sr.W, H: sr.H}, t.Selection, 2)
+				}
 			}
-		}
-		if o.source == "" {
-			p.TextLayout(hint, textX+2, pop.Y+(pop.H-hh)/2, e.page.Placeholder)
-		} else {
-			p.TextLayout(srcLayout, textX, textY, t.Text)
-		}
-		localCaret := max(0, min(srcLen, e.Caret-srcStart))
-		cr := srcLayout.Caret(localCaret)
+			if hint != nil {
+				p.TextLayout(hint, textX+2, pop.Y+(pop.H-hintH)/2, e.page.Placeholder)
+			} else {
+				p.TextLayout(srcLayout, textX, textY, t.Text)
+			}
+		})
 		caretDoc := ui.Rect{
 			X: (textX - bounds.X) + cr.X,
 			Y: (textY - bounds.Y) + cr.Y,
-			W: 2,
+			W: inlineSourceCaretWidth,
 			H: max(16, sh),
 		}
 		return caretDoc, true
@@ -954,8 +1008,45 @@ func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.The
 }
 
 func (e *Editor) inlineMathSourceIndex(x float32) int {
-	idx := e.inlinePopLayout.IndexAt(ui.Point{X: x - e.inlinePopTextX})
+	r := e.inlinePopSource
+	localX := min(max(0, x-r.X), r.W) + e.inlineScroll.offset
+	idx := e.inlinePopLayout.IndexAt(ui.Point{X: localX})
 	return e.inlinePopStart + max(0, min(e.inlinePopLen, idx))
+}
+
+func (e *Editor) scrollInlineMathSource(ev ui.InputEvent) bool {
+	if ev.Kind != ui.InputScroll || e.inlineScroll.maxOffset <= 0 || !e.inInlineMathPopover(ev.X, ev.Y) {
+		return false
+	}
+	delta := ev.DX
+	if ev.Mods&ui.Shift != 0 && delta == 0 {
+		delta = ev.DY
+	} else if abs32(delta) < abs32(ev.DY) {
+		return false
+	}
+	if delta == 0 {
+		return false
+	}
+	s := &e.inlineScroll
+	s.offset = min(max(0, s.offset+delta), s.maxOffset)
+	return true
+}
+
+// scrollInlineMathSelection extends a drag beyond the field's text clip
+// horizontally without scrolling the underlying document.
+func (e *Editor) scrollInlineMathSelection(x, dt float32) bool {
+	s := &e.inlineScroll
+	if e.inlinePopLayout == nil || s.maxOffset <= 0 {
+		return false
+	}
+	r := e.inlinePopSource
+	distance := x - min(max(r.X, x), r.X+r.W)
+	if distance == 0 || distance < 0 && s.offset <= 0 || distance > 0 && s.offset >= s.maxOffset {
+		return false
+	}
+	speed := 480 * min(1, max(-1, distance/32))
+	s.offset = min(max(0, s.offset+speed*dt), s.maxOffset)
+	return true
 }
 
 func (e *Editor) exitInlineMath() bool {

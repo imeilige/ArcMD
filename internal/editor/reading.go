@@ -23,6 +23,7 @@ func (e *Editor) SetReadOnly(on bool) {
 	e.pairs = nil
 	e.dragID = ""
 	e.dragging = false
+	e.pressedCodeID = ""
 	e.resizing = nil
 	e.imageResize = imageResize{}
 	e.imageCaptionID = ""

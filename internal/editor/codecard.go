@@ -369,6 +369,46 @@ func scaleColorAlpha(c ui.Color, factor float32) ui.Color {
 	return c.Alpha(float32(c.A) / 255 * factor)
 }
 
+func (e *Editor) codeCardAt(x, y float32) string {
+	for i := range e.decorationSpace.between(y, y) {
+		d := e.indexedDecoration(i)
+		if d.kind == "code" && d.rect.Contains(x, y) {
+			return d.id
+		}
+	}
+	return ""
+}
+
+// codeCardInteraction keeps the initiating card lit while a press, block drag,
+// or menu owns the pointer. The caret and selection never affect this highlight.
+func (e *Editor) codeCardInteraction() (id string, held bool) {
+	switch {
+	case e.ctxMenuOpen:
+		return e.contextCodeID, true
+	case e.menuOpen:
+		return e.menuID, true
+	case e.langOpen:
+		return e.langID, true
+	case e.dragID != "":
+		return e.dragID, true
+	case e.pressedCodeID != "":
+		return e.pressedCodeID, true
+	default:
+		return "", false
+	}
+}
+
+func (e *Editor) codeCardHoverTarget(d decoration) float32 {
+	if id, held := e.codeCardInteraction(); held {
+		if id != "" && d.id == id {
+			return 1
+		}
+	} else if e.hovered(d.rect, 0) {
+		return 1
+	}
+	return 0
+}
+
 func (e *Editor) codeVisualMetrics(d decoration) (cardH, openT, hoverT float32) {
 	z := codeDecZoom(d)
 	cardH = d.rect.H
@@ -377,8 +417,8 @@ func (e *Editor) codeVisualMetrics(d decoration) (cardH, openT, hoverT float32) 
 	} else {
 		openT = 1
 	}
-	if !e.printing && (e.hovered(d.rect, 0) || (e.langOpen && e.langID == d.id)) {
-		hoverT = 1
+	if !e.printing {
+		hoverT = e.codeCardHoverTarget(d)
 	}
 	if e.printing || e.reduceMotion || e.motion.codeCards == nil {
 		return cardH, openT, hoverT
@@ -394,7 +434,7 @@ func (e *Editor) codeVisualMetrics(d decoration) (cardH, openT, hoverT float32) 
 // paintCodeCardDecoration paints the Ray.so card elevation, body, window header
 // bar, traffic-light dots, fold chevron, language selector pill, folded single-line
 // preview, and gutter line numbers before selection and syntax text are drawn.
-func (e *Editor) paintCodeCardDecoration(p *ui.Painter, bounds ui.Rect, d decoration, ddx, ddy float32, t *ui.Theme) {
+func (e *Editor) paintCodeCardDecoration(p *ui.Painter, bounds ui.Rect, d decoration, ddx, ddy float32) {
 	pg := e.page
 	cc := pg.CodeCard
 	z := codeDecZoom(d)
@@ -474,13 +514,18 @@ func (e *Editor) paintCodeCardDecoration(p *ui.Painter, bounds ui.Rect, d decora
 	if card.W > 4 && card.H > 4 && cc.InnerRim.A > 0 {
 		p.Stroke(ui.Rect{X: card.X + 1, Y: card.Y + 1, W: card.W - 2, H: card.H - 2}, cc.InnerRim, max(0, rad-1), 1)
 	}
-	border := pg.CodeBorder.Mix(cc.BorderHover, hoverT)
-	p.Stroke(card, border, rad, 1)
+	// An in-progress operation highlights exactly its own card, even while
+	// the ordinary hover animation is still catching up.
+	highlightT := hoverT
+	if _, held := e.codeCardInteraction(); !e.printing && held {
+		highlightT = e.codeCardHoverTarget(d)
+	}
+	p.Stroke(card, pg.CodeBorder.Mix(cc.BorderHover, highlightT), rad, 1)
 
-	e.paintCodeHeaderLeft(p, bounds, d, ddx, ddy, openT, hoverT)
+	e.paintCodeHeaderLeft(p, bounds, d, ddx, ddy, openT, highlightT)
 }
 
-func (e *Editor) paintCodeHeaderLeft(p *ui.Painter, bounds ui.Rect, d decoration, ddx, ddy, openT, hoverT float32) {
+func (e *Editor) paintCodeHeaderLeft(p *ui.Painter, bounds ui.Rect, d decoration, ddx, ddy, openT, highlightT float32) {
 	cc := e.page.CodeCard
 	z := codeDecZoom(d)
 
@@ -491,7 +536,7 @@ func (e *Editor) paintCodeHeaderLeft(p *ui.Painter, bounds ui.Rect, d decoration
 			dr.X += bounds.X + ddx
 			dr.Y += bounds.Y + ddy
 			r := dr.W / 2
-			col := cc.DotRest.Mix(dotTargets[i], hoverT)
+			col := cc.DotRest.Mix(dotTargets[i], highlightT)
 			p.Fill(dr, col, r)
 			if cc.DotRim.A > 0 {
 				p.Stroke(dr, cc.DotRim, r, 1)

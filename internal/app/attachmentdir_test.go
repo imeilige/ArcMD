@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -611,5 +614,381 @@ func TestPerDocumentAssetsLifecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(sp.Root, "Archive", "架构总结 2.assets", "diagram.png")); err != nil {
 		t.Fatalf("restored Archive/架构总结 2.assets/diagram.png missing: %v", err)
+	}
+}
+
+func TestPasteImageTimestampNaming(t *testing.T) {
+	a, tt := dropApp(t)
+	a.pasteNow = func() time.Time { return time.Date(2026, 12, 6, 19, 30, 45, 0, time.Local) }
+	_, pngBytes := pngFile(t, "s.png")
+	gifBytes := encodeAppTestAnimatedGIF(t, 16, 16, 2, 10)
+
+	ed := a.doc.ed
+	ed.SetSelection(ed.Len(), ed.Len())
+	ed.RequestFocus = true
+	tt.Frame()
+
+	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, pngBytes))))
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+	if got := blockList(a); got[len(got)-1] != "image:assets/20261206-193045.png" {
+		t.Fatalf("pasted PNG URL = %q", got)
+	}
+	// Same-second collision gets -2.png.
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+	if got := blockList(a); got[len(got)-1] != "image:assets/20261206-193045-2.png" {
+		t.Fatalf("second PNG URL = %q", got)
+	}
+	// Raw GIF saves as .gif with timestamp.
+	a.pasteImage(gifBytes)
+	tt.Frame()
+	if got := blockList(a); got[len(got)-1] != "image:assets/20261206-193045.gif" {
+		t.Fatalf("pasted GIF URL = %q", got)
+	}
+}
+
+func TestBesideDocSubdirAssetsLifecycle(t *testing.T) {
+	a, tt := dropApp(t)
+	settle(tt)
+	sp := a.state.ActiveSpace()
+
+	// 1. Choose "文档旁的 assets/文档名" from Space menu.
+	if err := tt.RightClick(sp.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("附件目录", "文档旁的 assets/文档名"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !sp.DocSubdirAssets || sp.PerDocAssets || sp.AttachmentsDir != "" {
+		t.Fatalf("menu did not enable beside-doc subdir mode: %+v", sp)
+	}
+
+	// 2. Create untitled doc, insert image -> assets/未命名/diagram.png, then title auto-renames.
+	a.newDoc("")
+	tt.Frame()
+	img, data := pngFile(t, "diagram.png")
+	a.insertImages([]string{img}, -1)
+	if !a.flush() {
+		t.Fatal("flush failed")
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "assets", "未命名", "diagram.png")); err != nil {
+		t.Fatalf("expected assets/未命名/diagram.png: %v", err)
+	}
+	a.doc.ed.SetSelection(0, 0)
+	a.doc.ed.RequestFocus = true
+	tt.Frame()
+	tt.Type("Plan Notes")
+	saveSettle(tt)
+	if a.doc.rel != "Plan Notes.md" {
+		t.Fatalf("doc rel = %q, want Plan Notes.md", a.doc.rel)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "assets", "未命名")); !os.IsNotExist(err) {
+		t.Fatalf("old assets/未命名 survived: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(sp.Root, "assets", "Plan Notes", "diagram.png")); err != nil || string(got) != string(data) {
+		t.Fatalf("renamed subdir missing diagram.png: %v", err)
+	}
+	if got := blockList(a); !slices.Contains(got, "image:assets/Plan%20Notes/diagram.png") {
+		t.Fatalf("blocks after title rename = %q", got)
+	}
+
+	// 3. Inline rename Plan Notes.md -> Roadmap.md updates assets/Roadmap/ and disk markdown.
+	_ = history.Record(sp.Root, a.doc.rel, a.doc.diskText, time.Now(), true)
+	a.startRename("Plan Notes.md")
+	a.newName = "Roadmap"
+	a.commitRename()
+	if a.doc.rel != "Roadmap.md" {
+		t.Fatalf("after commitRename: %q", a.doc.rel)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "assets", "Roadmap", "diagram.png")); err != nil {
+		t.Fatalf("expected assets/Roadmap/diagram.png: %v", err)
+	}
+	if md, err := vault.Read(sp.Root, "Roadmap.md"); err != nil || !strings.Contains(md, "assets/Roadmap/diagram.png") {
+		t.Fatalf("disk markdown not updated: %q, %v", md, err)
+	}
+
+	// 4. Same-dir duplicate creates isolated assets/Roadmap 2/diagram.png.
+	dupRel, err := a.copyWithResources(sp, "Roadmap.md", sp, "")
+	if err != nil || dupRel != "Roadmap 2.md" {
+		t.Fatalf("copyWithResources = %q, %v", dupRel, err)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "assets", "Roadmap 2", "diagram.png")); err != nil {
+		t.Fatalf("duplicate missing assets/Roadmap 2/diagram.png: %v", err)
+	}
+	if md, err := vault.Read(sp.Root, "Roadmap 2.md"); err != nil || !strings.Contains(md, "assets/Roadmap%202/diagram.png") {
+		t.Fatalf("duplicate markdown = %q, %v", md, err)
+	}
+
+	// 5. Move Roadmap.md into Archive/ -> moves assets/Roadmap/ to Archive/assets/Roadmap/ without double nesting.
+	if _, err := vault.Mkdir(sp.Root, "", "Archive"); err != nil {
+		t.Fatal(err)
+	}
+	a.moveInto("Roadmap.md", "Archive")
+	if _, err := os.Stat(filepath.Join(sp.Root, "assets", "Roadmap")); !os.IsNotExist(err) {
+		t.Fatalf("old assets/Roadmap remained: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "Archive", "assets", "Roadmap", "diagram.png")); err != nil {
+		t.Fatalf("moved Archive/assets/Roadmap/diagram.png missing: %v", err)
+	}
+
+	// 6. Cleanup unused attachment inside Archive/assets/Roadmap/ removes file and empty subdirs.
+	orphanFull := filepath.Join(sp.Root, "Archive", "assets", "Roadmap", "orphan.png")
+	if err := os.WriteFile(orphanFull, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Also test an isolated empty-after-cleanup subdir for another doc.
+	emptyOrphanDir := filepath.Join(sp.Root, "Archive", "assets", "EmptyDoc", "unused.png")
+	_ = os.MkdirAll(filepath.Dir(emptyOrphanDir), 0o755)
+	_ = os.WriteFile(emptyOrphanDir, data, 0o644)
+	a.trashFile = os.RemoveAll
+	a.openAttachmentCleanup(sp)
+	tt.Frame()
+	if !a.cleanupModal.open || !tt.HasText("Archive/assets/Roadmap/orphan.png") || !tt.HasText("Archive/assets/EmptyDoc/unused.png") {
+		t.Fatalf("cleanup modal missed subdir orphans: %v", tt.Texts())
+	}
+	if err := tt.Click("移至废纸篓 (2)"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, err := os.Stat(filepath.Join(sp.Root, "Archive", "assets", "EmptyDoc")); !os.IsNotExist(err) {
+		t.Fatalf("empty subdir Archive/assets/EmptyDoc was not pruned: %v", err)
+	}
+
+	// 7. Trash and restore Archive/Roadmap.md when name is taken -> Archive/Roadmap 2 + Archive/assets/Roadmap 2.
+	var trashedPaths []string
+	a.trashFile = func(p string) error {
+		trashedPaths = append(trashedPaths, p)
+		return os.RemoveAll(p)
+	}
+	a.trash("Archive/Roadmap.md")
+	if len(trashedPaths) != 2 {
+		t.Fatalf("expected both doc and assets/Roadmap trashed, got %v", trashedPaths)
+	}
+	_ = vault.Write(sp.Root, "Archive/Roadmap.md", "# Taken\n")
+	items, _ := a.bin.List(time.Now())
+	var docItemIdx = -1
+	for i, it := range items {
+		if it.Path == "Archive/Roadmap.md" {
+			docItemIdx = i
+			break
+		}
+	}
+	if docItemIdx < 0 {
+		t.Fatalf("trashed Archive/Roadmap.md missing from bin: %+v", items)
+	}
+	a.restoreDeleted(items[docItemIdx])
+	restoredMD, err := vault.Read(sp.Root, "Archive/Roadmap 2.md")
+	if err != nil || !strings.Contains(restoredMD, "assets/Roadmap%202/diagram.png") {
+		t.Fatalf("restored doc URL not updated: %q, %v", restoredMD, err)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "Archive", "assets", "Roadmap 2", "diagram.png")); err != nil {
+		t.Fatalf("restored Archive/assets/Roadmap 2/diagram.png missing: %v", err)
+	}
+}
+
+func TestSpaceFolderDocSubdirAndConflictResolution(t *testing.T) {
+	a, tt := dropApp(t)
+	settle(tt)
+	sp := a.state.ActiveSpace()
+	testAttachmentFolder(t, a, "media")
+
+	// Toggle "按文档名建子目录" from Space menu.
+	if err := tt.RightClick(sp.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("附件目录", "按文档名建子目录"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if sp.AttachmentsDir != "media" || !sp.DocSubdirAssets {
+		t.Fatalf("menu did not toggle DocSubdirAssets: %+v", sp)
+	}
+
+	// Unique stem doc uses media/unique/.
+	_ = vault.Write(sp.Root, "a/unique.md", "# Unique\n")
+	// Conflicting stem docs a/notes.md and b/notes.md use media/a-notes/ and media/b-notes/.
+	_ = vault.Write(sp.Root, "a/notes.md", "# Notes A\n")
+	_ = vault.Write(sp.Root, "b/notes.md", "# Notes B\n")
+	a.refreshTree()
+
+	img1, _ := pngFile(t, "u.png")
+	a.open("a/unique.md")
+	a.insertImages([]string{img1}, -1)
+	if !a.flush() {
+		t.Fatal("flush unique failed")
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "media", "unique", "u.png")); err != nil {
+		t.Fatalf("expected media/unique/u.png: %v", err)
+	}
+
+	imgA, _ := pngFile(t, "ca.png")
+	a.open("a/notes.md")
+	a.insertImages([]string{imgA}, -1)
+	if !a.flush() {
+		t.Fatal("flush a/notes failed")
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "media", "a-notes", "ca.png")); err != nil {
+		t.Fatalf("expected media/a-notes/ca.png: %v", err)
+	}
+
+	imgB, _ := pngFile(t, "cb.png")
+	a.open("b/notes.md")
+	a.insertImages([]string{imgB}, -1)
+	if !a.flush() {
+		t.Fatal("flush b/notes failed")
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "media", "b-notes", "cb.png")); err != nil {
+		t.Fatalf("expected media/b-notes/cb.png: %v", err)
+	}
+
+	// Moving a/unique.md to root updates ../media/unique/u.png -> media/unique/u.png.
+	a.moveInto("a/unique.md", "")
+	if md, err := vault.Read(sp.Root, "unique.md"); err != nil || !strings.Contains(md, "(media/unique/u.png)") {
+		t.Fatalf("moved doc did not rebase relative URL: %q, %v", md, err)
+	}
+
+	// Renaming unique.md -> solo.md migrates media/unique/ -> media/solo/ and relinks.
+	a.startRename("unique.md")
+	a.newName = "solo"
+	a.commitRename()
+	if _, err := os.Stat(filepath.Join(sp.Root, "media", "solo", "u.png")); err != nil {
+		t.Fatalf("renamed media/solo/u.png missing: %v", err)
+	}
+	if md, err := vault.Read(sp.Root, "solo.md"); err != nil || !strings.Contains(md, "(media/solo/u.png)") {
+		t.Fatalf("renamed doc URL not updated: %q, %v", md, err)
+	}
+
+	// Orphan cleanup finds files under media/a-notes/orphan.png.
+	orphan := filepath.Join(sp.Root, "media", "a-notes", "orphan.png")
+	_ = os.WriteFile(orphan, []byte("png"), 0o644)
+	unused := a.scanUnusedAttachments(sp)
+	found := false
+	for _, it := range unused {
+		if it.rel == "media/a-notes/orphan.png" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("orphan under media/a-notes/ not detected: %+v", unused)
+	}
+}
+
+func TestCustomAssetsDirNameModalAndTreeHiding(t *testing.T) {
+	a, tt := dropApp(t)
+	settle(tt)
+	sp := a.state.ActiveSpace()
+
+	// Open modal via Space menu -> "自定义默认目录名…".
+	if err := tt.RightClick(sp.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("附件目录", "自定义默认目录名…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.assetsNameModal.open {
+		t.Fatal("expected assetsDirNameModal to open")
+	}
+
+	// Invalid name shows warning and keeps modal open on OK click.
+	a.assetsNameModal.name = "bad/name"
+	tt.Frame()
+	if !tt.HasText("目录名不能为空白符号") {
+		t.Fatalf("expected validation hint, got %v", tt.Texts())
+	}
+
+	// Valid custom name "images" persists, hides images/ in tree, and is used on insert.
+	a.assetsNameModal.name = "images"
+	tt.Frame()
+	if err := tt.Click("确定"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.assetsNameModal.open || sp.AssetsDirName != "images" {
+		t.Fatalf("modal failed to save custom name: open=%v dir=%q", a.assetsNameModal.open, sp.AssetsDirName)
+	}
+
+	img, _ := pngFile(t, "pic.png")
+	a.insertImages([]string{img}, -1)
+	if !a.flush() {
+		t.Fatal("flush failed")
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "images", "pic.png")); err != nil {
+		t.Fatalf("expected images/pic.png: %v", err)
+	}
+	a.refreshTree()
+	if vault.Find(a.tree, "images") != nil {
+		t.Fatal("sidebar tree exposed custom attachment folder images/")
+	}
+
+	// Enable beside-doc subdir mode with custom name -> images/<doc>/pic2.png.
+	a.setBesideDocSubdirAssets(sp)
+	img2, _ := pngFile(t, "pic2.png")
+	a.insertImages([]string{img2}, -1)
+	if !a.flush() {
+		t.Fatal("flush failed")
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "images", "Drop", "pic2.png")); err != nil {
+		t.Fatalf("expected images/Drop/pic2.png: %v", err)
+	}
+
+	// Orphan cleanup covers custom images/ and images/<doc>/ directories.
+	orphan := filepath.Join(sp.Root, "images", "Drop", "unused.png")
+	_ = os.WriteFile(orphan, []byte("unused"), 0o644)
+	unused := a.scanUnusedAttachments(sp)
+	if len(unused) != 1 || unused[0].rel != "images/Drop/unused.png" {
+		t.Fatalf("scanUnusedAttachments under custom dir = %+v", unused)
+	}
+}
+
+func TestAgentCtlSpaceUpdateDocSubdirAndAssetsName(t *testing.T) {
+	cfg := testControlConfig(t)
+	created, live := mustControl(t, cfg, "space.create", map[string]any{
+		"name":    "CliSpace",
+		"starter": true,
+		"switch":  true,
+	})
+	if live || created["name"] != "CliSpace" {
+		t.Fatalf("unexpected space.create: %+v, live=%v", created, live)
+	}
+
+	res1, _ := mustControl(t, cfg, "space.update", map[string]any{
+		"space":           "CliSpace",
+		"docSubdirAssets": true,
+		"assetsDirName":   "media-box",
+	})
+	if res1["docSubdirAssets"] != true || res1["assetsDirName"] != "media-box" {
+		t.Fatalf("space.update mismatch: %+v", res1)
+	}
+
+	// Alias attachmentsDir = "assets/${filename}" clears folder and turns on docSubdirAssets.
+	res2, _ := mustControl(t, cfg, "space.update", map[string]any{
+		"space":          "CliSpace",
+		"attachmentsDir": "media",
+	})
+	if res2["attachmentsDir"] != "media" || res2["docSubdirAssets"] != true {
+		t.Fatalf("space.update attachmentsDir+docSubdir mismatch: %+v", res2)
+	}
+	res3, _ := mustControl(t, cfg, "space.update", map[string]any{
+		"space":          "CliSpace",
+		"attachmentsDir": "assets/${filename}",
+	})
+	if res3["attachmentsDir"] != nil || res3["docSubdirAssets"] != true {
+		t.Fatalf("space.update alias mismatch: %+v", res3)
+	}
+
+	// Invalid assetsDirName is rejected.
+	raw, _ := json.Marshal(map[string]any{
+		"space":         "CliSpace",
+		"assetsDirName": "../bad",
+	})
+	if _, _, err := ExecuteControl(context.Background(), cfg, ControlRequest{
+		Action: "space.update",
+		Params: raw,
+	}); err == nil {
+		t.Fatal("expected invalid assetsDirName error")
 	}
 }

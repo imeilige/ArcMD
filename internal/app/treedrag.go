@@ -53,9 +53,35 @@ func readTree(sp *space.Space) ([]*vault.Node, error) {
 	nodes, err := vault.Tree(sp.Root)
 	if err == nil {
 		nodes = dropTreeFolder(nodes, attachmentFolder(sp))
+		if sp.AssetsDirName != "" {
+			nodes = dropTreeAssetsName(nodes, sp.AssetsDirName)
+		}
 	}
 	arrangeNodes(sp, "", nodes)
 	return nodes, err
+}
+
+// dropTreeAssetsName hides any folder matching the space's custom
+// beside-document attachment folder name from the sidebar tree.
+func dropTreeAssetsName(nodes []*vault.Node, name string) []*vault.Node {
+	if name == "" {
+		return nodes
+	}
+	var filter func(nodes []*vault.Node) []*vault.Node
+	filter = func(nodes []*vault.Node) []*vault.Node {
+		out := make([]*vault.Node, 0, len(nodes))
+		for _, n := range nodes {
+			if n.Dir {
+				if n.Name == name {
+					continue
+				}
+				n.Children = filter(n.Children)
+			}
+			out = append(out, n)
+		}
+		return out
+	}
+	return filter(nodes)
 }
 
 // dropTreeFolder hides the space's attachment folder from the tree, and the

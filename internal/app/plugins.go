@@ -1507,6 +1507,7 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 			Name:           sp.Name,
 			Root:           sp.Root,
 			AttachmentsDir: sp.AttachmentsDir,
+			AssetsDirName:  sp.AssetsDirName,
 		})
 	}
 	dirty := map[plugin.SpaceFileKey]bool{}

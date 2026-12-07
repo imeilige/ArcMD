@@ -12,7 +12,8 @@ import (
 // openSystemFile handles file associations and command-line documents. The
 // deepest existing folder space wins. External files share one collection;
 // opening a Markdown file never converts it or copies the user's document.
-func (a *App) openSystemFile(file string) bool {
+// shown, when given, is passed on to openAnywhere.
+func (a *App) openSystemFile(file string, shown ...func(*document)) bool {
 	full, err := filepath.Abs(file)
 	if err == nil {
 		full, err = filepath.EvalSymlinks(full)
@@ -71,7 +72,7 @@ func (a *App) openSystemFile(file string) bool {
 		}
 		a.saveState()
 	}
-	if !a.openAnywhere(target.ID, rel) {
+	if !a.openAnywhere(target.ID, rel, shown...) {
 		return false
 	}
 	a.focus = false

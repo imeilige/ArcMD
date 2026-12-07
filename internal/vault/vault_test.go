@@ -476,3 +476,53 @@ func TestListStatAndTreeModified(t *testing.T) {
 		t.Fatalf("folder Modified %v older than child %v", folderNode.Modified, nestedNode.Modified)
 	}
 }
+
+func TestDocSubdirAssetsHelpersAndCustomAssetsName(t *testing.T) {
+	if !IsAssetsDirNameWith("assets", "") || !IsAssetsDirNameWith("Plan.assets", "") {
+		t.Fatal("IsAssetsDirNameWith should keep default assets and *.assets recognition")
+	}
+	if !IsAssetsDirNameWith("images", "images") || IsAssetsDirNameWith("other", "images") {
+		t.Fatal("IsAssetsDirNameWith custom name mismatch")
+	}
+	if got := DocAssetSubdirName("notes/Plan.md"); got != "Plan" {
+		t.Fatalf("DocAssetSubdirName = %q, want Plan", got)
+	}
+	if got := DocAssetSubdirName(".hidden.md"); got != "" {
+		t.Fatalf("DocAssetSubdirName hidden = %q, want empty", got)
+	}
+	if got := DocSubdirAssetsDirName("notes/Plan.md", ""); got != "assets/Plan" {
+		t.Fatalf("DocSubdirAssetsDirName default = %q, want assets/Plan", got)
+	}
+	if got := DocSubdirAssetsDirName("notes/Plan.md", "images"); got != "images/Plan" {
+		t.Fatalf("DocSubdirAssetsDirName custom = %q, want images/Plan", got)
+	}
+	if got := DocSubdirAssetsRel("Plan.md", ""); got != "assets/Plan" {
+		t.Fatalf("DocSubdirAssetsRel root = %q, want assets/Plan", got)
+	}
+	if got := DocSubdirAssetsRel("notes/Plan.md", "images"); got != "notes/images/Plan" {
+		t.Fatalf("DocSubdirAssetsRel nested = %q, want notes/images/Plan", got)
+	}
+
+	root := t.TempDir()
+	if err := Write(root, "notes/Plan.md", "# Plan\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(root, "notes/images/Plan/a.png", "png"); err != nil {
+		t.Fatal(err)
+	}
+	rel, full, ok := ExclusiveDocSubdirAssets(root, "notes/Plan.md", "images")
+	if !ok || rel != "notes/images/Plan" || full != filepath.Join(root, "notes", "images", "Plan") {
+		t.Fatalf("ExclusiveDocSubdirAssets = %q, %q, %v", rel, full, ok)
+	}
+	// Sibling with the same stem (case-insensitively) denies exclusivity.
+	if err := Write(root, "notes/plan.arcmd", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := ExclusiveDocSubdirAssets(root, "notes/Plan.md", "images"); ok {
+		t.Fatal("ExclusiveDocSubdirAssets should be false when sibling shares stem")
+	}
+	// ignoreBase lets a rename/check exclude a known file.
+	if _, _, ok := ExclusiveDocSubdirAssets(root, "notes/Plan.md", "images", "plan.arcmd"); !ok {
+		t.Fatal("ExclusiveDocSubdirAssets should succeed when sibling is ignored")
+	}
+}

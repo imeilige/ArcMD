@@ -49,6 +49,100 @@ func IsAssetsDirName(name string) bool {
 		strings.EqualFold(name[len(name)-len(AssetsSuffix):], AssetsSuffix)
 }
 
+// IsAssetsDirNameWith reports whether name is a recognized assets directory,
+// including a space's custom beside-document assets folder name.
+func IsAssetsDirNameWith(name, customAssetsName string) bool {
+	if IsAssetsDirName(name) {
+		return true
+	}
+	return customAssetsName != "" && name == customAssetsName
+}
+
+// DocAssetSubdirName returns the safe single-segment subfolder name derived
+// from docRel's title stem (for example, "notes/Plan.md" -> "Plan").
+func DocAssetSubdirName(docRel string) string {
+	stem := strings.TrimSpace(Title(filepath.ToSlash(docRel)))
+	if stem == "" || stem == "." || stem == ".." || strings.HasPrefix(stem, ".") || strings.ContainsAny(stem, `/\`+"\x00") {
+		return ""
+	}
+	return stem
+}
+
+// DocSubdirAssetsDirName returns the relative two-level attachment path for
+// docRel under assetsName (for example, "notes/Plan.md" -> "assets/Plan").
+func DocSubdirAssetsDirName(docRel, assetsName string) string {
+	aname := strings.TrimSpace(assetsName)
+	if aname == "" {
+		aname = "assets"
+	}
+	sub := DocAssetSubdirName(docRel)
+	if sub == "" {
+		return aname
+	}
+	return path.Join(aname, sub)
+}
+
+// DocSubdirAssetsRel returns the space-relative path of docRel's two-level
+// "<assetsName>/<stem>" folder (for example, "notes/Plan.md" -> "notes/assets/Plan").
+func DocSubdirAssetsRel(docRel, assetsName string) string {
+	clean := path.Clean(filepath.ToSlash(docRel))
+	dir := path.Dir(clean)
+	if dir == "." {
+		dir = ""
+	}
+	return path.Join(dir, DocSubdirAssetsDirName(clean, assetsName))
+}
+
+// ExclusiveDocSubdirAssets returns docRel's sibling "<assetsName>/<stem>"
+// directory when docRel is a document, that directory exists as a real folder
+// on disk, and no other sibling document in the same folder shares the same
+// title stem (case-insensitively).
+func ExclusiveDocSubdirAssets(root, docRel, assetsName string, ignoreBase ...string) (assetsRel, assetsFull string, ok bool) {
+	clean := path.Clean(filepath.ToSlash(docRel))
+	if !IsDocument(clean) {
+		return "", "", false
+	}
+	docFull, err := Resolve(root, clean)
+	if err != nil {
+		return "", "", false
+	}
+	if fi, stErr := os.Lstat(docFull); stErr == nil && fi.IsDir() {
+		return "", "", false
+	}
+	sub := DocAssetSubdirName(clean)
+	if sub == "" {
+		return "", "", false
+	}
+	assetsRel = DocSubdirAssetsRel(clean, assetsName)
+	assetsFull, err = Resolve(root, assetsRel)
+	if err != nil {
+		return "", "", false
+	}
+	afi, err := os.Lstat(assetsFull)
+	if err != nil || !afi.IsDir() {
+		return "", "", false
+	}
+	entries, err := os.ReadDir(filepath.Dir(docFull))
+	if err != nil {
+		return "", "", false
+	}
+	docBase := path.Base(clean)
+	stem := Title(clean)
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if name == docBase || slices.Contains(ignoreBase, name) {
+			continue
+		}
+		if !strings.HasPrefix(name, ".") && IsDocument(name) && strings.EqualFold(Title(name), stem) {
+			return "", "", false
+		}
+	}
+	return assetsRel, assetsFull, true
+}
+
 // DocAssetsDirName returns the per-document ".assets" folder name for docRel
 // (for example, "notes/Plan.md" -> "Plan.assets").
 func DocAssetsDirName(docRel string) string {

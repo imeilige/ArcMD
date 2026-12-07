@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -152,6 +153,7 @@ func TestDropSkipsOtherFiles(t *testing.T) {
 // dropped there.
 func TestPasteImages(t *testing.T) {
 	a, tt := dropApp(t)
+	a.pasteNow = func() time.Time { return time.Date(2026, 12, 6, 19, 25, 3, 0, time.Local) }
 	_, data := pngFile(t, "shot.png")
 	ed := a.doc.ed
 	end := ed.Len()
@@ -161,18 +163,18 @@ func TestPasteImages(t *testing.T) {
 	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, data))))
 	tt.Key(ui.Cmd, ui.KeyV)
 	tt.Frame()
-	want := []string{"Drop", "alpha", "beta", "gamma", "image:assets/粘贴的图片.png"}
+	want := []string{"Drop", "alpha", "beta", "gamma", "image:assets/20261206-192503.png"}
 	if got := blockList(a); !slices.Equal(got, want) {
 		t.Fatalf("pasted PNG: %q", got)
 	}
-	stored, err := os.ReadFile(filepath.Join(root(a), "assets", "粘贴的图片.png"))
+	stored, err := os.ReadFile(filepath.Join(root(a), "assets", "20261206-192503.png"))
 	if err != nil || !bytes.Equal(stored, data) {
 		t.Fatal("pasted picture not saved", err)
 	}
 	// A second paste never replaces the first file.
 	tt.Key(ui.Cmd, ui.KeyV)
 	tt.Frame()
-	if got := blockList(a); got[len(got)-1] != "image:assets/粘贴的图片-2.png" {
+	if got := blockList(a); got[len(got)-1] != "image:assets/20261206-192503-2.png" {
 		t.Errorf("second paste: %q", got)
 	}
 
@@ -212,7 +214,7 @@ func TestPasteImages(t *testing.T) {
 	if last.Kind != "table" || len(last.Children) != 2 || last.Children[1].Children[1].Text() != "5" {
 		t.Fatalf("expected Excel clipboard to paste as table, got blocks=%q last=%+v", blockList(a), last)
 	}
-	if _, err := os.Stat(filepath.Join(root(a), "assets", "粘贴的图片-3.png")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root(a), "assets", "20261206-192503-3.png")); !os.IsNotExist(err) {
 		t.Fatalf("Excel paste unexpectedly wrote a PNG asset: %v", err)
 	}
 
@@ -225,7 +227,7 @@ func TestPasteImages(t *testing.T) {
 	)))
 	tt.Key(ui.Cmd, ui.KeyV)
 	tt.Frame()
-	if got := blockList(a); got[len(got)-1] != "image:assets/粘贴的图片-3.png" {
+	if got := blockList(a); got[len(got)-1] != "image:assets/20261206-192503-3.png" {
 		t.Fatalf("browser Copy Image should still paste PNG, got %q", got)
 	}
 }

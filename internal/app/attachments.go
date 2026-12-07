@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
@@ -158,10 +159,15 @@ func (a *App) pasteImage(data []byte) {
 	if d == nil || d.loadErr != nil || d.activeRichEditor() == nil {
 		return
 	}
-	fileName := i18n.T("粘贴的图片.png")
+	now := time.Now()
+	if a.pasteNow != nil {
+		now = a.pasteNow()
+	}
+	stamp := now.Format("20060102-150405")
+	fileName := stamp + ".png"
 	contentType := "image/png"
 	if bytes.HasPrefix(data, []byte("GIF8")) {
-		fileName = i18n.T("粘贴的图片.gif")
+		fileName = stamp + ".gif"
 		contentType = "image/gif"
 	}
 	if a.imageHostAutoUploadEnabled() {
@@ -246,15 +252,20 @@ func (a *App) writeAssetFor(d *document, dir, name string, data []byte) (string,
 	// its own; an external space always keeps them beside the open file.
 	// The URL is relative to the document, so the Markdown also shows the
 	// picture in GitHub, VS Code and the HTML export.
+	var existingURLs []string
+	if d.ed != nil {
+		existingURLs = d.ed.ImageURLs()
+		if d.ed.Doc != nil && d.ed.Doc.Cover != "" {
+			existingURLs = append(existingURLs, d.ed.Doc.Cover)
+		}
+	}
 	writeDir, urlDir := path.Join(dir, assetsDir), assetsDir
 	folderMode := false
 	if d.space.IsExternal() {
 		writeDir = path.Join(path.Dir(nameOnDisk), assetsDir)
-	} else if folder := attachmentFolder(d.space); folder != "" {
-		writeDir, urlDir, folderMode = folder, folder, true
-	} else if perDocAssets(d.space) {
-		docAssets := vault.DocAssetsDirName(d.rel)
-		writeDir, urlDir = path.Join(dir, docAssets), docAssets
+	} else {
+		dest := resolveDocAssetDest(d.space, dir, d.rel, existingURLs...)
+		writeDir, urlDir, folderMode = dest.writeDir, dest.urlDir, dest.folderMode
 	}
 	base := assetName(name)
 	ext := vault.FileExt(base)

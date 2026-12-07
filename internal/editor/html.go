@@ -524,7 +524,7 @@ func applyCSSPropsStyle(props map[string]string, hasDataMark, includeHighlight b
 		}
 	}
 	if col := props["color"]; col != "" {
-		if c := matchTextColorCSS(col); c != "" {
+		if c := matchTextColorCSS(col, false); c != "" {
 			style.Color = c
 		} else if isDefaultInkCSS(col) {
 			style.Color = ""
@@ -821,7 +821,7 @@ func (h *htmlImporter) walk(n *html.Node, style document.Style) {
 			}
 		}
 		prevHighlight := style.Highlight
-		style = applyNodeRichStyle(n, styled(n, style))
+		style = applyNodeRichStyle(n, styled(n, style), false)
 		if (nodeBg != "" || isHTMLContainerElement(n.DataAtom)) && n.DataAtom != atom.Mark && attr(n, "data-highlight") == "" {
 			style.Highlight = prevHighlight
 		}
@@ -830,14 +830,14 @@ func (h *htmlImporter) walk(n *html.Node, style document.Style) {
 		style = applyCSSPropsStyle(props, attr(n, "data-mark") != "", true, style)
 		if n.DataAtom == atom.Font {
 			if col := attr(n, "color"); col != "" {
-				if c := matchTextColorCSS(col); c != "" {
+				if c := matchTextColorCSS(col, false); c != "" {
 					style.Color = c
 				} else if isDefaultInkCSS(col) {
 					style.Color = ""
 				}
 			}
 		}
-		style = applyNodeRichStyle(n, style)
+		style = applyNodeRichStyle(n, style, false)
 	}
 	switch n.DataAtom {
 	case atom.Head:

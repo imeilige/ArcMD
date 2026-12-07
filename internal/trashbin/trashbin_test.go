@@ -198,3 +198,58 @@ func TestAddAndRestoreExclusiveDocAssets(t *testing.T) {
 		t.Fatalf("restored Plan 3.assets/pic.png = %q, %v", gotPic, err)
 	}
 }
+
+func TestAddAndRestoreExclusiveDocSubdirAssets(t *testing.T) {
+	root := t.TempDir()
+	bin := Bin{Dir: filepath.Join(t.TempDir(), "trash")}
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
+	if err := os.MkdirAll(filepath.Join(root, "notes", "assets", "Plan"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "notes", "Plan.md"), []byte("# Plan\n\n![](assets/Plan/pic.png)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "notes", "assets", "Plan", "pic.png"), []byte("subdir-png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	it, err := bin.AddWithAssets("sp1", "Work", root, "notes/Plan.md", "notes/assets/Plan", now)
+	if err != nil || !it.Assets || it.AssetsRel != "notes/assets/Plan" {
+		t.Fatalf("AddWithAssets = %+v, %v", it, err)
+	}
+	_ = os.Remove(filepath.Join(root, "notes", "Plan.md"))
+	_ = os.RemoveAll(filepath.Join(root, "notes", "assets"))
+
+	// Restore when original name is free (also recreates notes/assets parent dir).
+	restoredRel, err := bin.Restore(it, root)
+	if err != nil || restoredRel != "notes/Plan.md" {
+		t.Fatalf("Restore = %q, %v; want notes/Plan.md", restoredRel, err)
+	}
+	gotPic, err := os.ReadFile(filepath.Join(root, "notes", "assets", "Plan", "pic.png"))
+	if err != nil || string(gotPic) != "subdir-png" {
+		t.Fatalf("restored notes/assets/Plan/pic.png = %q, %v", gotPic, err)
+	}
+
+	// Delete again, then create conflicting Plan.md and notes/assets/Plan 2 so Restore picks Plan 3 + assets/Plan 3.
+	it2, err := bin.AddWithAssets("sp1", "Work", root, "notes/Plan.md", "notes/assets/Plan", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(root, "notes", "Plan.md"))
+	_ = os.RemoveAll(filepath.Join(root, "notes", "assets", "Plan"))
+	if err := os.WriteFile(filepath.Join(root, "notes", "Plan.md"), []byte("# New\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "notes", "assets", "Plan 2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	restored2, err := bin.Restore(it2, root)
+	if err != nil || restored2 != "notes/Plan 3.md" {
+		t.Fatalf("Restore conflict = %q, %v; want notes/Plan 3.md", restored2, err)
+	}
+	gotPic2, err := os.ReadFile(filepath.Join(root, "notes", "assets", "Plan 3", "pic.png"))
+	if err != nil || string(gotPic2) != "subdir-png" {
+		t.Fatalf("restored notes/assets/Plan 3/pic.png = %q, %v", gotPic2, err)
+	}
+}

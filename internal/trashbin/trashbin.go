@@ -44,6 +44,7 @@ type Item struct {
 	Path      string    `json:"path"`
 	Dir       bool      `json:"dir,omitempty"`
 	Assets    bool      `json:"assets,omitempty"`
+	AssetsRel string    `json:"assetsRel,omitempty"`
 	Deleted   time.Time `json:"deleted"`
 }
 
@@ -57,6 +58,13 @@ var errTooLarge = errors.New("trashbin: too large to keep")
 // bin, before it goes to the trash. A file or folder larger than MaxSize
 // is not copied, and errTooLarge says so: the trash still has it.
 func (b Bin) Add(space, spaceName, root, rel string, now time.Time) (Item, error) {
+	return b.AddWithAssets(space, spaceName, root, rel, "", now)
+}
+
+// AddWithAssets behaves like Add, backing up an explicit exclusive assets
+// directory assetsRel alongside rel when non-empty (instead of only checking
+// sibling <stem>.assets).
+func (b Bin) AddWithAssets(space, spaceName, root, rel, assetsRel string, now time.Time) (Item, error) {
 	src, err := vault.Resolve(root, rel)
 	if err != nil {
 		return Item{}, err
@@ -66,13 +74,23 @@ func (b Bin) Add(space, spaceName, root, rel string, now time.Time) (Item, error
 		return Item{}, err
 	}
 	total := size(src)
-	var assetsSrc string
+	var assetsSrc, storedAssetsRel string
 	if !info.IsDir() {
-		if _, afull, ok := vault.ExclusiveDocAssets(root, rel); ok {
-			assetsSrc = afull
-			if total <= MaxSize {
-				total += size(assetsSrc)
+		if cleanAssets := strings.TrimSpace(filepath.ToSlash(assetsRel)); cleanAssets != "" {
+			cleanAssets = path.Clean(cleanAssets)
+			afull, rErr := vault.Resolve(root, cleanAssets)
+			if rErr != nil {
+				return Item{}, rErr
 			}
+			if afi, stErr := os.Lstat(afull); stErr == nil && afi.IsDir() {
+				assetsSrc = afull
+				storedAssetsRel = cleanAssets
+			}
+		} else if _, afull, ok := vault.ExclusiveDocAssets(root, rel); ok {
+			assetsSrc = afull
+		}
+		if assetsSrc != "" && total <= MaxSize {
+			total += size(assetsSrc)
 		}
 	}
 	if total > MaxSize {
@@ -85,6 +103,7 @@ func (b Bin) Add(space, spaceName, root, rel string, now time.Time) (Item, error
 		Path:      rel,
 		Dir:       info.IsDir(),
 		Assets:    assetsSrc != "",
+		AssetsRel: storedAssetsRel,
 		Deleted:   now,
 	}
 	dir := filepath.Join(b.Dir, it.ID)
@@ -257,7 +276,7 @@ func (b Bin) Restore(it Item, root string) (string, error) {
 			savedAssets := filepath.Join(dir, "assets")
 			if st, stErr := os.Stat(savedAssets); stErr == nil && st.IsDir() {
 				hasSavedAssets = true
-				aTarget, rErr := vault.Resolve(root, vault.DocAssetsRel(rel))
+				aTarget, rErr := vault.Resolve(root, restoredAssetsRel(it, rel))
 				if rErr != nil {
 					return "", rErr
 				}
@@ -275,6 +294,10 @@ func (b Bin) Restore(it Item, root string) (string, error) {
 			return "", err
 		}
 		if hasSavedAssets {
+			if err := os.MkdirAll(filepath.Dir(assetsTarget), 0o755); err != nil {
+				_ = os.RemoveAll(target)
+				return "", err
+			}
 			if err := copyAll(filepath.Join(dir, "assets"), assetsTarget); err != nil {
 				_ = os.RemoveAll(target)
 				_ = os.RemoveAll(assetsTarget)
@@ -302,3 +325,52 @@ func (b Bin) Forget(it Item) error {
 
 // TooLarge reports whether Add declined to copy for the size.
 func TooLarge(err error) bool { return errors.Is(err, errTooLarge) }
+
+// RestoredAssetsRel computes the space-relative target directory when an item
+// with backed-up assets is restored to newRel.
+func RestoredAssetsRel(it Item, newRel string) string {
+	return restoredAssetsRel(it, newRel)
+}
+
+func restoredAssetsRel(it Item, newRel string) string {
+	if it.AssetsRel == "" {
+		return vault.DocAssetsRel(newRel)
+	}
+	oldDoc := path.Clean(filepath.ToSlash(it.Path))
+	oldAssets := path.Clean(filepath.ToSlash(it.AssetsRel))
+	if oldAssets == vault.DocAssetsRel(oldDoc) {
+		return vault.DocAssetsRel(newRel)
+	}
+	oldDocDir := path.Dir(oldDoc)
+	if oldDocDir == "." {
+		oldDocDir = ""
+	}
+	oldStem := vault.DocAssetSubdirName(oldDoc)
+	assetsParent := path.Dir(oldAssets)
+	if assetsParent == "." {
+		assetsParent = ""
+	}
+	if oldStem != "" && path.Base(oldAssets) == oldStem && assetsParent != "" {
+		aname := ""
+		if oldDocDir == "" {
+			if !strings.Contains(assetsParent, "/") {
+				aname = assetsParent
+			}
+		} else if strings.HasPrefix(assetsParent, oldDocDir+"/") {
+			rest := strings.TrimPrefix(assetsParent, oldDocDir+"/")
+			if !strings.Contains(rest, "/") {
+				aname = rest
+			}
+		}
+		if aname != "" {
+			return vault.DocSubdirAssetsRel(newRel, aname)
+		}
+	}
+	if newRel == oldDoc {
+		return oldAssets
+	}
+	if newStem := vault.DocAssetSubdirName(newRel); newStem != "" && assetsParent != "" {
+		return path.Join(assetsParent, newStem)
+	}
+	return oldAssets
+}

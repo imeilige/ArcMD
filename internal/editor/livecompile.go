@@ -795,7 +795,7 @@ func (e *Editor) compileLiveHTMLPair(l document.Leaf, raw string, openStartByte,
 	if openTok.DataAtom == atom.Span && (attr(openNode, "data-emoji") != "" || attr(openNode, "data-align") != "") {
 		return false
 	}
-	added := applyElementTagStyle(openNode, applyNodeRichStyle(openNode, styled(openNode, document.Style{})))
+	added := applyElementTagStyle(openNode, applyNodeRichStyle(openNode, styled(openNode, document.Style{}), true))
 	if openTok.DataAtom != atom.Q && openTok.DataAtom != atom.Small && openTok.DataAtom != atom.Abbr && added == (document.Style{}) {
 		return false
 	}
@@ -834,7 +834,7 @@ func (e *Editor) compileLiveHTMLPair(l document.Leaf, raw string, openStartByte,
 	middle := document.SliceRuns(runs, blockOpenEndU16, blockCloseStartU16)
 	suffix := document.SliceRuns(runs, blockCloseEndU16, totalU16)
 	for i := range middle {
-		middle[i].Style = applyElementTagStyle(openNode, applyNodeRichStyle(openNode, styled(openNode, middle[i].Style)))
+		middle[i].Style = applyElementTagStyle(openNode, applyNodeRichStyle(openNode, styled(openNode, middle[i].Style), true))
 	}
 	if openTok.DataAtom == atom.Q {
 		quoteStyle := baseTyping

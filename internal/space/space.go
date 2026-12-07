@@ -90,6 +90,12 @@ type Space struct {
 	// PerDocAssets keeps new attachments in <document>.assets/ beside each
 	// document instead of a shared assets/ folder (version 11).
 	PerDocAssets bool `json:"perDocAssets,omitempty"`
+	// DocSubdirAssets organizes attachments under per-document subfolders
+	// (<assets>/<document>/ or <attachmentsDir>/<docSubdir>/) (version 14).
+	DocSubdirAssets bool `json:"docSubdirAssets,omitempty"`
+	// AssetsDirName customizes the beside-document attachment folder name
+	// when empty means "assets" (version 14).
+	AssetsDirName string `json:"assetsDirName,omitempty"`
 	// ExternalHistory keeps version snapshots under ArcMD's config directory
 	// instead of <Root>/.arcmd/history, leaving shared folders and Git
 	// repositories untouched (version 13).
@@ -131,7 +137,9 @@ func CleanAttachmentsDir(dir string) (string, bool) {
 }
 
 // SetAttachmentsDir records the folder the space keeps attachments in. It
-// reports false for a path that leaves the space.
+// reports false for a path that leaves the space. Passing "" restores the
+// default beside-document assets folder and clears PerDocAssets and
+// DocSubdirAssets.
 func (s *Space) SetAttachmentsDir(dir string) bool {
 	clean, ok := CleanAttachmentsDir(dir)
 	if !ok {
@@ -139,17 +147,69 @@ func (s *Space) SetAttachmentsDir(dir string) bool {
 	}
 	s.AttachmentsDir = clean
 	s.PerDocAssets = false
+	if clean == "" {
+		s.DocSubdirAssets = false
+	}
 	return true
 }
 
 // SetPerDocAssets configures whether new attachments go into a per-document
 // <document>.assets/ folder beside each document. Enabling it clears any
-// space-wide AttachmentsDir.
+// space-wide AttachmentsDir and DocSubdirAssets.
 func (s *Space) SetPerDocAssets(on bool) {
 	s.PerDocAssets = on
 	if on {
 		s.AttachmentsDir = ""
+		s.DocSubdirAssets = false
 	}
+}
+
+// SetDocSubdirAssets configures whether new attachments go into per-document
+// subfolders under the space's attachment folder or beside-document assets
+// folder. Enabling it clears PerDocAssets while keeping AttachmentsDir.
+func (s *Space) SetDocSubdirAssets(on bool) {
+	s.DocSubdirAssets = on
+	if on {
+		s.PerDocAssets = false
+	}
+}
+
+// CleanAssetsDirName normalizes a custom beside-document attachment folder
+// name. "" and "assets" normalize to "" (the default "assets" folder).
+func CleanAssetsDirName(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" || name == "assets" {
+		return "", true
+	}
+	if name == "." || name == ".." || strings.HasPrefix(name, ".") || name == "node_modules" {
+		return "", false
+	}
+	if strings.ContainsAny(name, `/\:*?"<>|`+"\x00") {
+		return "", false
+	}
+	if len(name) >= len(".assets") && strings.EqualFold(name[len(name)-len(".assets"):], ".assets") {
+		return "", false
+	}
+	return name, true
+}
+
+// AssetsName returns the beside-document attachment folder name for the space,
+// defaulting to "assets" when AssetsDirName is empty.
+func (s *Space) AssetsName() string {
+	if s == nil || s.AssetsDirName == "" {
+		return "assets"
+	}
+	return s.AssetsDirName
+}
+
+// SetAssetsDirName sets the custom beside-document attachment folder name.
+func (s *Space) SetAssetsDirName(name string) bool {
+	clean, ok := CleanAssetsDirName(name)
+	if !ok {
+		return false
+	}
+	s.AssetsDirName = clean
+	return true
 }
 
 // SetSort sets how the folder dir sorts; "" goes back to its own order.
@@ -485,6 +545,14 @@ func (st *State) migrate() {
 		if s.AttachmentsDir != "" {
 			s.PerDocAssets = false
 		}
+		if s.PerDocAssets {
+			s.DocSubdirAssets = false
+		}
+		if clean, ok := CleanAssetsDirName(s.AssetsDirName); ok {
+			s.AssetsDirName = clean
+		} else {
+			s.AssetsDirName = ""
+		}
 		for _, rel := range s.Pinned {
 			if !st.IsFavorite(s.ID, rel) {
 				st.Favorites = append(st.Favorites, Favorite{s.ID, rel})
@@ -531,7 +599,8 @@ type State struct {
 // Version 12 adds the opt-in time gradient; absent in older themes means off.
 // Version 13 adds Space.ExternalHistory for keeping version snapshots outside
 // the space folder.
-const CurrentVersion = 13
+// Version 14 adds Space.DocSubdirAssets and Space.AssetsDirName.
+const CurrentVersion = 14
 
 // ErrNotFound reports a space ID the state does not have.
 var ErrNotFound = errors.New("space: not found")

@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -143,10 +144,14 @@ func TestClientCaptionStaysReachable(t *testing.T) {
 	a, tt := titleBarTestApp(t, "split", 640, ui.TitleBar{})
 	w := &testCaption{}
 	a.testCaptionWindow = w
+	captionBottom := float32(46)
+	if a.tabsShown() {
+		captionBottom += tabBarHeight
+	}
 	click := func(label string) {
 		t.Helper()
 		r, ok := tt.Find(label)
-		if !ok || r.W < 30 || r.X < 0 || r.X+r.W > 640 || r.Y+r.H > 46 {
+		if !ok || r.W < 30 || r.X < 0 || r.X+r.W > 640 || r.Y+r.H > captionBottom {
 			t.Fatalf("%q outside visible caption area: %+v", label, r)
 		}
 		if err := tt.Click(label); err != nil {
@@ -175,6 +180,287 @@ func TestClientCaptionStaysReachable(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find("关闭窗口"); ok {
 		t.Fatal("caption buttons remain visible in fullscreen")
+	}
+}
+
+func assertNear(t *testing.T, name string, got, want, tol float32) {
+	t.Helper()
+	if float32(math.Abs(float64(got-want))) > tol {
+		t.Errorf("%s = %.2f, want %.2f (±%.2f)", name, got, want, tol)
+	}
+}
+
+func TestClientCaptionAlignmentAndInset(t *testing.T) {
+	modes := []struct {
+		name       string
+		setup      string
+		neighbor   string
+		rightInset float32
+		qa         bool
+		whatsNew   bool
+	}{
+		{"normal", "normal", "更多", windowCaptionInset, false, false},
+		{"folded", "folded", "更多", windowCaptionInset, false, false},
+		{"focus", "focus", "退出专注模式", windowCaptionInset, false, false},
+		{"split", "split", "关闭分屏 2", windowCaptionInset + splitPaneBarInset, false, false},
+		{"split-folded", "split-folded", "更多", windowCaptionInset, false, false},
+		{"split-vertical", "split-vertical", "关闭分屏 1", windowCaptionInset + splitPaneBarInset, false, false},
+		{"qa", "normal", "关闭助手", windowCaptionInset, true, false},
+		{"split-whatsnew", "split", "更多", windowCaptionInset, false, true},
+	}
+	for _, tc := range modes {
+		for _, width := range []int{640, 1240} {
+			t.Run(fmt.Sprintf("%s/%d", tc.name, width), func(t *testing.T) {
+				a, tt := titleBarTestApp(t, tc.setup, width, ui.TitleBar{})
+				w := &testCaption{}
+				a.testCaptionWindow = w
+				if tc.qa {
+					a.qa.open = true
+				}
+				if tc.whatsNew {
+					a.updates.whatsNewOpen = true
+				}
+				settle(tt)
+				if tc.setup == "focus" {
+					tt.Move(float32(width)/2, 16)
+					tt.Advance(time.Second)
+					tt.Frame()
+				}
+
+				minR, ok := tt.Find("最小化窗口")
+				if !ok {
+					t.Fatal("minimize button missing")
+				}
+				maxR, ok := tt.Find("最大化窗口")
+				if !ok {
+					t.Fatal("maximize button missing")
+				}
+				closeR, ok := tt.Find("关闭窗口")
+				if !ok {
+					t.Fatal("close button missing")
+				}
+				neighborLabel := tc.neighbor
+				rightInset := tc.rightInset
+				if a.splitViewActive() && a.folded() && !tc.qa {
+					neighborLabel = "更多"
+					rightInset = windowCaptionInset
+				}
+				neighbor, ok := tt.Find(neighborLabel)
+				if !ok {
+					t.Fatalf("neighbor button %q missing", neighborLabel)
+				}
+
+				neighborCY := neighbor.Y + neighbor.H/2
+				assertNear(t, "minimize centerY", minR.Y+minR.H/2, neighborCY, 0.5)
+				assertNear(t, "maximize centerY", maxR.Y+maxR.H/2, neighborCY, 0.5)
+				assertNear(t, "close centerY", closeR.Y+closeR.H/2, neighborCY, 0.5)
+
+				assertNear(t, "close right edge", closeR.X+closeR.W, float32(width)-rightInset, 0.5)
+				assertNear(t, "min-max gap", maxR.X-(minR.X+minR.W), windowButtonGap, 0.5)
+				assertNear(t, "max-close gap", closeR.X-(maxR.X+maxR.W), windowButtonGap, 0.5)
+				if got := minR.X - (neighbor.X + neighbor.W); got < windowButtonsLead-0.5 {
+					t.Errorf("gap between %q and minimize = %.2f, want >= %d (neighbor=%+v, min=%+v)", neighborLabel, got, windowButtonsLead, neighbor, minR)
+				}
+
+				w.fullscreen = true
+				settle(tt)
+				for _, label := range []string{"最小化窗口", "最大化窗口", "关闭窗口"} {
+					if _, shown := tt.Find(label); shown {
+						t.Errorf("%q still visible in fullscreen", label)
+					}
+				}
+				reclaimed, ok := tt.Find(neighborLabel)
+				if !ok {
+					t.Fatalf("neighbor %q missing in fullscreen", neighborLabel)
+				}
+				if reclaimed.X-neighbor.X < windowButtonsWidth-1 {
+					t.Errorf("fullscreen did not reclaim caption width: before=%+v, after=%+v", neighbor, reclaimed)
+				}
+			})
+		}
+	}
+}
+
+func TestClientCaptionCloseHoverDanger(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		name := "light"
+		if dark {
+			name = "dark"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, tt := titleBarTestApp(t, "normal", 1240, ui.TitleBar{})
+			tt.SetDark(dark)
+			a.testCaptionWindow = &testCaption{}
+			settle(tt)
+
+			closeR, ok := tt.Find("关闭窗口")
+			if !ok {
+				t.Fatal("close button missing")
+			}
+			tt.Move(closeR.X+closeR.W/2, closeR.Y+closeR.H/2)
+			tt.Frame()
+
+			img := tt.Image()
+			// Sample inside the rounded button near its corner (away from the centered X stroke).
+			sx := int(closeR.X + 4)
+			sy := int(closeR.Y + 4)
+			bg := img.RGBAAt(sx, sy)
+			if int(bg.R) <= int(bg.G)+40 || int(bg.R) <= int(bg.B)+40 {
+				t.Fatalf("hovered close button fill at (%d,%d) = %+v, want danger red", sx, sy, bg)
+			}
+			// Sample the center where the X diagonals cross: glyph ink should be light/white.
+			cx := int(closeR.X + closeR.W/2)
+			cy := int(closeR.Y + closeR.H/2)
+			var maxBright int
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					p := img.RGBAAt(cx+dx, cy+dy)
+					minCh := min(int(p.R), min(int(p.G), int(p.B)))
+					if minCh > maxBright {
+						maxBright = minCh
+					}
+				}
+			}
+			if maxBright < 200 {
+				t.Fatalf("hovered close glyph min channel near (%d,%d) = %d, want bright white stroke", cx, cy, maxBright)
+			}
+		})
+	}
+}
+
+func TestClientCaptionSnapOcclusion(t *testing.T) {
+	a, _ := newTestApp(t)
+	if a.captionBlocked() {
+		t.Fatal("captionBlocked should be false by default")
+	}
+	a.library.open = true
+	if a.captionBlocked() {
+		t.Fatal("library sidebar should not block caption controls")
+	}
+	a.library.open = false
+	a.spaceForm.open = true
+	if a.captionBlocked() {
+		t.Fatal("space draft sidebar should not block caption controls")
+	}
+	a.spaceForm.open = false
+
+	a.settingsOpen = true
+	if !a.captionBlocked() {
+		t.Fatal("settings modal should block snap registration")
+	}
+	a.settingsOpen = false
+	a.palette.open = true
+	if !a.captionBlocked() {
+		t.Fatal("command palette should block snap registration")
+	}
+	a.palette.open = false
+	a.moreMenuOpen = true
+	if !a.captionBlocked() {
+		t.Fatal("more menu should block snap registration")
+	}
+	a.moreMenuOpen = false
+
+	a.doc.ed.OpenPDFModal("pdf-block")
+	if !a.captionBlocked() {
+		t.Fatal("editor fullscreen modal should block snap registration")
+	}
+	a.openSplit(a.state.ActiveSpace(), "Journal/Ideas.md", false, false)
+	if !a.captionBlocked() {
+		t.Fatal("editor fullscreen modal in split pane should block snap registration")
+	}
+}
+
+func TestClientCaptionDetachedWindow(t *testing.T) {
+	a, _ := newTestApp(t)
+	capWin := &testCaption{}
+	a.testCaptionWindow = capWin
+	dw := &docWindow{doc: a.doc}
+	a.windows = append(a.windows, dw)
+	wt := ui.NewTester(func(c *ui.Context) { a.windowView(c, dw) }, 900, 700)
+	wt.SetTitleBar(ui.TitleBar{})
+	wt.Frame()
+
+	backR, ok := wt.Find("在主窗口中打开")
+	if !ok {
+		t.Fatal("window-main button missing")
+	}
+	minR, ok := wt.Find("最小化窗口")
+	if !ok {
+		t.Fatal("minimize button missing in detached window")
+	}
+	maxR, ok := wt.Find("最大化窗口")
+	if !ok {
+		t.Fatal("maximize button missing in detached window")
+	}
+	closeR, ok := wt.Find("关闭窗口")
+	if !ok {
+		t.Fatal("close button missing in detached window")
+	}
+	cy := backR.Y + backR.H/2
+	assertNear(t, "detached minimize centerY", minR.Y+minR.H/2, cy, 0.5)
+	assertNear(t, "detached maximize centerY", maxR.Y+maxR.H/2, cy, 0.5)
+	assertNear(t, "detached close centerY", closeR.Y+closeR.H/2, cy, 0.5)
+	assertNear(t, "detached divider gap", minR.X-(backR.X+backR.W), windowButtonsLead, 0.5)
+	assertNear(t, "detached close right edge", closeR.X+closeR.W, 900-12, 0.5)
+	if err := wt.Click("最大化窗口"); err != nil || !capWin.maximized {
+		t.Fatalf("detached maximize click failed: err=%v maximized=%v", err, capWin.maximized)
+	}
+	if a.docCaptionBlocked(a.doc) {
+		t.Fatal("docCaptionBlocked should be false by default")
+	}
+	a.unsaved.open = true
+	a.unsaved.docs = []*document{a.doc}
+	if !a.docCaptionBlocked(a.doc) {
+		t.Fatal("unsaved prompt should block detached snap registration")
+	}
+	a.unsaved.open = false
+	a.doc.ed.OpenPDFModal("pdf-block")
+	if !a.docCaptionBlocked(a.doc) {
+		t.Fatal("editor fullscreen modal should block detached snap registration")
+	}
+}
+
+func TestClientCaptionSnapshot(t *testing.T) {
+	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render client window controls")
+	cases := []struct {
+		name       string
+		mode       string
+		dark       bool
+		qa         bool
+		hoverClose bool
+		maximized  bool
+	}{
+		{"normal-dark", "normal", true, false, false, false},
+		{"normal-dark-hover-close", "normal", true, false, true, false},
+		{"normal-light-maximized", "normal", false, false, false, true},
+		{"folded-dark", "folded", true, false, false, false},
+		{"focus-dark", "focus", true, false, false, false},
+		{"split-dark", "split", true, false, false, false},
+		{"split-light", "split", false, false, false, false},
+		{"qa-dark", "normal", true, true, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := titleBarTestApp(t, tc.mode, 1240, ui.TitleBar{})
+			tt.SetDark(tc.dark)
+			a.testCaptionWindow = &testCaption{maximized: tc.maximized}
+			if tc.qa {
+				a.qa.open = true
+			}
+			settle(tt)
+			if tc.mode == "focus" {
+				tt.Move(620, 16)
+				tt.Advance(time.Second)
+				tt.Frame()
+			}
+			if tc.hoverClose {
+				if r, ok := tt.Find("关闭窗口"); ok {
+					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.Frame()
+				}
+			}
+			savePNG(t, filepath.Join(dir, "client-caption-"+tc.name+".png"), tt)
+		})
 	}
 }
 

@@ -24,6 +24,7 @@ type SpaceSnapshot struct {
 	Name           string
 	Root           string
 	AttachmentsDir string
+	AssetsDirName  string
 }
 
 // TrashFunc moves a file at rel inside space root to ArcMD's trashbin and system trash.
@@ -49,6 +50,12 @@ func IsSyncPath(rel string) bool {
 // permitting files inside attachmentsDir (a clean slash-separated relative folder)
 // just like "assets".
 func IsSyncPathIn(rel, attachmentsDir string) bool {
+	return IsSyncPathInWith(rel, attachmentsDir, "")
+}
+
+// IsSyncPathInWith behaves like IsSyncPathIn, additionally permitting files
+// under custom beside-document assets folders named assetsDirName.
+func IsSyncPathInWith(rel, attachmentsDir, assetsDirName string) bool {
 	if rel == "" || strings.Contains(rel, `\`) || path.IsAbs(rel) || filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" {
 		return false
 	}
@@ -79,7 +86,7 @@ func IsSyncPathIn(rel, attachmentsDir string) bool {
 			}
 		}
 		dirParts := parts[2 : len(parts)-1]
-		if slices.ContainsFunc(dirParts, vault.IsAssetsDirName) || containsDirSeq(dirParts, attParts) {
+		if slices.ContainsFunc(dirParts, func(seg string) bool { return vault.IsAssetsDirNameWith(seg, assetsDirName) }) || containsDirSeq(dirParts, attParts) {
 			return true
 		}
 		return vault.IsDocument(base) || isSyncAttachment(base)
@@ -90,7 +97,7 @@ func IsSyncPathIn(rel, attachmentsDir string) bool {
 		}
 	}
 	dirParts := parts[:len(parts)-1]
-	if slices.ContainsFunc(dirParts, vault.IsAssetsDirName) || containsDirSeq(dirParts, attParts) {
+	if slices.ContainsFunc(dirParts, func(seg string) bool { return vault.IsAssetsDirNameWith(seg, assetsDirName) }) || containsDirSeq(dirParts, attParts) {
 		return true
 	}
 	return vault.IsDocument(base) || isSyncAttachment(base)
@@ -192,7 +199,7 @@ func (f *FolderSpaces) allowed(sp SpaceSnapshot, rel string) bool {
 	if att == "" {
 		att = f.AttachmentsDir
 	}
-	return IsSyncPathIn(rel, att)
+	return IsSyncPathInWith(rel, att, sp.AssetsDirName)
 }
 
 func (f *FolderSpaces) markTouched(spaceID, rel string) {

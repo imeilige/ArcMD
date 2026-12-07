@@ -22,6 +22,8 @@ const (
 	slide = 240 * time.Millisecond
 	// peekDelay lets the pointer cross the floating panel's small outer gap.
 	peekDelay = 160 * time.Millisecond
+	// tabBarHeight is the document tab strip above the page toolbar.
+	tabBarHeight = 40
 )
 
 // Content returns the window's content: the view of the app.
@@ -65,8 +67,9 @@ func (a *App) View(c *ui.Context) {
 		th = f.theme // the space being made or edited shows its look at once
 	}
 	sunNow := today()
-	a.look = lookOfAt(th, base.Dark, sunNow)
-	a.paperDark = a.look.Dark
+	a.paperLook = lookOfAt(th, base.Dark, sunNow)
+	a.look = a.paperLook
+	a.paperDark = a.paperLook.Dark
 	if th.IsTimeGradient() {
 		a.paperDark = space.SunPaperDark(sunNow)
 		c.After(time.Minute - time.Duration(sunNow.Second())*time.Second)
@@ -200,17 +203,20 @@ func (a *App) View(c *ui.Context) {
 		a.peek = false
 		a.peekLeave = time.Time{}
 	}
+	a.petView(c)
 	a.dragOverlayView(c)
 	a.fileDropOverlayView(c)
 	a.previewView(c)
 	a.paletteView(c)
 	a.newModalView(c)
+	a.webClipModalView(c)
 	a.settingsView(c)
 	a.customToolbarView(c)
 	a.replaceView(c)
 	a.tagRenameView(c)
 	a.versionsView(c)
 	a.attachmentCleanupView(c)
+	a.assetsDirNameView(c)
 	a.communityGroupView(c)
 	a.sponsorView(c)
 	a.pdfExportView(c)
@@ -222,6 +228,7 @@ func (a *App) View(c *ui.Context) {
 	a.gitChangesView(c)
 	a.mergeView(c)
 	a.unsavedPromptView(c)
+	a.qaHistoryDeleteModal(c)
 	a.databasePeekModal(c)
 	a.tourView(c)
 	if a.captureSplits() {
@@ -234,6 +241,15 @@ func (a *App) View(c *ui.Context) {
 func (a *App) shortcuts(c *ui.Context) {
 	if a.recording != "" || a.tour.open {
 		return // the settings take the next key, the tour its own
+	}
+	if a.qa.open && a.qa.historyOpen && a.qa.historyDeleteID == "" && !a.modalOrOverlayBlocksEsc() && c.Shortcut(0, ui.KeyEscape) {
+		if a.qa.historySearchOpen {
+			a.qa.historySearchOpen = false
+			a.qa.historyQuery = ""
+		} else {
+			a.closeQAHistory()
+		}
+		return
 	}
 	if len(a.picks) > 0 && !a.modalOrOverlayBlocksEsc() && c.Shortcut(0, ui.KeyEscape) {
 		a.clearPicks("")
@@ -439,7 +455,7 @@ func (a *App) main(c *ui.Context, docked float32) {
 			contentWidth := max(0, w-docked-right-left-panel)
 			paper := a.documentTheme(a.paperDark)
 			hasTabs := a.tabBar(c, docked+left, contentWidth, caption, paper)
-			if a.split != nil && !(a.spaceForm.open && a.spaceForm.id == "") && !a.updates.whatsNewOpen {
+			if a.splitViewActive() && !(a.spaceForm.open && a.spaceForm.id == "") && !a.updates.whatsNewOpen {
 				a.splitView(c, hasTabs)
 				return
 			}
@@ -498,7 +514,8 @@ func (a *App) tabBar(c *ui.Context, originX, width, caption float32, paper *ui.T
 		left = max(0, bar.Left-originX)
 		buttonWidth = sidebarExpandSize
 	}
-	const height, newWidth = 40, 32
+	const newWidth = 32
+	height := float32(tabBarHeight)
 	right := caption
 	if a.qa.shown <= 0.5 {
 		right += bar.Right
@@ -863,8 +880,14 @@ func (a *App) address(c *ui.Context, reserveDrag bool) {
 			return
 		}
 		if a.doc == nil {
-			ui.Icon(c, iconSearch).FontSize(14).TextColor(t.TextMuted).Shrink(0)
-			ui.Text(c, i18n.T("搜索或打开文档")).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			if sp := a.state.ActiveSpace(); sp != nil {
+				spaceGlyph(c, sp.Icon, sp.Symbol, sp.Name, 14, t.Accent)
+				ui.Text(c, sp.Name+" /").TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(c, i18n.T("主页")).FontWeight(500).SingleLine().Shrink(0)
+			} else {
+				ui.Icon(c, iconSearch).FontSize(14).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, i18n.T("主页")).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			}
 			return
 		}
 		fileIcon(c, a.doc.rel, a.iconTitle(a.doc.space.ID, a.doc.rel), 16)
@@ -926,30 +949,63 @@ func errText(err error) string {
 }
 
 // followLink opens a link of the document: another document of the space,
-// or a web address in the browser.
+// a heading of this document or of another one, or a web address in the
+// browser.
 func (a *App) followLink(url string) {
 	if a.doc != nil {
 		if editor.IsPDFURL(url) && !strings.Contains(url, "://") {
 			a.openPDFFrom(a.doc, url, false)
 			return
 		}
+		atHeading := func(fragment string) func(*document) {
+			return func(d *document) { a.jumpToHeading(d, fragment) }
+		}
 		if a.doc.space.IsExternal() {
-			file, _, _ := strings.Cut(url, "#")
+			file, fragment, _ := strings.Cut(url, "#")
 			if vault.IsDocument(file) {
 				if full, err := a.doc.localImage(file); err == nil {
-					a.openSystemFile(full)
+					a.openSystemFile(full, atHeading(fragment))
 					return
 				}
 			}
 		}
-		if rel, ok := a.doc.resolveLink(url); ok {
-			a.openIn(a.doc.space, rel)
+		if fragment, ok := strings.CutPrefix(url, "#"); ok {
+			a.jumpToHeading(a.doc, fragment)
+			return
+		}
+		if rel, fragment, ok := a.doc.resolveLink(url); ok {
+			a.openIn(a.doc.space, rel, atHeading(fragment))
 			return
 		}
 	}
 	if ui.SafeToOpen(url) {
+		if a.openExternal != nil {
+			a.openExternal(url)
+			return
+		}
 		mygo.Shell.OpenExternal(url)
 	}
+}
+
+// jumpToHeading brings the heading fragment names to the top of d,
+// unfolding what hides it; a heading matches by its text or anchor slug.
+// Without one it says so and leaves d as it is.
+func (a *App) jumpToHeading(d *document, fragment string) {
+	if fragment == "" || d == nil || d.loadErr != nil || d.ed == nil || d.isWhiteboard() || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() {
+		return
+	}
+	id := findHeadingByFragment(d.committedForRead(), fragment)
+	if id == "" {
+		a.notify("文档中找不到链接目标：%s", "#"+fragment)
+		return
+	}
+	if d.source {
+		d.toggleMode()
+		// Leaving source mode rebuilds the model from its text.
+		id = findHeadingByFragment(d.ed.Doc, fragment)
+	}
+	d.ed.Engine.Reveal(id)
+	d.ed.ScrollToBlock(id)
 }
 
 // emptyState shows when no document is open.

@@ -61,6 +61,9 @@ func (e *Editor) stepSelectionDrag(c *ui.Context, scroll ui.Element, reserve flo
 		return
 	}
 	x, y, _ := scroll.PointerPosition()
+	if d.inlineMath && e.scrollInlineMathSelection(x-reserve, dt) {
+		c.After(time.Second / 60)
+	}
 	band := min(float32(32), e.viewport/2)
 	var speed float32
 	if !d.inlineMath && band > 0 {

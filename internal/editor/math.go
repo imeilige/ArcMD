@@ -35,64 +35,13 @@ type mathShape struct {
 	err   error
 }
 
-// watchMath keeps the preview selection only while its caret stays on the block.
-func (e *Editor) watchMath() {
-	if e.mathPreviewID != "" {
-		leaf := e.Engine.LeafAt(e.Caret)
-		if leaf.Block.ID != e.mathPreviewID || leaf.Block.Kind != "math" || e.Anchor != leaf.End || e.Caret != leaf.End {
-			e.mathPreviewID = ""
-		}
-	}
-	e.mathEditing = e.activeDisplayMath()
-}
+func (e *Editor) watchMath() { e.mathEditing = e.activeDisplayMath() }
 
 func (e *Editor) activeDisplayMath() string {
-	// A context menu may temporarily take focus from an open source well.
-	if (!e.focused && !(e.ctxMenuOpen && e.mathEditing != "")) || e.printing || e.ReadOnly {
-		return ""
-	}
-	if leaf := e.Engine.LeafAt(e.Caret); leaf.Block.Kind == "math" && leaf.Block.ID != e.mathPreviewID &&
-		(e.focused || leaf.Block.ID == e.mathEditing) && e.Anchor >= leaf.Start && e.Anchor <= leaf.End {
-		return leaf.Block.ID
+	if b := e.activeSourceBlock(e.mathEditing); b != nil && b.Kind == "math" {
+		return b.ID
 	}
 	return ""
-}
-
-func (e *Editor) clickDisplayMath(ev ui.InputEvent, at int) bool {
-	if e.ReadOnly || e.printing || (ev.Button == 0 && ev.Mods != 0) {
-		return false
-	}
-	r := e.rowAt(at)
-	if r == nil || !r.mathHidden || r.leaf.Block.Kind != "math" {
-		return false
-	}
-	// Nearest-row text hit testing also covers the gap between blocks. That
-	// space is not an activation target for the formula.
-	dx, dy := e.visualOffset(*r)
-	if !r.rect.Contains(ev.X-dx, ev.Y-dy) {
-		return true
-	}
-	id, end := r.leaf.Block.ID, r.leaf.End
-	if ev.Button == 1 {
-		// Route the normal menu to the formula without activating its source
-		// or counting the press as a left-click selection.
-		e.mathPreviewSelected = e.mathPreviewID == id && e.mathPreviewSelected
-		e.mathPreviewID = id
-		e.SetSelection(end, end)
-		e.vertical = false
-		return true
-	}
-	open := ev.Clicks >= 2 || (e.focused && e.mathPreviewID == id && e.mathPreviewSelected)
-	e.mathPreviewID, e.mathPreviewSelected = id, !open
-	if open {
-		e.mathPreviewID = ""
-	}
-	e.SetSelection(end, end)
-	e.RequestFocus, e.reveal = true, open
-	e.dragging, e.vertical = false, false
-	e.outlineState.jump = outlineJump{}
-	e.markPop = markPopover{}
-	return true
 }
 
 // exitDisplayMath jumps out of a display math block onto the block below (or

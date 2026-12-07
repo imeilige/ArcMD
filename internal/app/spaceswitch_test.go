@@ -182,6 +182,50 @@ func TestPagerTint(t *testing.T) {
 	}
 }
 
+// The chrome may blend as the sidebar slides, but a changing tag palette
+// would invalidate the editor's layout even if it had no tags to draw.
+func TestPagerKeepsDocumentTagPaletteStable(t *testing.T) {
+	a, tt := switchApp(t)
+	from, to := a.state.Spaces[0], a.state.Spaces[1]
+	from.SetTheme(space.Theme{Colors: []string{"#EE904A"}, Intensity: .8, Appearance: space.AppearanceLight})
+	to.SetTheme(space.Theme{Colors: []string{"#377DDD", "#8567D1"}, Intensity: .8, Appearance: space.AppearanceDark})
+	to.LastOpen = "Tags.md"
+	if err := os.WriteFile(filepath.Join(to.Root, to.LastOpen), []byte("# Tags\n\nAn inline #tag.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	fromPalette := a.pageStyle(a.paperDark).Tags
+	fromTint := a.look.stops[0]
+	toLook := lookOf(space.ThemeOf(to), false)
+	paper := a.documentTheme(true)
+	toPalette := spaceTagBadges(toLook, paper.Background, paper.Text, true)
+	if fromPalette == toPalette {
+		t.Fatal("test spaces must have different tag palettes")
+	}
+
+	tt.Scroll(100, 400, 150, 0)
+	if a.state.ActiveSpace() != from || !a.pager.moving() || a.look.stops[0] == fromTint {
+		t.Fatal("the moving sidebar should mix the chrome before committing the swipe")
+	}
+	if got := a.pageStyle(a.paperDark).Tags; got != fromPalette {
+		t.Fatal("the tag palette changed while still showing the source document")
+	}
+
+	tt.Advance(swipeLift + time.Millisecond)
+	if a.state.ActiveSpace() != to || a.doc == nil || a.doc.rel != to.LastOpen || !a.paperDark || !a.pager.moving() {
+		t.Fatal("the swipe should land on the destination document before the sidebar settles")
+	}
+	for _, delay := range []time.Duration{0, 80 * time.Millisecond, 160 * time.Millisecond, time.Second} {
+		tt.Advance(delay)
+		if got := a.pageStyle(a.paperDark).Tags; got != toPalette {
+			t.Fatalf("the destination's tag palette should not change as the sidebar settles (step %s)", delay)
+		}
+	}
+	if a.pager.moving() || a.look.stops[0] != toLook.stops[0] {
+		t.Fatal("the chrome did not settle on the destination theme")
+	}
+}
+
 // A space whose folder is gone leaves the window where it was.
 func TestSpaceFolderGone(t *testing.T) {
 	a, tt := switchApp(t)

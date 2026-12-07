@@ -779,6 +779,7 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, o Options, r
 	wasOpen := e.ctxMenuOpen
 	m := ui.ContextMenuBase(c, surface, &e.ctxMenuOpen)
 	if !wasOpen && e.ctxMenuOpen {
+		e.contextCodeID = e.codeCardAt(e.pointer.X, e.pointer.Y)
 		DismissNativeIME()
 		e.UnmarkText()
 		e.closeTransientPopupsForContextMenu()

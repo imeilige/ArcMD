@@ -16,6 +16,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/trashbin"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
 )
@@ -58,6 +59,14 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 		return "", false, err
 	}
 	_, oldExclusiveAssetsFull, hasExclusiveAssets := vault.ExclusiveDocAssets(sourceRoot, sourcePath)
+	var oldExclusiveSubdirFull string
+	hasExclusiveSubdir := false
+	if !hasExclusiveAssets && vault.IsDocument(sourcePath) {
+		if _, af, ok := vault.ExclusiveDocSubdirAssets(sourceRoot, sourcePath, attachmentAssetsName(src)); ok && !a.hasOtherDocRefsUnderDir(src, sourcePath, af) {
+			hasExclusiveSubdir = true
+			oldExclusiveSubdirFull = af
+		}
+	}
 	a.releasePDFHandles(src, rel)
 	if src.ID == dst.ID {
 		to, err = vault.Move(sourceRoot, sourcePath, dir)
@@ -120,7 +129,7 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 			oldBase, oldFrag, hasFrag := strings.Cut(old, "#")
 			if vault.IsWhiteboard(oldBase) || vault.IsPDF(oldBase) || vault.IsBook(oldBase) {
 				clean := strings.TrimPrefix(path.Clean(unescapeImagePath(oldBase)), "/")
-				if !underAssetsOrAttachmentFolder(clean, attachmentFolder(src)) {
+				if !underAssetsOrAttachmentFolder(clean, attachmentFolder(src), attachmentAssetsName(src)) {
 					continue
 				}
 			}
@@ -162,44 +171,7 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 				newURL = docRelativeURL(targetDir, destRel)
 				coverRel = destRel
 			default:
-				// The picture is copied beside the document at its new
-				// place — or into the destination space's attachment folder
-				// when that space has one — under the name it can keep, or
-				// a numbered one when the name is taken by other content.
-				// An assets/ or source-folder prefix has no meaning there
-				// and is left out.
-				folderMode := attachmentFolder(dst) != ""
-				destDir, useFolder := targetDir, false
-				destAssetsName := assetsDir
-				orig := oldBase
-				rebasedOrig := false
-				cleanRel := path.Clean(strings.ReplaceAll(unescapeImagePath(oldBase), `\`, "/"))
-				fromDocAssets := firstPathSegEqualFold(cleanRel, vault.DocAssetsDirName(d.rel))
-				if folderMode {
-					destDir, useFolder = attachmentFolder(dst), true
-					clean := cleanRel
-					for strings.HasPrefix(clean, "../") {
-						clean = strings.TrimPrefix(clean, "../")
-					}
-					orig = clean
-					switch {
-					case attachmentFolder(src) != "" && attachmentFolder(src) != "." && strings.HasPrefix(asset, attachmentFolder(src)+"/"):
-						orig = strings.TrimPrefix(asset, attachmentFolder(src)+"/")
-					default:
-						if rest, stripped := stripLeadingAssetsSegment(clean); stripped {
-							orig = rest
-						}
-					}
-				} else if perDocAssets(dst) || fromDocAssets {
-					destAssetsName = vault.DocAssetsDirName(target)
-					rest := path.Base(cleanRel)
-					if r, stripped := stripLeadingAssetsSegment(cleanRel); stripped {
-						rest = r
-					}
-					orig = path.Join(destAssetsName, rest)
-					rebasedOrig = true
-				}
-				fileRel, made, firstUsed, copyErr := publishCopyIn(dst.Root, destDir, orig, destAssetsName, data, useFolder)
+				fileRel, made, copiedURL, _, copyErr := copyDocAssetForRelocate(src, dst, d.rel, targetDir, target, oldBase, asset, data)
 				if copyErr != nil {
 					return to, copied, copyErr
 				}
@@ -207,21 +179,11 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 					created = append(created, made)
 				}
 				coverRel = fileRel
-				if hasExclusiveAssets && strings.HasPrefix(file, oldExclusiveAssetsFull+string(filepath.Separator)) {
+				if (hasExclusiveAssets && strings.HasPrefix(file, oldExclusiveAssetsFull+string(filepath.Separator))) ||
+					(hasExclusiveSubdir && strings.HasPrefix(file, oldExclusiveSubdirFull+string(filepath.Separator))) {
 					migratedFromExclusive = append(migratedFromExclusive, file)
 				}
-				switch {
-				case useFolder:
-					newURL = docRelativeURL(targetDir, fileRel)
-				case firstUsed:
-					if !rebasedOrig {
-						newURL = oldBase // the picture sits where the URL points
-					} else {
-						newURL = escapeImagePath(orig)
-					}
-				default:
-					newURL = escapeImagePath(path.Join(destAssetsName, path.Base(fileRel)))
-				}
+				newURL = copiedURL
 			}
 			if hasFrag {
 				newURL += "#" + oldFrag
@@ -281,7 +243,10 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 		a.notify("文档和历史已移动；原位置的历史副本未能清理。%v", cleanupErr)
 	}
 	if !copied && hasExclusiveAssets {
-		finishMovedExclusiveDocAssets(oldExclusiveAssetsFull, dst.Root, to, attachmentFolder(dst) == "", migratedFromExclusive)
+		finishMovedExclusiveDocAssets(oldExclusiveAssetsFull, dst.Root, to, attachmentFolder(dst) == "" && !besideDocSubdirAssets(dst), migratedFromExclusive)
+	}
+	if !copied && hasExclusiveSubdir {
+		finishMovedExclusiveDocSubdirAssets(oldExclusiveSubdirFull, migratedFromExclusive)
 	}
 	a.invalidateResolvedImages()
 	a.relinkNoteSectionFiles(noteSectionMove{src, dst, rel, to}, true)
@@ -507,20 +472,142 @@ func publishCopyIn(root, destDir, original, assetsFolderName string, data []byte
 	}
 }
 
-func underAssetsOrAttachmentFolder(clean, folder string) bool {
+func underAssetsOrAttachmentFolder(clean, folder string, assetsName ...string) bool {
 	if underAttachmentFolder(clean, folder) {
 		return true
 	}
 	clean = path.Clean(strings.ReplaceAll(clean, `\`, "/"))
 	seg, _, _ := strings.Cut(clean, "/")
-	return vault.IsAssetsDirName(seg)
+	custom := ""
+	if len(assetsName) > 0 {
+		custom = assetsName[0]
+	}
+	return vault.IsAssetsDirNameWith(seg, custom)
 }
 
 func stripLeadingAssetsSegment(clean string) (string, bool) {
-	if seg, rest, ok := strings.Cut(clean, "/"); ok && vault.IsAssetsDirName(seg) && rest != "" && rest != "." {
+	return stripLeadingAssetsSegmentWith(clean, "")
+}
+
+func stripLeadingAssetsSegmentWith(clean, assetsName string) (string, bool) {
+	if seg, rest, ok := strings.Cut(clean, "/"); ok && vault.IsAssetsDirNameWith(seg, assetsName) && rest != "" && rest != "." {
 		return rest, true
 	}
 	return clean, false
+}
+
+func hasSubdirAssetsPrefix(clean, assetsName, docRel string) bool {
+	sub := vault.DocAssetSubdirName(docRel)
+	if sub == "" {
+		return false
+	}
+	seg1, rest1, ok := strings.Cut(clean, "/")
+	if !ok || !vault.IsAssetsDirNameWith(seg1, assetsName) {
+		return false
+	}
+	seg2, rest2, ok2 := strings.Cut(rest1, "/")
+	return ok2 && rest2 != "" && rest2 != "." && strings.EqualFold(seg2, sub)
+}
+
+func stripLeadingDocAssetsPrefix(clean, assetsName, docRel string) (string, bool) {
+	if sub := vault.DocAssetSubdirName(docRel); sub != "" {
+		if seg1, rest1, ok := strings.Cut(clean, "/"); ok && vault.IsAssetsDirNameWith(seg1, assetsName) {
+			if seg2, rest2, ok2 := strings.Cut(rest1, "/"); ok2 && rest2 != "" && rest2 != "." && strings.EqualFold(seg2, sub) {
+				return rest2, true
+			}
+		}
+	}
+	return stripLeadingAssetsSegmentWith(clean, assetsName)
+}
+
+func copyDocAssetForRelocate(src, dst *space.Space, srcDocRel, targetDir, targetRel, oldBase, asset string, data []byte) (fileRel, made, newURL, coverURL string, err error) {
+	srcAssetsName := attachmentAssetsName(src)
+	dstAssetsName := attachmentAssetsName(dst)
+	cleanRel := path.Clean(strings.ReplaceAll(unescapeImagePath(oldBase), `\`, "/"))
+	fromDocAssets := firstPathSegEqualFold(cleanRel, vault.DocAssetsDirName(srcDocRel))
+	fromSubdirAssets := hasSubdirAssetsPrefix(cleanRel, srcAssetsName, srcDocRel)
+
+	if folder := attachmentFolder(dst); folder != "" {
+		dest := resolveDocAssetDest(dst, targetDir, targetRel)
+		clean := cleanRel
+		for strings.HasPrefix(clean, "../") {
+			clean = strings.TrimPrefix(clean, "../")
+		}
+		orig := clean
+		switch {
+		case dst.DocSubdirAssets:
+			if rest, stripped := stripLeadingDocAssetsPrefix(clean, srcAssetsName, srcDocRel); stripped {
+				orig = rest
+			} else if attachmentFolder(src) != "" && attachmentFolder(src) != "." && strings.HasPrefix(asset, attachmentFolder(src)+"/") {
+				rem := strings.TrimPrefix(asset, attachmentFolder(src)+"/")
+				if src.DocSubdirAssets {
+					if _, after, ok := strings.Cut(rem, "/"); ok && after != "" {
+						rem = after
+					}
+				}
+				orig = rem
+			} else {
+				orig = path.Base(clean)
+			}
+		case attachmentFolder(src) != "" && attachmentFolder(src) != "." && strings.HasPrefix(asset, attachmentFolder(src)+"/"):
+			orig = strings.TrimPrefix(asset, attachmentFolder(src)+"/")
+		default:
+			if rest, stripped := stripLeadingAssetsSegmentWith(clean, srcAssetsName); stripped {
+				orig = rest
+			}
+		}
+		fileRel, made, _, copyErr := publishCopyIn(dst.Root, dest.writeDir, orig, assetsDir, data, true)
+		if copyErr != nil {
+			return "", "", "", "", copyErr
+		}
+		return fileRel, made, docRelativeURL(targetDir, fileRel), escapeImagePath(fileRel), nil
+	}
+
+	destAssetsName := dstAssetsName
+	orig := oldBase
+	rebasedOrig := dstAssetsName != "assets" || srcAssetsName != dstAssetsName || fromSubdirAssets
+	switch {
+	case perDocAssets(dst) || fromDocAssets:
+		destAssetsName = vault.DocAssetsDirName(targetRel)
+		rest := path.Base(cleanRel)
+		if r, stripped := stripLeadingDocAssetsPrefix(cleanRel, srcAssetsName, srcDocRel); stripped {
+			rest = r
+		}
+		orig = path.Join(destAssetsName, rest)
+		rebasedOrig = true
+	case besideDocSubdirAssets(dst):
+		destAssetsName = vault.DocSubdirAssetsDirName(targetRel, dstAssetsName)
+		rest := path.Base(cleanRel)
+		if r, stripped := stripLeadingDocAssetsPrefix(cleanRel, srcAssetsName, srcDocRel); stripped {
+			rest = r
+		}
+		orig = path.Join(destAssetsName, rest)
+		rebasedOrig = true
+	default:
+		if rebasedOrig || !strings.HasPrefix(cleanRel, dstAssetsName+"/") {
+			if r, stripped := stripLeadingDocAssetsPrefix(cleanRel, srcAssetsName, srcDocRel); stripped {
+				orig = path.Join(destAssetsName, r)
+				rebasedOrig = true
+			} else if dstAssetsName != "assets" {
+				orig = path.Join(destAssetsName, path.Base(cleanRel))
+				rebasedOrig = true
+			}
+		}
+	}
+	fileRel, made, firstUsed, copyErr := publishCopyIn(dst.Root, targetDir, orig, destAssetsName, data, false)
+	if copyErr != nil {
+		return "", "", "", "", copyErr
+	}
+	if firstUsed {
+		if !rebasedOrig {
+			newURL = oldBase
+		} else {
+			newURL = escapeImagePath(orig)
+		}
+	} else {
+		newURL = escapeImagePath(path.Join(destAssetsName, path.Base(fileRel)))
+	}
+	return fileRel, made, newURL, newURL, nil
 }
 
 func firstPathSegEqualFold(clean, want string) bool {
@@ -529,6 +616,20 @@ func firstPathSegEqualFold(clean, want string) bool {
 	}
 	seg, rest, ok := strings.Cut(clean, "/")
 	return ok && rest != "" && strings.EqualFold(seg, want)
+}
+
+func finishMovedExclusiveDocSubdirAssets(oldSubdirFull string, migrated []string) {
+	for _, f := range migrated {
+		_ = os.Remove(f)
+	}
+	if entries, err := os.ReadDir(oldSubdirFull); err == nil && len(entries) == 0 {
+		if os.Remove(oldSubdirFull) == nil {
+			parent := filepath.Dir(oldSubdirFull)
+			if pEntries, pErr := os.ReadDir(parent); pErr == nil && len(pEntries) == 0 {
+				_ = os.Remove(parent)
+			}
+		}
+	}
 }
 
 func finishMovedExclusiveDocAssets(oldAssetsFull, dstRoot, dstDocRel string, keepBesideDoc bool, migrated []string) {
@@ -559,22 +660,154 @@ func finishMovedExclusiveDocAssets(oldAssetsFull, dstRoot, dstDocRel string, kee
 }
 
 // renameWithResources renames rel to name in sp and, when rel is a document
-// with an exclusive sibling "<oldStem>.assets" directory, renames/merges that
-// directory to "<newStem>.assets" and rebases image, cover, history, and live
-// editor references accordingly.
+// with an exclusive sibling "<oldStem>.assets", "<assets>/<oldStem>", or
+// space-level "<folder>/<oldSub>" directory, renames/merges that directory and
+// rebases image, cover, history, and live editor references accordingly.
 func (a *App) renameWithResources(sp *space.Space, rel, name string) (string, error) {
 	if sp == nil || sp.IsExternal() || !vault.IsDocument(rel) {
 		return renameFile(sp, rel, name)
 	}
-	_, oldAssetsFull, hasExclusive := vault.ExclusiveDocAssets(sp.Root, rel)
+	aname := attachmentAssetsName(sp)
+	_, oldAssetsFull, hasExclusiveDot := vault.ExclusiveDocAssets(sp.Root, rel)
+	var oldSubdirFull string
+	hasExclusiveSubdir := false
+	if !hasExclusiveDot {
+		if _, af, ok := vault.ExclusiveDocSubdirAssets(sp.Root, rel, aname); ok && !a.hasOtherDocRefsUnderDir(sp, rel, af) {
+			hasExclusiveSubdir = true
+			oldSubdirFull = af
+		}
+	}
+	var oldSpaceSub, oldSpaceSubFull string
+	hasSpaceFolderSub := false
+	folder := attachmentFolder(sp)
+	if !hasExclusiveDot && !hasExclusiveSubdir && folder != "" && sp.DocSubdirAssets {
+		var urls []string
+		if live := a.residentDocument(sp.ID, rel); live != nil && !live.isWhiteboard() && !live.isPDF() && !live.isBook() && !live.isMDZ() && !live.isDatabase() {
+			urls = append(urls, live.ed.ImageURLs()...)
+		}
+		if txt, rErr := vault.Read(sp.Root, rel); rErr == nil {
+			if doc, dErr := imageDocument(rel, txt); dErr == nil {
+				doc.MapImages(func(u string) string {
+					urls = append(urls, u)
+					return u
+				})
+			}
+		}
+		if candSub := a.findExclusiveSpaceSubdir(sp, rel, folder, urls); candSub != "" {
+			if af, rErr := vault.Resolve(sp.Root, path.Join(folder, candSub)); rErr == nil {
+				if afi, stErr := os.Lstat(af); stErr == nil && afi.IsDir() && !a.hasOtherDocRefsUnderDir(sp, rel, af) {
+					hasSpaceFolderSub = true
+					oldSpaceSub = candSub
+					oldSpaceSubFull = af
+				}
+			}
+		}
+	}
+
 	to, err := renameFile(sp, rel, name)
-	if err != nil || to == rel || !hasExclusive || vault.Title(rel) == vault.Title(to) {
+	if err != nil || to == rel || vault.Title(rel) == vault.Title(to) {
 		return to, err
 	}
-	oldAssetsDir := vault.DocAssetsDirName(rel)
-	newAssetsDir := vault.DocAssetsDirName(to)
-	newAssetsRel := vault.DocAssetsRel(to)
-	newAssetsFull, rErr := vault.Resolve(sp.Root, newAssetsRel)
+	if !hasExclusiveDot && !hasExclusiveSubdir && !hasSpaceFolderSub {
+		return to, nil
+	}
+
+	var oldFull, newRel, newDirForPublish string
+	var publishFolderMode bool
+	var mapOne func(raw string, entryMap map[string]string) string
+
+	switch {
+	case hasExclusiveDot:
+		oldFull = oldAssetsFull
+		oldAssetsDir := vault.DocAssetsDirName(rel)
+		newAssetsDir := vault.DocAssetsDirName(to)
+		newRel = vault.DocAssetsRel(to)
+		newDirForPublish = newAssetsDir
+		mapOne = func(raw string, entryMap map[string]string) string {
+			if _, _, section := wiki.ParseSectionRef(raw); section {
+				return raw
+			}
+			base, frag, hasFrag := strings.Cut(raw, "#")
+			clean := path.Clean(strings.ReplaceAll(unescapeImagePath(base), `\`, "/"))
+			if !firstPathSegEqualFold(clean, oldAssetsDir) {
+				return raw
+			}
+			_, rest, _ := strings.Cut(clean, "/")
+			if mapped, ok := entryMap[rest]; ok {
+				rest = mapped
+			}
+			next := escapeImagePath(path.Join(newAssetsDir, rest))
+			if hasFrag {
+				next += "#" + frag
+			}
+			return next
+		}
+	case hasExclusiveSubdir:
+		oldFull = oldSubdirFull
+		oldPrefix := vault.DocSubdirAssetsDirName(rel, aname)
+		newPrefix := vault.DocSubdirAssetsDirName(to, aname)
+		newRel = vault.DocSubdirAssetsRel(to, aname)
+		newDirForPublish = newPrefix
+		mapOne = func(raw string, entryMap map[string]string) string {
+			if _, _, section := wiki.ParseSectionRef(raw); section {
+				return raw
+			}
+			base, frag, hasFrag := strings.Cut(raw, "#")
+			clean := path.Clean(strings.ReplaceAll(unescapeImagePath(base), `\`, "/"))
+			if !strings.HasPrefix(strings.ToLower(clean), strings.ToLower(oldPrefix+"/")) {
+				return raw
+			}
+			rest := clean[len(oldPrefix)+1:]
+			if rest == "" || rest == "." {
+				return raw
+			}
+			if mapped, ok := entryMap[rest]; ok {
+				rest = mapped
+			}
+			next := escapeImagePath(path.Join(newPrefix, rest))
+			if hasFrag {
+				next += "#" + frag
+			}
+			return next
+		}
+	case hasSpaceFolderSub:
+		newSub := spaceDocSubdirName(sp.Root, folder, to)
+		if newSub == "" || newSub == oldSpaceSub {
+			return to, nil
+		}
+		oldFull = oldSpaceSubFull
+		oldSpaceRel := path.Join(folder, oldSpaceSub)
+		newRel = path.Join(folder, newSub)
+		newDirForPublish = newRel
+		publishFolderMode = true
+		oldDocDir := parentDir(rel)
+		newDocDir := parentDir(to)
+		mapOne = func(raw string, entryMap map[string]string) string {
+			if _, _, section := wiki.ParseSectionRef(raw); section {
+				return raw
+			}
+			base, frag, hasFrag := strings.Cut(raw, "#")
+			clean := path.Clean(strings.ReplaceAll(unescapeImagePath(base), `\`, "/"))
+			candRel := path.Clean(path.Join(oldDocDir, clean))
+			if !strings.HasPrefix(strings.ToLower(candRel), strings.ToLower(oldSpaceRel+"/")) {
+				return raw
+			}
+			rest := candRel[len(oldSpaceRel)+1:]
+			if rest == "" || rest == "." {
+				return raw
+			}
+			if mapped, ok := entryMap[rest]; ok {
+				rest = mapped
+			}
+			next := docRelativeURL(newDocDir, path.Join(newRel, rest))
+			if hasFrag {
+				next += "#" + frag
+			}
+			return next
+		}
+	}
+
+	newAssetsFull, rErr := vault.Resolve(sp.Root, newRel)
 	if rErr != nil {
 		return to, nil
 	}
@@ -582,23 +815,29 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (string, er
 	entryMap := map[string]string{}
 	renamedAssets := false
 	if _, stErr := os.Lstat(newAssetsFull); errors.Is(stErr, fs.ErrNotExist) {
-		if mvErr := os.Rename(oldAssetsFull, newAssetsFull); mvErr == nil {
+		if mvErr := os.Rename(oldFull, newAssetsFull); mvErr == nil {
 			a.markSelfWrite(newAssetsFull)
 			renamedAssets = true
 		}
 	} else if nfi, stErr := os.Lstat(newAssetsFull); stErr == nil && nfi.IsDir() {
-		if entries, dErr := os.ReadDir(oldAssetsFull); dErr == nil {
+		if entries, dErr := os.ReadDir(oldFull); dErr == nil {
 			renamedAssets = true
 			for _, e := range entries {
 				if e.IsDir() || e.Type()&fs.ModeSymlink != 0 {
 					continue
 				}
-				srcFile := filepath.Join(oldAssetsFull, e.Name())
+				srcFile := filepath.Join(oldFull, e.Name())
 				data, readErr := os.ReadFile(srcFile)
 				if readErr != nil {
 					continue
 				}
-				fileRel, made, _, cpErr := publishCopyIn(sp.Root, parentDir(to), path.Join(newAssetsDir, e.Name()), newAssetsDir, data, false)
+				destBaseDir := parentDir(to)
+				origRel := path.Join(newDirForPublish, e.Name())
+				if publishFolderMode {
+					destBaseDir = newDirForPublish
+					origRel = e.Name()
+				}
+				fileRel, made, _, cpErr := publishCopyIn(sp.Root, destBaseDir, origRel, newDirForPublish, data, publishFolderMode)
 				if cpErr != nil {
 					continue
 				}
@@ -608,33 +847,13 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (string, er
 				entryMap[e.Name()] = path.Base(fileRel)
 				_ = os.Remove(srcFile)
 			}
-			if rem, remErr := os.ReadDir(oldAssetsFull); remErr == nil && len(rem) == 0 {
-				_ = os.Remove(oldAssetsFull)
+			if rem, remErr := os.ReadDir(oldFull); remErr == nil && len(rem) == 0 {
+				_ = os.Remove(oldFull)
 			}
 		}
 	}
 	if !renamedAssets {
 		return to, nil
-	}
-
-	mapOne := func(raw string) string {
-		if _, _, section := wiki.ParseSectionRef(raw); section {
-			return raw
-		}
-		base, frag, hasFrag := strings.Cut(raw, "#")
-		clean := path.Clean(strings.ReplaceAll(unescapeImagePath(base), `\`, "/"))
-		if !firstPathSegEqualFold(clean, oldAssetsDir) {
-			return raw
-		}
-		_, rest, _ := strings.Cut(clean, "/")
-		if mapped, ok := entryMap[rest]; ok {
-			rest = mapped
-		}
-		next := escapeImagePath(path.Join(newAssetsDir, rest))
-		if hasFrag {
-			next += "#" + frag
-		}
-		return next
 	}
 
 	live := a.residentDocument(sp.ID, rel)
@@ -646,7 +865,7 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (string, er
 	collectFromText := func(text string) {
 		if doc, dErr := imageDocument(to, text); dErr == nil {
 			doc.MapImages(func(u string) string {
-				if next := mapOne(u); next != u {
+				if next := mapOne(u, entryMap); next != u {
 					urls[u] = next
 				}
 				return u
@@ -660,7 +879,7 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (string, er
 	}
 	if live != nil && !live.isWhiteboard() && !live.isPDF() && !live.isBook() && !live.isMDZ() && !live.isDatabase() {
 		for _, u := range live.ed.ImageURLs() {
-			if next := mapOne(u); next != u {
+			if next := mapOne(u, entryMap); next != u {
 				urls[u] = next
 			}
 		}
@@ -706,12 +925,59 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (string, er
 	return to, nil
 }
 
-func rewriteRestoredDocAssets(root, oldRel, newRel string) {
-	oldDir := vault.DocAssetsDirName(oldRel)
-	newDir := vault.DocAssetsDirName(newRel)
-	if oldDir == newDir {
-		return
+func (a *App) findExclusiveSpaceSubdir(sp *space.Space, docRel, folder string, urls []string) string {
+	docDir := parentDir(docRel)
+	folderPrefix := ""
+	if folder != "." {
+		folderPrefix = folder + "/"
 	}
+	for _, raw := range urls {
+		base, _, _ := strings.Cut(raw, "#")
+		decoded := strings.ReplaceAll(unescapeImagePath(base), `\`, "/")
+		if decoded == "" || isRemoteImageURL(decoded) || strings.HasPrefix(strings.ToLower(decoded), "data:") ||
+			path.IsAbs(decoded) || strings.ContainsAny(decoded, `:`+"\x00") {
+			continue
+		}
+		candRel := path.Clean(path.Join(docDir, decoded))
+		if candRel == "." || candRel == ".." || strings.HasPrefix(candRel, "../") {
+			continue
+		}
+		rest := candRel
+		if folder != "." {
+			if !strings.HasPrefix(candRel, folderPrefix) {
+				continue
+			}
+			rest = strings.TrimPrefix(candRel, folderPrefix)
+		}
+		if seg, tail, ok := strings.Cut(rest, "/"); ok && seg != "" && tail != "" {
+			if _, ok := existingFile(sp.Root, candRel); ok {
+				return seg
+			}
+		}
+	}
+	stem := vault.DocAssetSubdirName(docRel)
+	if stem == "" {
+		return ""
+	}
+	if full, err := vault.Resolve(sp.Root, path.Join(folder, stem)); err == nil {
+		if fi, stErr := os.Lstat(full); stErr == nil && fi.IsDir() {
+			return stem
+		}
+	}
+	return ""
+}
+
+func rewriteRestoredDocAssets(root, oldRel, newRel, assetsName, oldAssetsRel string) {
+	newAssetsRel := trashbin.RestoredAssetsRel(trashbin.Item{
+		Path:      oldRel,
+		Assets:    true,
+		AssetsRel: oldAssetsRel,
+	}, newRel)
+	if oldAssetsRel == "" {
+		oldAssetsRel = vault.DocAssetsRel(oldRel)
+	}
+	oldDocDir := parentDir(oldRel)
+	newDocDir := parentDir(newRel)
 	text, err := vault.Read(root, newRel)
 	if err != nil {
 		return
@@ -721,17 +987,35 @@ func rewriteRestoredDocAssets(root, oldRel, newRel string) {
 		return
 	}
 	urls := map[string]string{}
+	oldDir := vault.DocAssetsDirName(oldRel)
+	newDir := vault.DocAssetsDirName(newRel)
 	doc.MapImages(func(raw string) string {
 		if _, _, section := wiki.ParseSectionRef(raw); section {
 			return raw
 		}
 		base, frag, hasFrag := strings.Cut(raw, "#")
 		clean := path.Clean(strings.ReplaceAll(unescapeImagePath(base), `\`, "/"))
-		if !firstPathSegEqualFold(clean, oldDir) {
+		candRel := path.Clean(path.Join(oldDocDir, clean))
+		var next string
+		switch {
+		case strings.HasPrefix(strings.ToLower(candRel), strings.ToLower(oldAssetsRel+"/")):
+			rest := candRel[len(oldAssetsRel)+1:]
+			next = docRelativeURL(newDocDir, path.Join(newAssetsRel, rest))
+		case oldDir != newDir && firstPathSegEqualFold(clean, oldDir):
+			_, rest, _ := strings.Cut(clean, "/")
+			next = escapeImagePath(path.Join(newDir, rest))
+		case assetsName != "":
+			oldSub := vault.DocSubdirAssetsDirName(oldRel, assetsName)
+			newSub := vault.DocSubdirAssetsDirName(newRel, assetsName)
+			if oldSub != newSub && strings.HasPrefix(strings.ToLower(clean), strings.ToLower(oldSub+"/")) {
+				rest := clean[len(oldSub)+1:]
+				next = escapeImagePath(path.Join(newSub, rest))
+			} else {
+				return raw
+			}
+		default:
 			return raw
 		}
-		_, rest, _ := strings.Cut(clean, "/")
-		next := escapeImagePath(path.Join(newDir, rest))
 		if hasFrag {
 			next += "#" + frag
 		}

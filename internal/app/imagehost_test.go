@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/plugin"
@@ -380,6 +381,7 @@ func TestImageHostFallbackAndStrictError(t *testing.T) {
 	s3, srv := newMockImageS3(t)
 	s3.failPut = true
 	a, tt := newTestApp(t)
+	a.pasteNow = func() time.Time { return time.Date(2026, 12, 6, 19, 25, 3, 0, time.Local) }
 	a.pluginsUI.sync = true
 	sp := a.state.ActiveSpace()
 
@@ -403,7 +405,7 @@ func TestImageHostFallbackAndStrictError(t *testing.T) {
 	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, encodePNG(t, 16, 16)))))
 	tt.Key(ui.Cmd, ui.KeyV)
 	tt.Frame()
-	if !slices.Contains(blockList(a), "image:assets/粘贴的图片.png") {
+	if !slices.Contains(blockList(a), "image:assets/20261206-192503.png") {
 		t.Fatalf("expected local fallback block, got %q", blockList(a))
 	}
 	if !tt.HasText("已回退保存到本地") {
@@ -424,7 +426,7 @@ func TestImageHostFallbackAndStrictError(t *testing.T) {
 	if !slices.Equal(blockList(a), before) {
 		t.Fatalf("expected no block inserted when fallbackLocal=false, got %q", blockList(a))
 	}
-	if _, err := os.Stat(filepath.Join(sp.Root, "assets", "粘贴的图片-2.png")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(sp.Root, "assets", "20261206-192503-2.png")); !os.IsNotExist(err) {
 		t.Fatalf("expected no fallback asset saved when fallbackLocal=false, err=%v", err)
 	}
 }
