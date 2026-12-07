@@ -25,22 +25,6 @@ var (
 	black = ui.RGB(0, 0, 0)
 )
 
-// The companion keeps its pencil colors on either paper. Only its speech
-// bubble and the tint on the fur depend on the reading surface.
-var (
-	petHeartInk = ui.RGB(236, 92, 122)
-	petConfetti = [...]ui.Color{ui.RGB(244, 114, 72), ui.RGB(247, 194, 68), ui.RGB(84, 168, 245), ui.RGB(98, 202, 134)}
-)
-
-type petPalette struct{ fur, bubble, text, rim, shadow ui.Color }
-
-func petColors(dark bool) petPalette {
-	if dark {
-		return petPalette{ui.RGB(234, 228, 230), ui.RGB(54, 56, 63).Alpha(0.96), ui.RGB(238, 240, 244), white.Alpha(0.18), black.Alpha(0.30)}
-	}
-	return petPalette{white, white.Alpha(0.96), ui.RGB(38, 36, 40), black.Alpha(0.10), black.Alpha(0.10)}
-}
-
 // qaBotInk is bot-avatars' original autoInk for the white ghost material.
 func qaBotInk() ui.Color { return ui.Hex("#1E1A33") }
 

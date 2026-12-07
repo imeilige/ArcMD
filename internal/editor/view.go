@@ -196,7 +196,6 @@ type Editor struct {
 	readingSize, readingLine  float32
 	pageZoom                  float32
 	onZoom                    func(float32)
-	onActivity                func(InputActivity)
 	zoomWheelAccum            float32
 	fontFamily                string
 	openLink                  func(string)
@@ -761,15 +760,6 @@ const (
 	ImageFlipV
 )
 
-// InputActivity identifies an interactive editing action in the editor.
-type InputActivity uint8
-
-const (
-	ActivityType InputActivity = iota + 1
-	ActivityEnter
-	ActivityDelete
-)
-
 type Options struct {
 	// Resizing keeps offscreen shaping cached during an interactive resize.
 	// Hosts must clear it on release; the final layout is always exact.
@@ -787,8 +777,6 @@ type Options struct {
 	// OnZoom, when set, receives updated zoom values from ⌘/Ctrl+wheel and trackpad pinch.
 	Zoom   float32
 	OnZoom func(float32)
-	// OnActivity, when set, receives lightweight typing/enter/delete signals.
-	OnActivity func(InputActivity)
 	// Column is the text column's width, 0 for 820. FullWidth spans the full
 	// viewport width, keeping only the side gutters. Code keeps its monospace.
 	FontFamily   string
@@ -1064,9 +1052,6 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 	if e.isSlashDismissed(leaf.Block.ID) && (!strings.HasPrefix(leaf.Block.Text(), "/") || (text == "/" && leaf.Block.Text() == "/")) {
 		e.clearSlashDismissed(leaf.Block.ID)
 	}
-	if text != "" {
-		e.emitActivity(ActivityType)
-	}
 }
 func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.TextInputRange) {
 	if e.ReadOnly {
@@ -1105,15 +1090,6 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		e.pairRevision = e.Revision()
 	}
 	e.reveal = true
-	if text != "" {
-		e.emitActivity(ActivityType)
-	}
-}
-
-func (e *Editor) emitActivity(kind InputActivity) {
-	if e.onActivity != nil {
-		e.onActivity(kind)
-	}
 }
 
 func View(c *ui.Context, e *Editor, o Options) ui.Element {
@@ -1157,7 +1133,6 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	e.typewriter, e.dim, e.bindings = o.Typewriter, o.Dim, o.Bindings
 	e.onCustomizeToolbar = o.OnCustomizeToolbar
 	e.onZoom = o.OnZoom
-	e.onActivity = o.OnActivity
 	if !e.openReveal.checked {
 		e.openReveal = openReveal{checked: true, pending: o.DrawAnnotations && hasAnnotations(e.Doc.Blocks)}
 	}

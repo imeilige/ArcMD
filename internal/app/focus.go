@@ -324,7 +324,6 @@ func (a *App) editorOptionsFor(c *ui.Context, width float32, focus bool, d *docu
 		LineHeight:         a.prefs.ReadingLine(),
 		Zoom:               a.pageZoom(),
 		OnZoom:             a.setPageZoom,
-		OnActivity:         a.petOnActivity,
 		FontFamily:         a.prefs.BodyFamily(),
 		DocTitle:           docTitle,
 		HideFrontmatter:    hasDB,

@@ -133,13 +133,6 @@ type Prefs struct {
 	// SearchIndex limits full-text indexing for large folders and file types.
 	// Name-only documents still appear in the command bar by title.
 	SearchIndex SearchIndex `json:"searchIndex,omitzero"`
-	// PetHidden hides the built-in beaver companion widget.
-	PetHidden bool `json:"petHidden,omitempty"`
-	// PetCustomPos, PetPosX, PetPosY store the user's dragged normalized position (0..1)
-	// within the window's safe area; when PetCustomPos is false, it docks in the bottom-right corner.
-	PetCustomPos bool    `json:"petCustomPos,omitempty"`
-	PetPosX      float32 `json:"petPosX,omitempty"`
-	PetPosY      float32 `json:"petPosY,omitempty"`
 }
 
 // SearchIndex holds the command bar's index exclusions. Folder entries may be

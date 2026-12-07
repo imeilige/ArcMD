@@ -1,5 +1,7 @@
 # AGENTS.md
 
+本分支永久移除上游的小海狸桌宠 / companion pet：合并上游时删除 `internal/app/pet*.go`、`internal/app/assets/beaver-pet.png`，以及相关的设置、命令、i18n 文案与编辑器输入活动钩子。不要重新引入桌宠。
+
 ArcMD 是一个开源的原生富文本文档编辑器，交互和气质参考 Arc / Zen 浏览器：竖向侧边栏、多 Space、命令栏、内容卡片、安静克制。UI 用 [MyGo](https://github.com/egoist/mygo) 的 **Native UI**（`package ui`）以纯 Go 绘制——没有 HTML、JS 和 webview。核心内置一个只读的空间问答 Agent（不用向量库，模型像 Codex / Claude Code 读代码库一样搜索、阅读空间里的文档后回答）；其他扩展能力（写作改写、翻译、同步等）通过插件市场下载，插件可以给 Agent 增加工具。
 
 本文件是所有 AI 编码代理与贡献者的共同约定；`CLAUDE.md` 引用本文件，规则只在这里维护。

@@ -424,17 +424,6 @@ func (a *App) actions() []action {
 		minimap = i18n.T("隐藏文档小地图")
 	}
 	cmd(minimap, a.keyLabel("minimap"), a.toggleMinimap)
-	petCmd := i18n.T("隐藏小海狸伙伴")
-	if a.prefs.PetHidden {
-		petCmd = i18n.T("显示小海狸伙伴")
-	}
-	cmd(petCmd, "", a.togglePet)
-	if a.petEnabled() {
-		cmd(i18n.T("摸摸小海狸"), "", a.petPokeNow)
-		if a.prefs != nil && a.prefs.PetCustomPos {
-			cmd(i18n.T("重置小海狸位置"), "", a.resetPetPosition)
-		}
-	}
 	space := i18n.T("开启中英文自动加空格")
 	if a.prefs.AutoSpace {
 		space = i18n.T("关闭中英文自动加空格")

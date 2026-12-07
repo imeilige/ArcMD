@@ -774,16 +774,10 @@ func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error
 		}
 		s.history = append(s.history, agent.Message{Role: agent.Assistant, Text: note})
 	}
-	switch {
-	case errors.Is(err, context.Canceled):
+	if errors.Is(err, context.Canceled) {
 		t.stopped = true
-	case err != nil:
+	} else if err != nil {
 		t.err = err
-		a.petOnAIError()
-	default:
-		if !t.stopped {
-			a.petOnAIDone()
-		}
 	}
 	ts := a.now
 	if ts.IsZero() {

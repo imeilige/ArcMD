@@ -397,7 +397,6 @@ type App struct {
 	controlExec        func(func() (any, error)) (any, error)
 	readingPos         map[place]readingPosition
 	readingPosDirty    bool
-	pet                beaverPet
 }
 
 // trashItem moves the file or folder at p to the system's trash.

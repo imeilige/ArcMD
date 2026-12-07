@@ -957,19 +957,8 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 				}
 			case ui.InputText:
 				d.sourceActiveSide = sourceSideCode
-				if !d.ed.ReadOnly && ev.Text != "" {
-					a.petOnActivity(editor.ActivityType)
-				}
 			case ui.InputKeyDown:
 				d.sourceActiveSide = sourceSideCode
-				if !d.ed.ReadOnly {
-					switch ev.Key {
-					case ui.KeyEnter:
-						a.petOnActivity(editor.ActivityEnter)
-					case ui.KeyBackspace, ui.KeyDelete:
-						a.petOnActivity(editor.ActivityDelete)
-					}
-				}
 			case ui.InputCommand:
 				d.sourceActiveSide = sourceSideCode
 			}
