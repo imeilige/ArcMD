@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 	"path"
 	"strings"
 	"time"
@@ -525,6 +526,10 @@ func (a *App) tabBar(c *ui.Context, originX, width, caption float32, paper *ui.T
 	viewport = min(viewport, itemWidth*count)
 	track := tabTrackColor(paper, a.look)
 	var selectAction func()
+	var tabMove struct {
+		from, to int
+		ok       bool
+	}
 	ui.Row(c.Key("document-tabs-row")).Height(height).MinWidth(0).Padding(0, right, 0, left).Clip().Background(track).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, paper.Border, 0)
@@ -541,14 +546,41 @@ func (a *App) tabBar(c *ui.Context, originX, width, caption float32, paper *ui.T
 			TrackScroll(&session.tabScroll).Children(func() {
 			ui.Row(c.Key("document-tabs")).Height(height).Shrink(0).AlignItems(ui.Center).
 				Role(ui.RoleTabList).Label(i18n.T("文档标签")).Children(func() {
+				dragHeld := false
 				for tabIndex, tab := range session.tabs {
 					p := tab.place
 					active := session.activeTab != nil && *session.activeTab == p
-					filename := path.Base(p.rel)
-					id := p.space + ":" + p.rel
+					filename := i18n.T("主页")
+					if !p.isHome() {
+						filename = path.Base(p.rel)
+					}
+					id := tabKey(p)
 					item := ui.Row(c.Key("document-tab:"+id)).Height(height).Width(itemWidth).Shrink(0).
 						Padding(4, 12, 0, 16).Gap(4).AlignItems(ui.Center).
 						Cursor(ui.CursorPointer).Focusable().Role(ui.RoleTab).Label(filename).AccessSelected(active)
+					dx, _, held := item.Dragged()
+					if held {
+						if a.tabDrag.key != id {
+							a.tabDrag = tabDragState{key: id, origin: tabIndex}
+						}
+						a.tabDrag.dx += dx
+						if !a.tabDrag.moved && abs32(a.tabDrag.dx) > 4 {
+							a.tabDrag.moved = true
+						}
+						if a.tabDrag.moved {
+							target := a.tabDrag.origin + int(math.Round(float64(a.tabDrag.dx/itemWidth)))
+							target = max(0, min(target, len(session.tabs)-1))
+							if current := session.tabIndex(p); current >= 0 && target != current {
+								tabMove = struct {
+									from, to int
+									ok       bool
+								}{from: current, to: target, ok: true}
+							}
+							item.Cursor(ui.CursorGrabbing)
+						}
+						dragHeld = true
+					}
+					draggingMoved := a.tabDrag.key == id && a.tabDrag.moved
 					if active && (session.tabScrollTo != nil && *session.tabScrollTo == p || viewport != session.tabViewport) {
 						item.ScrollIntoView()
 						session.tabScrollTo = nil
@@ -594,7 +626,7 @@ func (a *App) tabBar(c *ui.Context, originX, width, caption float32, paper *ui.T
 								action := ui.Box(c.Key("tab-action:"+id)).Size(22, 22).Center().Focusable().Cursor(ui.CursorPointer).
 									Role(ui.RoleButton).Label(actionLabel).Tooltip(actionLabel)
 								action.Children(func() { ui.Icon(c, actionIcon).FontSize(14).TextColor(actionInk) })
-								if action.Clicked() {
+								if action.Clicked() && !draggingMoved {
 									if tab.fixed {
 										selectAction = func() { session.setTabFixed(p, false) }
 									} else {
@@ -603,16 +635,26 @@ func (a *App) tabBar(c *ui.Context, originX, width, caption float32, paper *ui.T
 								}
 							})
 						}
-						if item.Clicked() && selectAction == nil {
+						if item.Clicked() && selectAction == nil && !draggingMoved {
 							selectAction = func() { a.activateTab(p) }
 						}
 					})
 				}
+				if tabMove.ok {
+					session.moveTab(tabMove.from, tabMove.to)
+				}
+				if a.tabDrag.key != "" && !dragHeld {
+					if a.tabDrag.moved {
+						a.captureTabs()
+						a.saveState()
+					}
+					a.tabDrag = tabDragState{}
+				}
 			})
 		})
 		ui.Themed(c.Key("tab-new-slot"), paper).Background(ui.Transparent).Width(newWidth).Center().Shrink(0).Children(func() {
-			if iconButton(c, "document-tab-new", iconPlus, i18n.T("新建标签"), i18n.T("新建文档、数据库或白板"), false).Clicked() {
-				a.openNewModal(a.currentDir())
+			if iconButton(c, "document-tab-new", iconPlus, i18n.T("新建标签"), i18n.T("新建主页标签"), false).Clicked() {
+				a.openHomeTab(true)
 			}
 		})
 		ui.Box(c.Key("tab-drag-area")).Grow(1).Height(height).DragWindow()
@@ -650,6 +692,9 @@ func (a *App) tabPath(p place) string {
 	name := p.space
 	if sp := a.state.Get(p.space); sp != nil {
 		name = sp.Name
+	}
+	if p.isHome() {
+		return name + " / " + i18n.T("主页")
 	}
 	return name + " / " + p.rel
 }
@@ -804,6 +849,14 @@ func (a *App) toolbar(c *ui.Context, compact, showExpand bool, caption, cardWidt
 			if !a.updates.whatsNewOpen && a.doc == nil && a.split == nil && !(a.spaceForm.open && a.spaceForm.id == "") {
 				homeBtn.Background(glass(c.Theme()))
 			}
+			a.contextMenu(c, homeBtn, func(m *ui.Menu) {
+				if menuItem(m, iconHome, i18n.T("打开主页")).Chosen() {
+					a.openHomeTab(false)
+				}
+				if menuItem(m, iconPlus, i18n.T("在新标签中打开主页")).Chosen() {
+					a.openHomeTab(true)
+				}
+			})
 			if homeBtn.Clicked() {
 				a.openSpaceHome()
 			}

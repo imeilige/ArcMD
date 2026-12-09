@@ -29,6 +29,7 @@ type SplitPane struct {
 type DocumentTab struct {
 	Space string `json:"space"`
 	Path  string `json:"path"`
+	Home  bool   `json:"home,omitempty"`
 	Fixed bool   `json:"fixed,omitempty"`
 }
 

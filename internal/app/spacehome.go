@@ -262,42 +262,7 @@ func (a *App) isSpaceDeskActive() bool {
 // openSpaceHome leaves the active document (flushing or confirming unsaved edits
 // and keeping pinned documents loaded in the background) to show the Space Desk.
 func (a *App) openSpaceHome() {
-	sp := a.state.ActiveSpace()
-	if sp == nil || sp.IsExternal() {
-		return
-	}
-	if a.updates.whatsNewOpen {
-		a.closeWhatsNew()
-	}
-	if a.doc == nil && a.split == nil {
-		return
-	}
-	if a.autosaveEnabled() {
-		if !a.flush() {
-			return
-		}
-	} else if !a.confirmLeaveDocs(a.leavingCurrentDoc(), a.openSpaceHome) {
-		return
-	}
-	if a.split != nil {
-		a.suspendSplit()
-	}
-	prev := a.doc
-	a.syncOpen()
-	if len(a.history) > 0 && a.at < len(a.history) {
-		a.history = a.history[:a.at+1]
-	}
-	a.at = len(a.history)
-	a.doc = nil
-	if s := a.sessions[sp.ID]; s != nil {
-		s.doc = nil
-		s.desk = true
-	}
-	if sp.LastOpen != "" {
-		sp.LastOpen = ""
-		a.saveState()
-	}
-	a.retireClosedDocuments(prev)
+	a.openHomeTab(false)
 }
 
 func (a *App) setMorphView(next homeMorphView, act homeMorphAction) {

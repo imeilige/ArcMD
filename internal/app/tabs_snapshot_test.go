@@ -96,3 +96,22 @@ func TestTabsReferenceSnapshot(t *testing.T) {
 		savePNG(t, filepath.Join(dir, "tabs-reference-"+mode+".png"), tt)
 	}
 }
+
+func TestTabsHomeSnapshot(t *testing.T) {
+	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the home tab")
+	for _, mode := range []string{"light", "dark"} {
+		a, tt := newTestApp(t)
+		sp := a.state.ActiveSpace()
+		if mode == "dark" {
+			sp.Theme.Appearance = space.AppearanceDark
+			tt.SetDark(true)
+		}
+		tt.SetSize(900, 800)
+		a.openHomeTab(true)
+		settle(tt)
+		if home, ok := tt.AccessByRole(ui.RoleTab, "主页"); !ok || !home.Selected {
+			t.Fatalf("%s home tab missing: %v", mode, tt.Texts())
+		}
+		savePNG(t, filepath.Join(dir, "tabs-home-"+mode+".png"), tt)
+	}
+}

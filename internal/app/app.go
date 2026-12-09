@@ -240,6 +240,8 @@ type App struct {
 	slot         slotState
 	dragGrab     dragGrab
 	dragSettle   dragSettle
+	tabDrag      tabDragState
+	homeTabSeq   int
 	fileDrop     fileDropState
 	newDocPulse  time.Time
 	favDrop      *favDrop
@@ -2066,28 +2068,36 @@ func (a *App) switchSpace(id string) {
 			a.retireClosedDocuments(old)
 		}
 	}
-	if a.session(id).desk {
+	session := a.session(id)
+	if session.desk || session.activeTab != nil && session.activeTab.isHome() {
+		session.desk = true
 		clearSessionDoc()
 		return
 	}
-	if session := a.session(id); session.splitShown && session.split != nil {
+	if session.splitShown && session.split != nil {
 		a.restoreSplit(session.split, session.split.active)
 		clearSessionDoc()
 		return
 	}
-	if targetTab, ok := a.nextRestorableTab(a.session(id), id); ok {
+	if targetTab, ok := a.nextRestorableTab(session, id); ok {
+		if targetTab.isHome() {
+			session.activateTab(targetTab)
+			session.desk = true
+			clearSessionDoc()
+			return
+		}
 		if target := a.state.Get(targetTab.space); target != nil && a.showIn(target, targetTab.rel) {
 			clearSessionDoc()
 			return
 		}
 	}
-	if d := a.session(id).doc; d != nil && d.space != sp && a.state.IsFavorite(d.space.ID, d.rel) {
+	if d := session.doc; d != nil && d.space != sp && a.state.IsFavorite(d.space.ID, d.rel) {
 		if a.showIn(d.space, d.rel) {
 			clearSessionDoc()
 			return
 		}
 	}
-	if sp.LastOpen != "" && !(a.session(id).tabsKnown && len(a.session(id).tabs) == 0) {
+	if sp.LastOpen != "" && !(session.tabsKnown && len(session.tabs) == 0) {
 		a.open(sp.LastOpen)
 	}
 	clearSessionDoc()

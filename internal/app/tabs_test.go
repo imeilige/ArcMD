@@ -375,15 +375,22 @@ func TestCloseTabShortcutCanBeReboundInSettings(t *testing.T) {
 	}
 }
 
-func TestTabBarNewButtonOpensSharedCreationMenu(t *testing.T) {
+func TestTabBarNewButtonOpensHomeTab(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Frame()
 	if err := tt.Click("新建标签"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.newModal.open {
-		t.Fatal("tab bar plus button did not open the shared creation menu")
+	session := a.session(a.state.ActiveSpace().ID)
+	if a.newModal.open || a.doc != nil {
+		t.Fatal("tab bar plus button did not open the home page")
+	}
+	if session.activeTab == nil || !session.activeTab.isHome() {
+		t.Fatalf("active tab = %v, want the home tab", session.activeTab)
+	}
+	if len(session.tabs) != 2 || !session.tabs[1].place.isHome() {
+		t.Fatalf("tabs = %v, want the document and a home tab", tabPlaces(session.tabs))
 	}
 }
 
@@ -579,15 +586,118 @@ func TestFixedTabActionSharesCloseButtonPosition(t *testing.T) {
 	}
 }
 
-func TestNewTabButtonOpensCreationOptions(t *testing.T) {
+func TestNewTabButtonAddsHomeTabs(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Frame()
 	if err := tt.Click("新建标签"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.newModal.open || len(a.session(a.state.ActiveSpace().ID).tabs) != 1 {
-		t.Fatal("new tab button did not open creation options")
+	session := a.session(a.state.ActiveSpace().ID)
+	if a.newModal.open || len(session.tabs) != 2 || !session.tabs[1].place.isHome() {
+		t.Fatalf("first new tab did not open a home tab: %v", tabPlaces(session.tabs))
+	}
+	if err := tt.Click("新建标签"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(session.tabs) != 3 || !session.tabs[2].place.isHome() {
+		t.Fatalf("second new tab did not add another home tab: %v", tabPlaces(session.tabs))
+	}
+	if session.activeTab == nil || *session.activeTab != session.tabs[2].place {
+		t.Fatalf("active tab = %v, want the newest home tab", session.activeTab)
+	}
+	if !a.activateTab(place{space: a.state.ActiveSpace().ID, rel: "Welcome.md"}) || a.doc == nil || a.doc.rel != "Welcome.md" {
+		t.Fatal("the document tab did not open again after a home tab")
+	}
+	if session.desk {
+		t.Fatal("opening a document left the space on its home")
+	}
+}
+
+func TestHomeButtonOpensOneHomeTab(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1200, 800)
+	tt.Frame()
+	if err := tt.Click("空间书桌"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	session := a.session(a.state.ActiveSpace().ID)
+	if a.doc != nil || session.activeTab == nil || !session.activeTab.isHome() || session.homeTabIndex() < 0 {
+		t.Fatalf("home button did not show a home tab: doc=%v active=%v", a.doc, session.activeTab)
+	}
+	count := len(session.tabs)
+	if err := tt.Click("空间书桌"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(session.tabs) != count {
+		t.Fatalf("home button added tabs: %v", tabPlaces(session.tabs))
+	}
+}
+
+func TestTabsDragReordersLeftAndRight(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1200, 800)
+	id := a.state.ActiveSpace().ID
+	for _, rel := range []string{"Second.md", "Third.md"} {
+		if err := writeNative(root(a), rel, "# "+rel); err != nil {
+			t.Fatal(err)
+		}
+		a.open(rel)
+	}
+	tt.Frame()
+	session := a.session(id)
+	want := []place{{id, "Welcome.md"}, {id, "Second.md"}, {id, "Third.md"}}
+	if got := tabPlaces(session.tabs); !equalPlaces(got, want) {
+		t.Fatalf("initial tabs = %v, want %v", got, want)
+	}
+
+	dragTab := func(label string, slots float32) {
+		t.Helper()
+		tab, ok := tt.AccessByRole(ui.RoleTab, label)
+		if !ok {
+			t.Fatalf("no tab %s", label)
+		}
+		x := tab.Bounds.X + tab.Bounds.W/2
+		y := tab.Bounds.Y + tab.Bounds.H/2
+		dx := tab.Bounds.W * slots
+		tt.Press(x, y)
+		for i := 1; i <= 8; i++ {
+			k := float32(i) / 8
+			tt.Move(x+dx*k, y)
+			tt.Frame()
+		}
+		tt.Release(x+dx, y)
+		tt.Frame()
+	}
+	dragTab("Welcome.md", 0.7)
+	want = []place{{id, "Second.md"}, {id, "Welcome.md"}, {id, "Third.md"}}
+	if got := tabPlaces(session.tabs); !equalPlaces(got, want) {
+		t.Fatalf("after dragging right = %v, want %v", got, want)
+	}
+	if a.doc == nil || a.doc.rel != "Third.md" {
+		t.Fatalf("dragging a tab activated it: %v", a.doc)
+	}
+	dragTab("Welcome.md", -0.7)
+	want = []place{{id, "Welcome.md"}, {id, "Second.md"}, {id, "Third.md"}}
+	if got := tabPlaces(session.tabs); !equalPlaces(got, want) {
+		t.Fatalf("after dragging left = %v, want %v", got, want)
+	}
+}
+
+func TestQuitRestoresHomeTab(t *testing.T) {
+	a, _ := newTestApp(t)
+	id := a.state.ActiveSpace().ID
+	a.openHomeTab(true)
+	if a.doc != nil {
+		t.Fatal("home tab shows a document")
+	}
+	restarted := restartTabTestApp(t, a)
+	session := restarted.session(id)
+	if restarted.doc != nil || session.activeTab == nil || !session.activeTab.isHome() || session.homeTabIndex() < 0 {
+		t.Fatalf("restart lost the home tab: doc=%v active=%v tabs=%v", restarted.doc, session.activeTab, tabPlaces(session.tabs))
 	}
 }
 
@@ -629,8 +739,11 @@ func TestTabStripShrinksBeforeScrollingAndKeepsNewButtonVisible(t *testing.T) {
 	if !found || after.Bounds != button.Bounds {
 		t.Fatal("new button moved when the tab strip scrolled")
 	}
-	if err := tt.Click("新建标签"); err != nil || !a.newModal.open {
+	if err := tt.Click("新建标签"); err != nil || a.doc != nil {
 		t.Fatalf("overflow new button not usable: %v", err)
+	}
+	if session.activeTab == nil || !session.activeTab.isHome() {
+		t.Fatalf("overflow new button did not show the home tab: %v", session.activeTab)
 	}
 }
 
