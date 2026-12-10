@@ -114,6 +114,14 @@ func TestWebClipImageDownloadAndDefuddleEmbed(t *testing.T) {
 	if !strings.Contains(js, "const module = undefined") || !strings.Contains(js, "new Defuddle(") {
 		t.Fatal("DefuddleExtractorJS missing wrapper")
 	}
+	// Tooltip/popover chrome must be stripped from the live DOM before Defuddle
+	// clones it, otherwise stylesheet-hidden tooltips (e.g. glossary terms) leak
+	// their text into the extracted article.
+	stripIdx := strings.Index(js, `[class*="tooltip" i]`)
+	parseIdx := strings.Index(js, "new Defuddle(")
+	if stripIdx < 0 || !strings.Contains(js, "getComputedStyle") || stripIdx > parseIdx {
+		t.Fatal("DefuddleExtractorJS missing tooltip/popover pre-strip before parsing")
+	}
 
 	// Minimal valid 1x1 PNG bytes.
 	pngBytes := []byte{
