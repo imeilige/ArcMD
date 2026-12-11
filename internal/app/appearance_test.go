@@ -43,6 +43,31 @@ func TestAppearanceFontAndPageWidth(t *testing.T) {
 	}
 }
 
+func TestAppearanceWindowMinWidthSetting(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1240, 760)
+	a.openSettings(tabAppearance)
+	scrollSettingsTo(t, tt, "主窗口最小宽度")
+	if err := tt.Click("增大主窗口最小宽度"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.prefs.EffectiveWindowMinWidth(); got != prefs.DefaultWindowMinWidth+40 {
+		t.Fatalf("window minimum width = %v; want %v", got, prefs.DefaultWindowMinWidth+40)
+	}
+	saved, err := (prefs.Store{Path: a.prefStore.Path}).Load()
+	if err != nil || saved.EffectiveWindowMinWidth() != prefs.DefaultWindowMinWidth+40 {
+		t.Fatalf("saved width = %v, err=%v", saved.EffectiveWindowMinWidth(), err)
+	}
+
+	scrollSettingsTo(t, tt, "恢复默认外观")
+	if err := tt.Click("恢复默认外观"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.prefs.EffectiveWindowMinWidth(); got != prefs.DefaultWindowMinWidth {
+		t.Fatalf("reset width = %v; want %v", got, prefs.DefaultWindowMinWidth)
+	}
+}
+
 func TestSuggestEmoji(t *testing.T) {
 	got := suggestEmoji("smil")
 	if len(got) == 0 || got[0].Name != "smile" || got[0].Emoji != "😄" {

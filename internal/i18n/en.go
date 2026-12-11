@@ -739,6 +739,7 @@ var en = map[string]string{
 	"正文 / 标题 1–6":     "Text / Headings 1–6",
 	"正文字体":            "Body font",
 	"正文字号":            "Body size",
+	"主窗口最小宽度":         "Main window minimum width",
 	"正文的字体、页面宽度、字号与行距，所有文档共用。代码块保持等宽字体。": "The body's typeface, page width, size and leading, for every document. Code keeps its monospace.",
 	"此空间暂无文档。": "This space has no documents.",
 	"段落":       "Paragraph",

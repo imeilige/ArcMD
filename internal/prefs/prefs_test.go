@@ -248,6 +248,41 @@ func TestPageZoomDefaultsStepAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestWindowMinWidthDefaultsClampsAndRoundTrips(t *testing.T) {
+	store := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := store.Load()
+	if err != nil || p.EffectiveWindowMinWidth() != DefaultWindowMinWidth {
+		t.Fatalf("default width = %v, err=%v", p.EffectiveWindowMinWidth(), err)
+	}
+
+	p.WindowMinWidth = MinWindowMinWidth - 1
+	if err := store.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Load()
+	if err != nil || got.EffectiveWindowMinWidth() != MinWindowMinWidth {
+		t.Fatalf("minimum width = %v, err=%v", got.EffectiveWindowMinWidth(), err)
+	}
+
+	got.WindowMinWidth = MaxWindowMinWidth + 1
+	if err := store.Save(got); err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.Load()
+	if err != nil || got.EffectiveWindowMinWidth() != MaxWindowMinWidth {
+		t.Fatalf("maximum width = %v, err=%v", got.EffectiveWindowMinWidth(), err)
+	}
+
+	got.WindowMinWidth = 720
+	if err := store.Save(got); err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.Load()
+	if err != nil || got.EffectiveWindowMinWidth() != 720 {
+		t.Fatalf("round-trip width = %v, err=%v", got.EffectiveWindowMinWidth(), err)
+	}
+}
+
 func stringContains(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {

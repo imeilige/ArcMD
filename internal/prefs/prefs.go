@@ -41,6 +41,14 @@ const (
 	DefaultAssistantWidth float32 = 380
 )
 
+// Main window minimum width bounds and default in DIPs; 0 in prefs.json means
+// DefaultWindowMinWidth.
+const (
+	MinWindowMinWidth     float32 = 480
+	MaxWindowMinWidth     float32 = 1200
+	DefaultWindowMinWidth float32 = 640
+)
+
 // Prefs are the preferences.
 type Prefs struct {
 	Version    int     `json:"version"`
@@ -94,6 +102,7 @@ type Prefs struct {
 	OutlinePosition string  `json:"outlinePosition,omitempty"`
 	OutlineWidth    float32 `json:"outlineWidth,omitempty"`
 	AssistantWidth  float32 `json:"assistantWidth,omitempty"`
+	WindowMinWidth  float32 `json:"windowMinWidth,omitempty"`
 	// PreferPresetPaper uses the selected swatch's background even when
 	// style.json specifies a paper color. Other style fields still apply.
 	PreferPresetPaper bool `json:"preferPresetPaper,omitempty"`
@@ -460,6 +469,24 @@ func (p *Prefs) EffectiveAssistantWidth() float32 {
 	return NormalizeAssistantWidth(p.AssistantWidth)
 }
 
+// NormalizeWindowMinWidth clamps width to [MinWindowMinWidth, MaxWindowMinWidth]
+// rounded to whole DIPs, returning DefaultWindowMinWidth for invalid values.
+func NormalizeWindowMinWidth(width float32) float32 {
+	if math.IsNaN(float64(width)) || math.IsInf(float64(width), 0) || width <= 0 {
+		return DefaultWindowMinWidth
+	}
+	width = float32(math.Round(float64(width)))
+	return min(MaxWindowMinWidth, max(MinWindowMinWidth, width))
+}
+
+// EffectiveWindowMinWidth returns the main window minimum width in DIPs.
+func (p *Prefs) EffectiveWindowMinWidth() float32 {
+	if p == nil {
+		return DefaultWindowMinWidth
+	}
+	return NormalizeWindowMinWidth(p.WindowMinWidth)
+}
+
 // OutlineOnRight reports whether the outline panel sits on the right side of the page.
 func (p *Prefs) OutlineOnRight() bool {
 	return p != nil && p.OutlinePosition == "right"
@@ -510,6 +537,14 @@ func (p *Prefs) normalize() {
 			p.AssistantWidth = 0
 		} else {
 			p.AssistantWidth = w
+		}
+	}
+	if p.WindowMinWidth != 0 {
+		width := NormalizeWindowMinWidth(p.WindowMinWidth)
+		if width == DefaultWindowMinWidth {
+			p.WindowMinWidth = 0
+		} else {
+			p.WindowMinWidth = width
 		}
 	}
 	if !(p.FontSize >= 12 && p.FontSize <= 28) {

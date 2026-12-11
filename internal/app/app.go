@@ -671,7 +671,7 @@ func (a *App) Run() error {
 			Title:                "ArcMD",
 			Width:                1240,
 			Height:               800,
-			MinWidth:             640,
+			MinWidth:             int(a.prefs.EffectiveWindowMinWidth()),
 			MinHeight:            420,
 			StateKey:             "main",
 			TitleBarStyle:        mygo.TitleBarHidden,

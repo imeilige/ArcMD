@@ -116,6 +116,12 @@ func (a *App) makeWindow(title string, view func(*ui.Context), close func() bool
 	return win
 }
 
+func (a *App) applyWindowMinWidth() {
+	if a.win != nil {
+		a.win.SetMinimumSize(int(a.prefs.EffectiveWindowMinWidth()), 420)
+	}
+}
+
 // closeWindow saves the window's document and lets the window go, unless
 // it cannot be saved.
 func (a *App) closeWindow(w *docWindow) bool {

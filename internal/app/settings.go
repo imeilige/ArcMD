@@ -1102,6 +1102,7 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	}{
 		{"font-size", i18n.T("正文字号"), a.prefs.ReadingSize(), 1, 12, 28, true},
 		{"line-height", i18n.T("行距"), a.prefs.ReadingLine(), .1, 1.2, 2.2, false},
+		{"window-min-width", i18n.T("主窗口最小宽度"), a.prefs.EffectiveWindowMinWidth(), 40, prefs.MinWindowMinWidth, prefs.MaxWindowMinWidth, true},
 	} {
 		if idx > 0 {
 			settingsDivider(c, pal)
@@ -1135,11 +1136,18 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 					}
 				}
 				step("dec", i18n.T("减小")+item.label, iconMinus, item.value <= item.lo+0.001, -item.step)
-				ui.Text(c, fmt.Sprintf("%.2g", item.value)).Width(48).FontSize(13).FontWeight(600).TextColor(pal.text).TextAlign(ui.Center).NoWrap()
+				value := fmt.Sprintf("%.2g", item.value)
+				if item.key == "window-min-width" {
+					value = fmt.Sprintf("%.0f", item.value)
+				}
+				ui.Text(c, value).Width(48).FontSize(13).FontWeight(600).TextColor(pal.text).TextAlign(ui.Center).NoWrap()
 				step("inc", i18n.T("增大")+item.label, iconPlus, item.value >= item.hi-0.001, item.step)
 			})
 			if change != 0 {
-				if item.size {
+				if item.key == "window-min-width" {
+					a.prefs.WindowMinWidth = max(prefs.MinWindowMinWidth, min(prefs.MaxWindowMinWidth, item.value+change))
+					a.applyWindowMinWidth()
+				} else if item.size {
 					a.prefs.FontSize = max(12, min(28, item.value+change))
 				} else {
 					a.prefs.LineHeight = max(1.2, min(2.2, item.value+change))
@@ -1182,6 +1190,8 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	ui.Row(c).Padding(14, 0, 2, 0).AlignItems(ui.Center).Children(func() {
 		if settingsBtn(c, pal, "appearance-reset", i18n.T("恢复默认外观"), sbtnSecondary, false).Clicked() {
 			a.prefs.FontSize, a.prefs.LineHeight, a.prefs.Font, a.prefs.Page, a.prefs.SidebarDensity, a.prefs.PaperPreset = 0, 0, "", "", "", ""
+			a.prefs.WindowMinWidth = 0
+			a.applyWindowMinWidth()
 			a.prefs.PreferPresetPaper = a.hasCustomPaper()
 			a.prefs.OutlineDensity, a.prefs.OutlinePosition, a.prefs.OutlineWidth = "", "", 0
 			a.prefs.Minimap = false
