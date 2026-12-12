@@ -12,10 +12,12 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -28,10 +30,19 @@ type replaceState struct {
 	find, with string
 	// everywhere searches every space, not only the active one.
 	everywhere bool
+	// findFocused and withFocused are what the window showed last frame.
+	// findIdle and withIdle are when each field last kept no focus, so text
+	// left in one for replaceHistoryIdle moves to its history and clears.
+	findFocused, withFocused bool
+	findIdle, withIdle       time.Time
 }
 
 // replaceLimit is how many documents the window lists and changes at most.
 const replaceLimit = 500
+
+// replaceHistoryIdle is how long a field keeps its text without focus
+// before it moves to the history and clears.
+const replaceHistoryIdle = 10 * time.Minute
 
 // openReplaceAll shows the window, starting from the open document's
 // selection when it has one.
@@ -259,6 +270,65 @@ func (a *App) undoReplace(files []replacedFile, edited []*document) {
 	}
 }
 
+// replaceHistoryTick moves text left in a field without focus for
+// replaceHistoryIdle to that field's history, and clears it, whether the
+// window is open or closed: closing the window keeps what was typed in
+// memory until the time is up.
+func (a *App) replaceHistoryTick(c *ui.Context) {
+	r := &a.replace
+	now := c.Now()
+	findFocused, withFocused := false, false
+	if r.open {
+		findFocused, withFocused = r.findFocused, r.withFocused
+	}
+	changed := a.replaceFieldIdle(c, now, findFocused, &r.find, &a.prefs.FindHistory, &r.findIdle)
+	changed = a.replaceFieldIdle(c, now, withFocused, &r.with, &a.prefs.ReplaceHistory, &r.withIdle) || changed
+	if changed {
+		a.savePrefs()
+	}
+}
+
+// replaceFieldIdle handles one field; it reports whether its history
+// changed.
+func (a *App) replaceFieldIdle(c *ui.Context, now time.Time, focused bool, value *string, history *[]string, idle *time.Time) bool {
+	if focused || strings.TrimSpace(*value) == "" {
+		*idle = time.Time{}
+		return false
+	}
+	if idle.IsZero() {
+		*idle = now
+	}
+	if left := replaceHistoryIdle - now.Sub(*idle); left > 0 {
+		c.After(left)
+		return false
+	}
+	*history = pushReplaceHistory(*history, *value)
+	*value = ""
+	*idle = time.Time{}
+	return true
+}
+
+// pushReplaceHistory puts term first in list, dropping its earlier copy,
+// and keeps the most recent prefs.HistoryLimit terms.
+func pushReplaceHistory(list []string, term string) []string {
+	term = strings.TrimSpace(term)
+	if term == "" {
+		return list
+	}
+	out := make([]string, 0, prefs.HistoryLimit)
+	out = append(out, term)
+	for _, old := range list {
+		if old == term {
+			continue
+		}
+		out = append(out, old)
+		if len(out) == prefs.HistoryLimit {
+			break
+		}
+	}
+	return out
+}
+
 // replaceView is the window.
 func (a *App) replaceView(c *ui.Context) {
 	r := &a.replace
@@ -269,13 +339,34 @@ func (a *App) replaceView(c *ui.Context) {
 	a.spaceModal(c, "replace-all", &r.open, func(t *ui.Theme) {
 		ui.Column(c.Key("replace-body")).Size(min(620, w-t.Space(20)), min(520, h-t.Space(20))).Gap(12).Children(func() {
 			ui.Text(c, i18n.T("在所有文档中查找和替换")).FontSize(16).FontWeight(600)
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, i18n.T("查找")).Width(36).TextColor(t.TextMuted)
-				a.textInput(c.Key("replace-find"), &r.find).Grow(1).AutoFocus().Placeholder(i18n.T("要查找的文字（不区分大小写）")).Label(i18n.T("查找"))
+			var findField, withField ui.Element
+			ui.Column(c.Key("replace-find-column")).Gap(6).Children(func() {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, i18n.T("查找")).Width(36).TextColor(t.TextMuted)
+					findField = a.textInput(c.Key("replace-find"), &r.find).Grow(1).AutoFocus().Placeholder(i18n.T("要查找的文字（不区分大小写）")).Label(i18n.T("查找"))
+				})
+				r.findFocused = findField.FocusWithin()
+				a.replaceHistoryStrip(c, "replace-find-history", i18n.T("查找历史"), i18n.T("清空查找历史"), a.prefs.FindHistory, func(term string) {
+					r.find = term
+					findField.Focus()
+				}, func() {
+					a.prefs.FindHistory = nil
+					a.savePrefs()
+				})
 			})
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, i18n.T("替换")).Width(36).TextColor(t.TextMuted)
-				a.textInput(c.Key("replace-with"), &r.with).Grow(1).Placeholder(i18n.T("替换为（留空即删除）")).Label(i18n.T("替换为"))
+			ui.Column(c.Key("replace-with-column")).Gap(6).Children(func() {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, i18n.T("替换")).Width(36).TextColor(t.TextMuted)
+					withField = a.textInput(c.Key("replace-with"), &r.with).Grow(1).Placeholder(i18n.T("替换为（留空即删除）")).Label(i18n.T("替换为"))
+				})
+				r.withFocused = withField.FocusWithin()
+				a.replaceHistoryStrip(c, "replace-with-history", i18n.T("替换历史"), i18n.T("清空替换历史"), a.prefs.ReplaceHistory, func(term string) {
+					r.with = term
+					withField.Focus()
+				}, func() {
+					a.prefs.ReplaceHistory = nil
+					a.savePrefs()
+				})
 			})
 			scope := 0
 			if r.everywhere {
@@ -318,6 +409,41 @@ func (a *App) replaceView(c *ui.Context) {
 				}
 			})
 		})
+	})
+}
+
+// replaceHistoryStrip draws the terms one field's history keeps as quiet
+// chips, each putting its term back with a click, and one Clear at the end.
+// It draws nothing before a term is remembered.
+func (a *App) replaceHistoryStrip(c *ui.Context, key, label, clearLabel string, terms []string, use func(string), clear func()) {
+	if len(terms) == 0 {
+		return
+	}
+	t := c.Theme()
+	ui.Row(c.Key(key)).MarginLeft(46).Wrap().Gap(6).AlignItems(ui.Center).Label(label).Children(func() {
+		for _, term := range terms {
+			chip := ui.ButtonBase(c.Key(key + ":" + term)).Height(24).PaddingX(9).Radius(6).
+				AlignItems(ui.Center).Label(term).Tooltip(term).Cursor(ui.CursorPointer)
+			hovered := chip.Hovered()
+			if hovered {
+				chip.Background(historyChipHover(t))
+			} else {
+				chip.Background(historyChipFill(t))
+			}
+			fg := t.TextMuted
+			if hovered {
+				fg = t.Text
+			}
+			chip.Children(func() {
+				ui.Text(c, term).FontSize(11.5).TextColor(fg).SingleLine().MaxWidth(140)
+			})
+			if chip.Clicked() {
+				use(term)
+			}
+		}
+		if a.button(c, key+":clear", i18n.T("清空"), sbtnGhost, false).Label(clearLabel).Clicked() {
+			clear()
+		}
 	})
 }
 

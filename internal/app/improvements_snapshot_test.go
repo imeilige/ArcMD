@@ -90,6 +90,8 @@ func TestImprovementsSnapshot(t *testing.T) {
 			a.refreshSearch()
 			a.openReplaceAll()
 			a.replace.find, a.replace.with = "写作", "书写"
+			a.prefs.FindHistory = []string{"表达", "留白", "整理想法"}
+			a.prefs.ReplaceHistory = []string{"叙述"}
 		},
 		"word-goal": func(t *testing.T, a *App, tt *ui.Tester) {
 			openSample(t, a, "Essay.arcmd", writingSample)

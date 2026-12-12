@@ -49,6 +49,42 @@ const (
 	DefaultWindowMinWidth float32 = 640
 )
 
+// HistoryLimit is how many find or replace terms ArcMD remembers.
+const HistoryLimit = 10
+
+// NormalizeHistory trims each term, drops empty and repeated ones, and
+// keeps the most recent HistoryLimit.
+func NormalizeHistory(list []string) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(list), HistoryLimit))
+	for _, term := range list {
+		term = strings.TrimSpace(term)
+		if term == "" {
+			continue
+		}
+		dup := false
+		for _, have := range out {
+			if have == term {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		out = append(out, term)
+		if len(out) == HistoryLimit {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // Prefs are the preferences.
 type Prefs struct {
 	Version    int     `json:"version"`
@@ -87,6 +123,10 @@ type Prefs struct {
 	// RecentCommands are the command bar's commands used last, latest
 	// first, which it lists first.
 	RecentCommands []string `json:"recentCommands,omitempty"`
+	// FindHistory and ReplaceHistory are the find-and-replace window's
+	// terms, latest first, each kept apart.
+	FindHistory    []string `json:"findHistory,omitempty"`
+	ReplaceHistory []string `json:"replaceHistory,omitempty"`
 	// Language is the interface's language, "zh-Hans" or "en"; "" follows
 	// the system.
 	Language string `json:"language,omitempty"`
@@ -564,6 +604,8 @@ func (p *Prefs) normalize() {
 	p.CodeMaxHeight = sanitizeMaxHeight(p.CodeMaxHeight)
 	p.ImageMaxHeight = sanitizeMaxHeight(p.ImageMaxHeight)
 	p.ToolbarItems = normalizeToolbarItems(p.ToolbarItems)
+	p.FindHistory = NormalizeHistory(p.FindHistory)
+	p.ReplaceHistory = NormalizeHistory(p.ReplaceHistory)
 	if d := strings.TrimSpace(p.SpacesDir); d != "" {
 		d = filepath.Clean(d)
 		if filepath.IsAbs(d) {

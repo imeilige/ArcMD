@@ -642,6 +642,11 @@ func field(t *ui.Theme) ui.Color {
 	return pick(t, white.Alpha(0.45), white.Alpha(0.08))
 }
 
+// historyChipFill and historyChipHover are the quiet pills of the find
+// and replace history, under the inputs they belong to.
+func historyChipFill(t *ui.Theme) ui.Color  { return t.Text.Alpha(0.05) }
+func historyChipHover(t *ui.Theme) ui.Color { return t.Text.Alpha(0.10) }
+
 // librarySearch is the fill of the library's search field: a faint shade
 // of the chrome's ink.
 func librarySearch(t *ui.Theme) ui.Color {

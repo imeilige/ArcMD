@@ -45,6 +45,32 @@ func TestMinimapDefaultAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestFindReplaceHistoryRoundTrip(t *testing.T) {
+	store := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.FindHistory = []string{" 写作 ", "写作", "", "留白"}
+	p.ReplaceHistory = []string{"书写"}
+	for i := 0; i < HistoryLimit+2; i++ {
+		p.FindHistory = append(p.FindHistory, strings.Repeat("甲", i+1))
+	}
+	if err := store.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.FindHistory) != HistoryLimit || got.FindHistory[0] != "写作" || got.FindHistory[1] != "留白" {
+		t.Fatalf("find history = %q", got.FindHistory)
+	}
+	if !equal(got.ReplaceHistory, []string{"书写"}) {
+		t.Fatalf("replace history = %q", got.ReplaceHistory)
+	}
+}
+
 func TestSearchIndexNameOnly(t *testing.T) {
 	store := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
 	p, err := store.Load()

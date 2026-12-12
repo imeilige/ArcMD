@@ -212,6 +212,7 @@ func (a *App) View(c *ui.Context) {
 	a.webClipModalView(c)
 	a.settingsView(c)
 	a.customToolbarView(c)
+	a.replaceHistoryTick(c)
 	a.replaceView(c)
 	a.tagRenameView(c)
 	a.versionsView(c)
