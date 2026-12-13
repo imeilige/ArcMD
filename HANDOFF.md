@@ -1,5 +1,17 @@
 # ArcMD 内存与搜索优化交接
 
+## 2026-12-13：反向链接默认收起
+
+- 当前任务：文档页脚反向链接默认收起，保留标签、标题和数量；标题支持展开/收起。
+- 设置入口：「设置 › 通用 › 写作 › 默认展开反向链接」，保存为 `backlinksExpanded`；单篇文档的临时切换独立于默认偏好，修改设置时重新应用到已打开文档。
+- 工作树开始时干净；沿用当前个人分支版本规则，保持 `1.7.0`，不为本地功能单独升版。
+- 已通过：点击与 Space/Enter 展开收起、文档间状态隔离、空链接提示与标签显示、设置切换与持久化测试；`TestWikiLinks` 继续验证展开后点击链接跳转。
+- `gofmt -l .`、`go vet ./...` 与 Linux/Windows ARM64 交叉编译通过；浅色收起、深色展开快照已目检，修正标题默认居中问题，保持左对齐。
+- 固定路径安装包已重新生成：`dist/darwin-arm64/ArcMD.app`、`dist/darwin-arm64/arcmd-1.7.0-arm64.dmg`；签名校验、Info.plist 版本 `1.7.0`、挂载内容（App 与 `/Applications` 快捷方式）通过。SHA-256：`0b1ea5551e311fd3cf5880254a5e0bace303072f846b40a8da321d8c73c1cb3c`。
+- 原 dist 历史产物完整移至仓库外 `/Users/guoli/Documents/ArcMD-builds/pre-backlinks-20261213-eimklf/dist`，当前 dist 仅保留本次固定路径产物。
+- 完整 `CGO_ENABLED=0 go test ./...` 已通过（含 `internal/app` 298.654s）；另一次重复启动的长测试进程已中止，不影响已通过的完整结果。
+- 用户已明确要求 commit & push：本轮提交到 `codex/personal`，普通推送至个人仓库 `origin/codex/personal`；不替换运行中的应用。
+
 更新：2026-12-07 12:50 CST
 
 ## 当前状态

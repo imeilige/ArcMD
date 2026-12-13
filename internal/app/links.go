@@ -377,14 +377,31 @@ func (a *App) pageFooterFor(c *ui.Context, d *document) {
 				}
 			})
 		}
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconLink).FontSize(14).TextColor(t.TextMuted)
-			label := i18n.T("反向链接")
-			if len(hits) > 0 {
-				label = fmt.Sprintf(i18n.T("反向链接 · %d"), len(hits))
+		expanded := a.prefs.BacklinksExpanded != d.backlinksToggled
+		label := i18n.T("反向链接")
+		if len(hits) > 0 {
+			label = fmt.Sprintf(i18n.T("反向链接 · %d"), len(hits))
+		}
+		toggle := ui.ButtonBase(c.Key("backlinks-toggle")).Padding(4, 6).Radius(6).Gap(6).
+			AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer).Label(label).Expanded(expanded)
+		if toggle.Hovered() {
+			toggle.Background(pg.Hover)
+		}
+		toggle.Children(func() {
+			chevron := iconChevronRight
+			if expanded {
+				chevron = iconChevronDown
 			}
+			ui.Icon(c, chevron).FontSize(12).TextColor(t.TextMuted)
+			ui.Icon(c, iconLink).FontSize(14).TextColor(t.TextMuted)
 			ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(t.TextMuted)
 		})
+		if toggle.Clicked() {
+			d.backlinksToggled = !d.backlinksToggled
+		}
+		if !expanded {
+			return
+		}
 		if len(hits) == 0 {
 			ui.Text(c, i18n.T("还没有文档链接到这里。在其他文档中输入 [[ 即可链接到「")+d.title()+"」。").FontSize(13).TextColor(t.TextMuted.Alpha(0.8))
 			return

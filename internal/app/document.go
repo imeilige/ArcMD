@@ -177,9 +177,10 @@ type document struct {
 	savedSeq    uint64
 	// typedRev and typedAt are the last revision footers saw and when they
 	// first saw it (liveTyping).
-	typedRev uint64
-	typedAt  time.Time
-	footer   pageFooterCache
+	typedRev         uint64
+	typedAt          time.Time
+	footer           pageFooterCache
+	backlinksToggled bool
 	// marks are the document's bookmarks resolved to its blocks
 	// (bookmarks.go).
 	marks docMarks

@@ -60,9 +60,13 @@ func TestWikiLinks(t *testing.T) {
 		t.Fatalf("⌘-click opened %q", a.doc.rel)
 	}
 	tt.Frame()
-	if !tt.HasText("反向链接 · 1") || !tt.HasText("Welcome") {
+	if !tt.HasText("反向链接 · 1") {
 		t.Errorf("backlinks missing: %q", tt.Texts())
 	}
+	if err := tt.Click("反向链接 · 1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("打开 Welcome"); err != nil {
 		t.Fatal(err)
 	}

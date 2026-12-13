@@ -64,6 +64,7 @@ func TestFeaturesSnapshot(t *testing.T) {
 			case "shortcuts":
 				a.openSettings(tabShortcuts)
 			case "backlinks":
+				a.prefs.BacklinksExpanded = true
 				a.open("Journal/Ideas.md")
 			case "pdf-page":
 				ed := editor.FromDocument(a.doc.ed.Committed())

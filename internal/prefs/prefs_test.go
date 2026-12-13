@@ -45,6 +45,24 @@ func TestMinimapDefaultAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestBacklinksDefaultAndRoundTrip(t *testing.T) {
+	store := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	initial, err := store.Load()
+	if err != nil || initial.BacklinksExpanded {
+		t.Fatalf("backlinks should default to collapsed: %+v, %v", initial, err)
+	}
+	for _, expanded := range []bool{true, false} {
+		initial.BacklinksExpanded = expanded
+		if err := store.Save(initial); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := store.Load()
+		if err != nil || loaded.BacklinksExpanded != expanded {
+			t.Fatalf("backlinks expanded = %v, want %v: %v", loaded.BacklinksExpanded, expanded, err)
+		}
+	}
+}
+
 func TestFindReplaceHistoryRoundTrip(t *testing.T) {
 	store := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
 	p, err := store.Load()

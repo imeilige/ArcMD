@@ -115,7 +115,8 @@ type Prefs struct {
 	CopyPlainText bool `json:"copyPlainText,omitempty"`
 	// CodeNoWrap disables soft wrapping in code blocks by default so long
 	// lines scroll horizontally instead.
-	CodeNoWrap bool `json:"codeNoWrap,omitempty"`
+	CodeNoWrap        bool `json:"codeNoWrap,omitempty"`
+	BacklinksExpanded bool `json:"backlinksExpanded,omitempty"`
 	// CodeMaxHeight and ImageMaxHeight cap the display height (DIP) of long
 	// code blocks and images in the editor with internal scrolling; 0 means full height.
 	CodeMaxHeight  float32 `json:"codeMaxHeight,omitempty"`

@@ -795,6 +795,13 @@ func (a *App) settingsGeneral(c *ui.Context, pal settingsLook) {
 	settingsDivider(c, pal)
 	settingsToggleRow(c, pal, "draw-annotations", i18n.T("打开文档时画出手绘标注"), i18n.T("页面上的标注依次画出来；减弱动态效果时直接显示。"), &a.prefs.DrawAnnotations, a.savePrefs)
 	settingsDivider(c, pal)
+	settingsToggleRow(c, pal, "backlinks-expanded", i18n.T("默认展开反向链接"), i18n.T("关闭后文档底部的反向链接默认收起，点击标题可临时展开。"), &a.prefs.BacklinksExpanded, func() {
+		for _, doc := range a.residentDocuments() {
+			doc.backlinksToggled = false
+		}
+		a.savePrefs()
+	})
+	settingsDivider(c, pal)
 	dim := !a.prefs.NoDim
 	settingsToggleRow(c, pal, "dim", i18n.T("专注模式淡化其他段落"), i18n.T("专注模式（")+a.keyLabel("focus")+i18n.T("）下只突出光标所在的段落。"), &dim, nil)
 	if dim == a.prefs.NoDim {
