@@ -1,5 +1,15 @@
 # ArcMD 内存与搜索优化交接
 
+## 2026-12-15：⌘X 快速删除当前行
+
+- 当前任务：编辑器里用 `⌘X`（非 macOS 上为 Ctrl+X）快速删除光标所在行，删除内容进入剪贴板。
+- 实现：`internal/editor/input.go` 的 `command("cut")` 在无选区且光标不在原子块时改走新的 `Editor.cutLine`；普通段落删除整块（下一段上移），代码/源码块只删除所在硬换行行并连带吃掉换行符；有选区、原子块、块选择时保持原有剪切行为不变。
+- 只读文档拒绝编辑并提示；`⌘Z` 一步撤销。
+- 测试：新增 `internal/editor/cutline_test.go`（段落删除+剪贴板+光标+撤销、代码块中间行删除+撤销）；`gofmt -l .`、`go vet ./...`、完整 `go test ./...` 与 Linux/Windows `CGO_ENABLED=0` 交叉编译通过。
+- 版本仍为 `1.7.0`（本地分支规则：本地改动不单独升版）。
+- 打包：固定命令 `CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build`；产物 `dist/darwin-arm64/ArcMD.app`、`dist/darwin-arm64/arcmd-1.7.0-arm64.dmg`，SHA-256 `1211659e4dbb7d8f974e94b759049e5fa421b98cd276d588642b6b4e14458c6f`（`dist/darwin-arm64/SHA256SUMS`）；`codesign --verify --deep --strict` 通过，Info.plist 版本 `1.7.0`，DMG 内含 `ArcMD.app` 与指向 `/Applications` 的快捷方式。
+- 已替换 `/Applications/ArcMD.app`：先正常退出运行中的实例，旧 app 备份在 `/Users/guoli/Documents/ArcMD-builds/pre-cutline-20261215/`，新 app 安装后签名与版本校验通过，安装的可执行文件与 dist 产物 SHA-256 一致（`dbc5ce0d7ee1b7c280d1633dac2ca7ce9df8338405fc6e3cdaf1e9f4b5e7bf50`），已重新启动。
+
 ## 2026-12-13：反向链接默认收起
 
 - 当前任务：文档页脚反向链接默认收起，保留标签、标题和数量；标题支持展开/收起。
