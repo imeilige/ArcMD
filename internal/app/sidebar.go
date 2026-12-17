@@ -1055,7 +1055,7 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 			}
 			cardX, cardY, cardW := rb.X+inset, rb.Y, rb.W-inset
 			if cardW <= 0 {
-				cardW = sidebarWidth - 2*rowInset - inset
+				cardW = a.sidebarLayoutWidth() - 2*rowInset - inset
 			}
 			gx := min(max(px-cardX, 8), max(8, cardW-8))
 			gy := min(max(py-cardY, 4), rh-4)
@@ -1199,7 +1199,7 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 				}
 			}
 			if tr.W <= 0 {
-				tr = ui.Rect{X: rowInset, Y: a.dragSettle.fromY, W: sidebarWidth - 2*rowInset, H: rh}
+				tr = ui.Rect{X: rowInset, Y: a.dragSettle.fromY, W: a.sidebarLayoutWidth() - 2*rowInset, H: rh}
 			}
 			a.dragSettle.toRect = ui.Rect{X: tr.X + inset, Y: tr.Y, W: tr.W - inset, H: tr.H}
 			a.dragSettle.hasTarget = true

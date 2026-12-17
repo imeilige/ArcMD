@@ -13,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/bookdoc"
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
+	"github.com/Ciao1019/ArcMD/internal/diag"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
@@ -688,8 +689,33 @@ type blockHandle struct {
 // plus is the add button left of the grip, as Notion's.
 func (h blockHandle) plus() ui.Rect {
 	r := h.rect
-	r.X -= 26
+	r.X -= 22
 	return r
+}
+
+func (e *Editor) blockGutterPlusCenter() float32 {
+	return e.padding - 50
+}
+
+func (e *Editor) outlineOpenLeft() float32 {
+	return max(float32(0), e.blockGutterPlusCenter()-14)
+}
+
+// pageGutterPadding keeps the compact 66 DIP gutter unless a numbered list
+// has a marker wide enough to reach past the page's left edge.
+func (e *Editor) pageGutterPadding(centerPad float32) float32 {
+	pad := max(float32(66), centerPad)
+	var walk func([]*document.Block)
+	walk = func(blocks []*document.Block) {
+		for _, b := range blocks {
+			if b.Kind == "numbered" && b.Start >= 10000 {
+				pad = max(pad, 80)
+			}
+			walk(b.Children)
+		}
+	}
+	walk(e.Doc.Blocks)
+	return pad
 }
 
 // foldButton is the triangle that folds a heading or list item.
@@ -1093,6 +1119,10 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 }
 
 func View(c *ui.Context, e *Editor, o Options) ui.Element {
+	viewStart := time.Now()
+	defer diag.Slow("editor.view", viewStart, 8*time.Millisecond, func() string {
+		return fmt.Sprintf("blocks=%d rows=%d scroll=%.0f viewport=%.0f focused=%v", len(e.Doc.Blocks), len(e.rows), e.Scroll.Y, e.viewport, e.focused)
+	})
 	e.services = c.Services()
 	if p, ok := e.pendingImagePair(); ok && (e.Caret <= p.start || e.Caret > p.end) {
 		e.compileTypedImage(p.end + 1)
@@ -1673,11 +1703,14 @@ func (e *Editor) layout(o Options) {
 	} else if e.printing {
 		e.padding = max(46, centerPad)
 		e.rightPadding = e.padding
+	} else if o.FullWidth {
+		e.padding = e.pageGutterPadding(0)
+		e.rightPadding = 24
 	} else if o.CompactMargins {
 		e.padding = max(24, centerPad)
 		e.rightPadding = max(24, centerPad)
 	} else {
-		e.padding = max(80, centerPad)
+		e.padding = e.pageGutterPadding(centerPad)
 		minRight := min(float32(46), max(24, o.Width*0.12))
 		e.rightPadding = max(minRight, centerPad)
 	}
@@ -1745,16 +1778,16 @@ func (e *Editor) layout(o Options) {
 		if start < len(e.rows) {
 			hy = e.blockHandleY(y, e.rows[start])
 		}
-		hx := e.padding - 30
+		hx := e.padding - 39
 		if b.Kind == "table" {
-			// A table's handle sits left of its column bar, clear of the
+			// A table uses the same gutter as text blocks, clear of the
 			// row bar.
-			hx, hy = bx-48, y+22-21
+			hx, hy = bx-39, y+22-21
 		}
 		if foldable[b.ID] && b.Kind != "code" {
 			// The fold triangle sits just left of the block, 20
 			// left of the text; the handle further out.
-			fx := e.padding - 22
+			fx := e.padding - 17
 			tri := float32(16)
 			if isList(b.Kind) {
 				fx += float32(b.Indent) * 24 * z
@@ -1765,8 +1798,8 @@ func (e *Editor) layout(o Options) {
 				tri = 16 * z
 			}
 			e.foldButtons = append(e.foldButtons, foldButton{id: b.ID, rect: ui.Rect{X: fx, Y: hy + 12 - tri/2, W: tri, H: tri}, folded: b.Folded, always: b.Kind == "toggle"})
-			if fx-hx < 26 {
-				hx = fx - 28
+			if fx-hx < 22 {
+				hx = fx - 24
 			}
 		}
 		if b.Kind == "heading" && b.VisibleText() != "" {
@@ -1775,7 +1808,7 @@ func (e *Editor) layout(o Options) {
 		e.handles = append(e.handles, blockHandle{
 			id:    b.ID,
 			index: i,
-			rect:  ui.Rect{X: hx, Y: hy, W: 24, H: 24},
+			rect:  ui.Rect{X: hx, Y: hy, W: 22, H: 24},
 			top:   y,
 		})
 		if wantLazyY {

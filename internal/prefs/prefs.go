@@ -34,6 +34,14 @@ const (
 	DefaultOutlineWidth float32 = 248
 )
 
+// Sidebar width bounds and default in DIPs; 0 in prefs.json means
+// DefaultSidebarWidth.
+const (
+	MinSidebarWidth     float32 = 180
+	MaxSidebarWidth     float32 = 360
+	DefaultSidebarWidth float32 = 230
+)
+
 // Assistant panel width bounds and default in DIPs; 0 in prefs.json means DefaultAssistantWidth.
 const (
 	MinAssistantWidth     float32 = 300
@@ -139,6 +147,7 @@ type Prefs struct {
 	Page            string  `json:"page,omitempty"`
 	PaperPreset     string  `json:"paperPreset,omitempty"`
 	SidebarDensity  string  `json:"sidebarDensity,omitempty"`
+	SidebarWidth    float32 `json:"sidebarWidth,omitempty"`
 	OutlineDensity  string  `json:"outlineDensity,omitempty"`
 	OutlinePosition string  `json:"outlinePosition,omitempty"`
 	OutlineWidth    float32 `json:"outlineWidth,omitempty"`
@@ -486,6 +495,31 @@ func (p *Prefs) EffectiveOutlineWidth() float32 {
 	return NormalizeOutlineWidth(p.OutlineWidth)
 }
 
+// NormalizeSidebarWidth clamps width to [MinSidebarWidth, MaxSidebarWidth],
+// rounded to whole DIPs, and returns DefaultSidebarWidth for invalid or
+// non-positive values.
+func NormalizeSidebarWidth(w float32) float32 {
+	if math.IsNaN(float64(w)) || math.IsInf(float64(w), 0) || w <= 0 {
+		return DefaultSidebarWidth
+	}
+	d := float32(math.Round(float64(w)))
+	if d < MinSidebarWidth {
+		return MinSidebarWidth
+	}
+	if d > MaxSidebarWidth {
+		return MaxSidebarWidth
+	}
+	return d
+}
+
+// EffectiveSidebarWidth returns the sidebar width in DIPs (230 when unset).
+func (p *Prefs) EffectiveSidebarWidth() float32 {
+	if p == nil {
+		return DefaultSidebarWidth
+	}
+	return NormalizeSidebarWidth(p.SidebarWidth)
+}
+
 // NormalizeAssistantWidth clamps width to [MinAssistantWidth, MaxAssistantWidth]
 // rounded to whole DIPs, returning DefaultAssistantWidth for invalid or non-positive values.
 func NormalizeAssistantWidth(w float32) float32 {
@@ -557,6 +591,14 @@ func (p *Prefs) normalize() {
 	}
 	if p.SidebarDensity != "compact" && p.SidebarDensity != "comfortable" {
 		p.SidebarDensity = ""
+	}
+	if p.SidebarWidth != 0 {
+		w := NormalizeSidebarWidth(p.SidebarWidth)
+		if w == DefaultSidebarWidth {
+			p.SidebarWidth = 0
+		} else {
+			p.SidebarWidth = w
+		}
 	}
 	if p.OutlineDensity != "compact" && p.OutlineDensity != "comfortable" {
 		p.OutlineDensity = ""

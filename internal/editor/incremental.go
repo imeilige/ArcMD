@@ -124,7 +124,7 @@ func (e *Editor) relayoutTable(o Options, change document.TextChange, rowIndex i
 		if top.ID == owner {
 			tx, tw = e.tableSpan(table, o.Width, e.bodyWidth())
 			if j, ok := e.handleIDs[owner]; ok {
-				e.indexedHandle(j).rect.X = tx - 48
+				e.indexedHandle(j).rect.X = tx - 39
 			}
 			break
 		}

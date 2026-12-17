@@ -139,6 +139,59 @@ func TestImageContextHostActionsCopySaveOpenDownloadAndTrash(t *testing.T) {
 	_ = model.New()
 }
 
+func TestImageReferenceTargetScanCountsOnlyMatchingSpaceDocs(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+
+	if err := os.MkdirAll(filepath.Join(root(a), "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	imagePath := filepath.Join(root(a), "assets", "shared photo.png")
+	if err := os.WriteFile(imagePath, makeActionTestPNG(t, 24, 16, color.RGBA{R: 20, G: 80, B: 160, A: 255}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(root(a), "A.md", "![encoded](assets/shared%20photo.png)\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(root(a), "B.md", "![plain](assets/shared photo.png)\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(root(a), "Unrelated.md", strings.Repeat("No pictures here.\n", 2000)); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("A.md")
+	tt.Frame()
+
+	target := canonicalPath(imagePath)
+	if !textMayReferenceImage("![encoded](assets/shared%20photo.png)", target) {
+		t.Fatal("percent-encoded filename was filtered out")
+	}
+	if textMayReferenceImage(strings.Repeat("No pictures here.\n", 10), target) {
+		t.Fatal("unrelated document was not filtered out")
+	}
+	if got := a.cachedLocalImageRefCount(a.doc.space, target); got != 2 {
+		t.Fatalf("reference count = %d, want 2", got)
+	}
+	if _, _, ok := a.localSpaceImageFile(a.doc, "assets/shared photo.png"); !ok {
+		t.Fatal("menu path check should accept a shared local image")
+	}
+	if _, _, ok := a.canSafelyMutateSpaceImage(a.doc, "assets/shared photo.png"); ok {
+		t.Fatal("shared image should not be safely mutable")
+	}
+
+	if err := vault.Write(root(a), "B.md", "Now unreferenced.\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	if got := a.cachedLocalImageRefCount(a.doc.space, target); got != 1 {
+		t.Fatalf("reference count after rewrite = %d, want 1", got)
+	}
+	if _, _, ok := a.canSafelyMutateSpaceImage(a.doc, "assets/shared photo.png"); !ok {
+		t.Fatal("single-reference image should be safely mutable")
+	}
+}
+
 func TestTransformImageRotateFlipOverwriteAndFallback(t *testing.T) {
 	// 1. Pixel-exact coordinate verification on an asymmetric 4x2 image.
 	src := image.NewRGBA(image.Rect(0, 0, 4, 2))
@@ -197,13 +250,13 @@ func TestTransformImageRotateFlipOverwriteAndFallback(t *testing.T) {
 	a.open("Rotate.md")
 	tt.Frame()
 
-	// Rotate single-ref block PNG CW -> 10x20 in place.
+	// Rotate block PNG CW into a new attachment, leaving the source intact.
 	b0 := a.doc.ed.Doc.Blocks[0]
 	a.transformImage(a.doc, b0.ID, -1, "assets/rot.png", editor.ImageRotateCW)
-	if a.doc.ed.Doc.Blocks[0].URL != "assets/rot.png" {
-		t.Fatalf("single-ref rotate changed URL to %q", a.doc.ed.Doc.Blocks[0].URL)
+	if a.doc.ed.Doc.Blocks[0].URL != "assets/rot-旋转.png" {
+		t.Fatalf("rotate URL = %q", a.doc.ed.Doc.Blocks[0].URL)
 	}
-	raw, err := os.ReadFile(filepath.Join(root(a), "assets", "rot.png"))
+	raw, err := os.ReadFile(filepath.Join(root(a), "assets", "rot-旋转.png"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,44 +264,45 @@ func TestTransformImageRotateFlipOverwriteAndFallback(t *testing.T) {
 	if err != nil || cfg.Width != 10 || cfg.Height != 20 {
 		t.Fatalf("expected 10x20 rotated PNG, got %+v err=%v", cfg, err)
 	}
+	original, err := os.ReadFile(filepath.Join(root(a), "assets", "rot.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalCfg, err := png.DecodeConfig(bytes.NewReader(original))
+	if err != nil || originalCfg.Width != 20 || originalCfg.Height != 10 {
+		t.Fatalf("expected original 20x10 PNG to remain intact, got %+v err=%v", originalCfg, err)
+	}
 
-	// Rotate single-ref JPEG CCW -> 10x20 JPEG in place.
+	// Rotate JPEG into a PNG attachment; the source remains a JPEG.
 	b1 := a.doc.ed.Doc.Blocks[1]
 	a.transformImage(a.doc, b1.ID, -1, "assets/rot.jpg", editor.ImageRotateCCW)
-	jraw, err := os.ReadFile(filepath.Join(root(a), "assets", "rot.jpg"))
+	jraw, err := os.ReadFile(filepath.Join(root(a), "assets", "rot-旋转-2.png"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	jcfg, jfmt, jerr := image.DecodeConfig(bytes.NewReader(jraw))
-	if jerr != nil || jfmt != "jpeg" || jcfg.Width != 10 || jcfg.Height != 20 {
-		t.Fatalf("expected 10x20 rotated JPEG, got %+v fmt=%q err=%v", jcfg, jfmt, jerr)
+	if jerr != nil || jfmt != "png" || jcfg.Width != 10 || jcfg.Height != 20 {
+		t.Fatalf("expected 10x20 rotated PNG, got %+v fmt=%q err=%v", jcfg, jfmt, jerr)
 	}
 
-	// Rotate single-ref inline image -> 8x12 in place.
+	// Rotate single-ref inline image to a new attachment.
 	inlineAt := a.doc.ed.Doc.Leaves()[2].Start + len("In ")
 	a.transformImage(a.doc, "", inlineAt, "assets/inl.png", editor.ImageRotateCW)
-	iraw, _ := os.ReadFile(filepath.Join(root(a), "assets", "inl.png"))
+	iraw, _ := os.ReadFile(filepath.Join(root(a), "assets", "inl-旋转.png"))
 	icfg, err := png.DecodeConfig(bytes.NewReader(iraw))
 	if err != nil || icfg.Width != 8 || icfg.Height != 12 {
 		t.Fatalf("expected 8x12 rotated inline PNG, got %+v err=%v", icfg, err)
 	}
-	if len(trashed) != 3 {
-		t.Fatalf("expected 3 trash backups for single-ref overwrites, got %v", trashed)
+	if len(trashed) != 0 {
+		t.Fatalf("rotation should preserve originals without trash backups, got %v", trashed)
 	}
 
-	// Multi-ref: another doc references assets/rot.png -> saves copy without touching original or stacking suffix.
+	// A shared original also produces an independent transformed attachment.
 	vault.Write(root(a), "Shared.md", "![Use](assets/rot.png)\n")
-	a.refreshTree()
-	a.transformImage(a.doc, b0.ID, -1, "assets/rot.png", editor.ImageRotateCW)
-	if got := a.doc.ed.Doc.Blocks[0].URL; got != "assets/rot-旋转.png" {
-		t.Fatalf("expected multi-ref fallback assets/rot-旋转.png, got %q", got)
-	}
-	// When the rotated copy itself is also shared, flipping it strips "-旋转" instead of stacking "-旋转-翻转.png".
-	vault.Write(root(a), "Shared2.md", "![Use2](assets/rot-旋转.png)\n")
 	a.refreshTree()
 	a.transformImage(a.doc, b0.ID, -1, a.doc.ed.Doc.Blocks[0].URL, editor.ImageFlipH)
 	if got := a.doc.ed.Doc.Blocks[0].URL; got != "assets/rot-翻转.png" {
-		t.Fatalf("expected stripped suffix assets/rot-翻转.png, got %q", got)
+		t.Fatalf("expected independent flipped copy assets/rot-翻转.png, got %q", got)
 	}
 }
 

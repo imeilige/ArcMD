@@ -494,7 +494,7 @@ func (a *App) fileDropOverlayView(c *ui.Context) {
 			})
 		case fileDropSidebar, fileDropFolder:
 			root.Children(func() {
-				pill := ui.Row(c.Key("file-drop-pill")).Absolute().Left(10).Bottom(56).Width(sidebarWidth-20).
+				pill := ui.Row(c.Key("file-drop-pill")).Absolute().Left(10).Bottom(56).Width(a.sidebarLayoutWidth()-20).
 					Padding(10, 12).Radius(12).Gap(10).AlignItems(ui.Center).
 					Background(cols.fill).
 					Shadow(0, 8, 22, 0, scaleAlpha(cols.shadow, v)).
@@ -519,7 +519,7 @@ func (a *App) fileDropOverlayView(c *ui.Context) {
 			})
 		case fileDropSpaceBar:
 			root.Children(func() {
-				pill := ui.Row(c.Key("file-drop-spacebar-pill")).Absolute().Left(10).Bottom(48).Width(sidebarWidth-20).
+				pill := ui.Row(c.Key("file-drop-spacebar-pill")).Absolute().Left(10).Bottom(48).Width(a.sidebarLayoutWidth()-20).
 					Padding(10, 12).Radius(12).Gap(10).AlignItems(ui.Center).
 					Background(cols.fill).
 					Shadow(0, 8, 22, 0, scaleAlpha(cols.shadow, v)).

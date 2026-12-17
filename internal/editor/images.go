@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/diag"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/egoist/mygo/transfer"
@@ -327,6 +328,15 @@ func (e *Editor) FocusInsertedImage(id string) {
 	e.reveal = true
 }
 
+// AnimateImageUpdate gives a changed block image the same brief entrance
+// motion as a newly inserted image without changing focus or selection.
+func (e *Editor) AnimateImageUpdate(id string) {
+	if e == nil || id == "" {
+		return
+	}
+	e.imageEnter = imageEnterState{id: id, pending: true}
+}
+
 func (e *Editor) captionVisible(b *document.Block) bool {
 	if e.printing || b == nil || isAtomicVisualBlock(b) {
 		return false
@@ -382,6 +392,10 @@ type imageFigure struct {
 // keeps raster and SVG resources on the same path and avoids exposing native
 // bitmap internals to the editor package.
 func (e *Editor) copyImage(resource ImageResource) {
+	start := time.Now()
+	defer diag.Slow("editor.image_copy", start, 4*time.Millisecond, func() string {
+		return fmt.Sprintf("visual=%v width=%d height=%d", resource.HasVisual(), resource.Width, resource.Height)
+	})
 	if e.services == (ui.Services{}) || !resource.HasVisual() {
 		return
 	}
@@ -645,6 +659,10 @@ func (e *Editor) syncViewportImages(c *ui.Context, o Options) {
 	if e.printing || o.ProbeImage == nil || o.LoadImage == nil {
 		return
 	}
+	start := time.Now()
+	defer diag.Slow("editor.sync_images", start, 3*time.Millisecond, func() string {
+		return fmt.Sprintf("rows=%d scroll=%.0f", len(e.rows), e.Scroll.Y)
+	})
 	overscan := e.imagePreloadOverscan()
 	vp := max(e.viewport, 900)
 	winTop, winBottom := e.Scroll.Y-overscan, e.Scroll.Y+vp+overscan
@@ -913,6 +931,13 @@ func (e *Editor) layoutImage(r *row, o Options) float32 {
 }
 
 func (e *Editor) paintImage(p *ui.Painter, bounds ui.Rect, row row, t *ui.Theme) {
+	start := time.Now()
+	defer diag.Slow("editor.image_paint", start, 4*time.Millisecond, func() string {
+		if row.picture == nil {
+			return "image=<nil>"
+		}
+		return fmt.Sprintf("image=%q rect=%.0fx%.0f loaded=%v", row.picture.name, row.picture.bounds.W, row.picture.bounds.H, row.picture.resource.HasVisual())
+	})
 	f := row.picture
 	dx, dy := e.visualOffset(row)
 	r := f.bounds
@@ -1081,6 +1106,11 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 	if e.printing || e.dragActive {
 		return
 	}
+	start := time.Now()
+	pictures := 0
+	defer diag.Slow("editor.image_controls", start, 3*time.Millisecond, func() string {
+		return fmt.Sprintf("pictures=%d rows=%d", pictures, len(e.rows))
+	})
 	for i := range e.visibleRows(0) {
 		// The row is copied only once it is a picture in view: the copy
 		// escapes into the controls' callbacks, and copying every row of a
@@ -1088,6 +1118,7 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 		if r := &e.rows[i]; r.picture == nil || r.rect.Y+r.rect.H < e.Scroll.Y || r.rect.Y > e.Scroll.Y+e.viewport {
 			continue
 		}
+		pictures++
 		row := *e.indexedRow(i)
 		f := row.picture
 		id, src := row.leaf.Block.ID, row.leaf.Block.URL
@@ -1224,7 +1255,11 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 			picture.Border(2, c.Theme().Accent).Radius(8)
 		}
 		picture.PopoverMenu(func(m *ui.Menu) {
+			menuStart := time.Now()
 			blk := row.leaf.Block
+			defer diag.Slow("editor.image_menu", menuStart, 2*time.Millisecond, func() string {
+				return fmt.Sprintf("image=%q local=%v visual=%v size=%.0fx%.0f", src, f.resource.Local, f.resource.HasVisual(), f.bounds.W, f.bounds.H)
+			})
 			isRemote := !f.resource.Local && isRemoteHTTPImageURL(src)
 			// 1. View & layout.
 			if GlassMenuItem(m, iconMaximize, i18n.T("放大查看")).Chosen() {
@@ -1404,11 +1439,18 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 					e.deleteAtomicBlock(id, true)
 					e.RequestFocus = true
 				}
-				if f.resource.Local && o.CanTrashImage != nil && o.TrashImageFile != nil && o.CanTrashImage(src) {
-					if GlassDangerMenuItem(m, iconTrash, i18n.T("删除并移至废纸篓")).Chosen() {
-						e.deleteAtomicBlock(id, true)
-						o.TrashImageFile(src)
-						e.RequestFocus = true
+				if f.resource.Local && o.CanTrashImage != nil && o.TrashImageFile != nil {
+					checkStart := time.Now()
+					canTrash := o.CanTrashImage(src)
+					diag.Slow("editor.image_menu.trash_check", checkStart, 5*time.Millisecond, func() string {
+						return fmt.Sprintf("image=%q", src)
+					})
+					if canTrash {
+						if GlassDangerMenuItem(m, iconTrash, i18n.T("删除并移至废纸篓")).Chosen() {
+							e.deleteAtomicBlock(id, true)
+							o.TrashImageFile(src)
+							e.RequestFocus = true
+						}
 					}
 				}
 			}

@@ -376,7 +376,7 @@ func (e *Editor) outlineView(c *ui.Context, pane ui.Element, reserve, paneWidth 
 		if s.right {
 			open.Right(16)
 		} else {
-			open.Left(16)
+			open.Left(e.outlineOpenLeft())
 		}
 		color := t.Text.Alpha(.55)
 		if open.Hovered() {

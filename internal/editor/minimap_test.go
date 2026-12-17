@@ -354,7 +354,7 @@ func TestMinimapShortEmptyAndTypewriterScale(t *testing.T) {
 	}
 }
 
-func TestMinimapToggleDoesNotLeaveResizePending(t *testing.T) {
+func TestMinimapToggleResizesBodyWithoutPending(t *testing.T) {
 	var b strings.Builder
 	prose := strings.Repeat("Long continuous prose spanning multiple wrapped lines so width changes reflow offscreen blocks too. ", 4)
 	for i := 0; i < 80; i++ {
@@ -368,14 +368,15 @@ func TestMinimapToggleDoesNotLeaveResizePending(t *testing.T) {
 	}, 700, 650)
 	tt.Frame()
 	beforeEnd := e.contentEnd
+	beforeBody := e.bodyWidth()
 
 	minimapOn = true
 	tt.Frame()
 	if e.resizePending {
 		t.Fatal("toggling minimap left resizePending=true without scheduling a follow-up frame")
 	}
-	if e.contentEnd <= beforeEnd {
-		t.Fatalf("expected narrower full-width page to wrap taller immediately: before=%v after=%v", beforeEnd, e.contentEnd)
+	if e.bodyWidth() >= beforeBody || e.contentEnd < beforeEnd {
+		t.Fatalf("expected the full-width body to narrow immediately: body=%v before=%v end=%v beforeEnd=%v", e.bodyWidth(), beforeBody, e.contentEnd, beforeEnd)
 	}
 	lastID := e.Doc.Blocks[len(e.Doc.Blocks)-1].ID
 	if cached, ok := e.cache[lastID]; !ok || cached.width != e.bodyWidth() {

@@ -26,6 +26,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/agentmcp"
 	"github.com/Ciao1019/ArcMD/internal/clipper"
+	"github.com/Ciao1019/ArcMD/internal/diag"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/history"
@@ -181,6 +182,8 @@ type App struct {
 	// sidebarHidden folds the sidebar away with ⌘\; it peeks out
 	// over the content while the pointer is at the window's edge.
 	sidebarHidden bool
+	sidebarW      float32
+	sidebarResize sidebarResizeState
 	peek          bool
 	peekLeave     time.Time
 	// renaming is the path of the file or folder whose name is being
@@ -219,6 +222,7 @@ type App struct {
 	pageTrees    map[string]pageTree
 	now          time.Time
 	reduceMotion bool
+	diagFrame    time.Time
 	// listDrop is where the file or folder dragged over the sidebar's list
 	// would land (treedrag.go), and favDrop the slot the favorites hold
 	// open for one dragged over them (favorites.go).
@@ -1051,6 +1055,10 @@ func (a *App) retireClosedDocuments(candidates ...*document) {
 // broken reference does not walk the attachments folder again on every
 // frame; the cache is dropped whenever files change or the document closes.
 func (a *App) imageResourceFor(d *document, url string) editor.ImageResource {
+	start := time.Now()
+	defer diag.Slow("app.image_resource", start, 2*time.Millisecond, func() string {
+		return fmt.Sprintf("url=%q", url)
+	})
 	if d == nil || d.closed.Load() {
 		return editor.ImageResource{}
 	}
@@ -1080,6 +1088,10 @@ func (a *App) imageResourceFor(d *document, url string) editor.ImageResource {
 }
 
 func (a *App) probeImageResourceFor(d *document, url string) editor.ImageResource {
+	start := time.Now()
+	defer diag.Slow("app.image_probe", start, 2*time.Millisecond, func() string {
+		return fmt.Sprintf("url=%q", url)
+	})
 	if d == nil || d.closed.Load() {
 		return editor.ImageResource{}
 	}

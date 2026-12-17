@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"image"
 	"image/draw"
 	_ "image/gif"
@@ -14,9 +15,11 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/Ciao1019/ArcMD/internal/bookdoc"
+	"github.com/Ciao1019/ArcMD/internal/diag"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
@@ -209,6 +212,10 @@ func (a *App) pickReplacementInlineImage(d *document, at int, expected string) {
 }
 
 func (a *App) revealImage(d *document, src string) {
+	start := time.Now()
+	defer diag.Slow("app.image_reveal", start, 4*time.Millisecond, func() string {
+		return fmt.Sprintf("src=%q", src)
+	})
 	file, err := d.displayImage(src)
 	if err != nil {
 		return
@@ -361,6 +368,10 @@ func (a *App) encodeImageAsPNG(data []byte, fileName string) ([]byte, error) {
 }
 
 func (a *App) copyImageToClipboard(d *document, src string) {
+	start := time.Now()
+	defer diag.Slow("app.image_copy", start, 4*time.Millisecond, func() string {
+		return fmt.Sprintf("src=%q", src)
+	})
 	data, name, _, _, err := a.readImageBytes(d, src)
 	if err != nil {
 		a.notify("复制图片失败。%v", err)
@@ -379,6 +390,10 @@ func (a *App) copyImageToClipboard(d *document, src string) {
 }
 
 func (a *App) saveImageAs(d *document, src string) {
+	start := time.Now()
+	defer diag.Slow("app.image_save_as", start, 4*time.Millisecond, func() string {
+		return fmt.Sprintf("src=%q", src)
+	})
 	data, defaultName, _, _, err := a.readImageBytes(d, src)
 	if err != nil {
 		a.notify("另存为失败。%v", err)
@@ -427,6 +442,10 @@ func (a *App) saveImageAs(d *document, src string) {
 }
 
 func (a *App) openImageExternal(d *document, src string) {
+	start := time.Now()
+	defer diag.Slow("app.image_open_external", start, 4*time.Millisecond, func() string {
+		return fmt.Sprintf("src=%q", src)
+	})
 	if isRemoteImageURL(src) {
 		if a.openExternal != nil {
 			a.openExternal(src)
@@ -450,6 +469,10 @@ func (a *App) openImageExternal(d *document, src string) {
 }
 
 func (a *App) reloadImage(d *document, src string) {
+	start := time.Now()
+	defer diag.Slow("app.image_reload", start, 4*time.Millisecond, func() string {
+		return fmt.Sprintf("src=%q", src)
+	})
 	if d == nil || src == "" {
 		return
 	}
@@ -547,7 +570,7 @@ func (a *App) trashImageFile(d *document, src string) bool {
 	}
 	// The editor has already removed the image block/run before invoking TrashImageFile.
 	// Refuse if any other reference still points to this file.
-	if a.collectSpaceAttachmentRefs(d.space, false)[targetEval] > 0 {
+	if a.cachedLocalImageRefCount(d.space, targetEval) > 0 {
 		a.notify("图片仍在其他位置被引用，已保留原文件。")
 		return false
 	}
@@ -649,7 +672,6 @@ func (a *App) writeMutatedImage(d *document, id string, inlineAt int, expected, 
 					return false
 				}
 				a.markSelfWrite(safeFull)
-				a.invalidateResolvedImages()
 				d.clearImageCache(expected)
 				d.invalidateImage(expected)
 				if overwriteMsg != "" {
@@ -781,6 +803,10 @@ func applyImageTransform(src image.Image, op editor.ImageTransform) *image.RGBA 
 }
 
 func (a *App) transformImage(d *document, id string, inlineAt int, expected string, op editor.ImageTransform) {
+	start := time.Now()
+	defer diag.Slow("app.image_transform", start, 4*time.Millisecond, func() string {
+		return fmt.Sprintf("src=%q op=%d", expected, op)
+	})
 	ed := d.activeRichEditor()
 	if d == nil || ed == nil || ed.ReadOnly || d.loadErr != nil {
 		return
@@ -807,13 +833,18 @@ func (a *App) transformImage(d *document, id string, inlineAt int, expected stri
 	}
 	isFlip := op == editor.ImageFlipH || op == editor.ImageFlipV
 	suffix := "-旋转.png"
-	overwriteMsg := "已旋转图片（原图已备份到「最近删除」）"
 	if isFlip {
 		suffix = "-翻转.png"
-		overwriteMsg = "已翻转图片（原图已备份到「最近删除」）"
 	}
-	if !a.writeMutatedImage(d, id, inlineAt, expected, full, out, true, suffix, overwriteMsg, "图片被多处引用或位于空间外，已另存为新文件", "旋转图片失败。%v") {
+	if !a.writeMutatedImage(d, id, inlineAt, expected, full, out, false, suffix, "", "", "旋转图片失败。%v") {
 		return
+	}
+	if inlineAt < 0 {
+		a.withDocument(d, func() {
+			if active := d.activeRichEditor(); active != nil && !active.ReadOnly {
+				active.AnimateImageUpdate(id)
+			}
+		})
 	}
 	if op == editor.ImageRotateCW || op == editor.ImageRotateCCW {
 		a.withDocument(d, func() {
@@ -848,6 +879,10 @@ func (a *App) transformImage(d *document, id string, inlineAt int, expected stri
 // backs up the original into Trash/最近删除 and writes the cropped image in
 // place; otherwise it writes a new PNG copy and points the picture at it.
 func (a *App) cropImage(d *document, id, expected string, r image.Rectangle, overwrite bool) {
+	start := time.Now()
+	defer diag.Slow("app.image_crop", start, 4*time.Millisecond, func() string {
+		return fmt.Sprintf("src=%q rect=%v overwrite=%v", expected, r, overwrite)
+	})
 	ed := d.activeRichEditor()
 	if d == nil || ed == nil || ed.ReadOnly || d.loadErr != nil {
 		return

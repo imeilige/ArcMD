@@ -19,9 +19,12 @@ import (
 // itself, as Arc's does. Widening again waits until narrowUnfoldWidth so
 // re-opening the sidebar never makes the document narrower than before.
 const (
-	narrowWidth       = 900
-	narrowUnfoldWidth = narrowWidth + sidebarWidth + 10
+	narrowWidth = 900
 )
+
+func (a *App) narrowUnfoldWidth() float32 {
+	return narrowWidth + a.sidebarLayoutWidth() + 10
+}
 
 // narrowTick notes whether the window is narrow; crossing the threshold
 // forgets the sidebar shown while narrow.
@@ -33,7 +36,7 @@ func (a *App) narrowTick(w float32) {
 		a.narrowReady = true
 	case !a.narrow && w < narrowWidth:
 		narrow = true
-	case a.narrow && w >= narrowUnfoldWidth:
+	case a.narrow && w >= a.narrowUnfoldWidth():
 		narrow = false
 	}
 	if narrow != a.narrow {
@@ -368,7 +371,7 @@ func (a *App) editorOptionsFor(c *ui.Context, width float32, focus bool, d *docu
 		ReloadImage:           func(url string) { a.reloadImage(d, url) },
 		DownloadImageLocal:    func(id string, inlineAt int, url string) { a.downloadRemoteImageToLocal(d, id, inlineAt, url) },
 		UploadImageToHost:     uploadToHost,
-		CanTrashImage:         func(url string) bool { _, _, ok := a.canSafelyMutateSpaceImage(d, url); return ok },
+		CanTrashImage:         func(url string) bool { _, _, ok := a.localSpaceImageFile(d, url); return ok },
 		TrashImageFile:        func(url string) bool { return a.trashImageFile(d, url) },
 		OpenLink:              func(url string) { a.navigateInPane(d, func() { a.followLink(url) }) },
 		OpenWiki:              func(name string) { a.navigateInPane(d, func() { a.openWiki(name) }) },

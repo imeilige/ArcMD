@@ -2586,6 +2586,7 @@ var en = map[string]string{
 	"右侧":     "Right",
 	"调整目录宽度": "Resize outline",
 	"拖动调整宽度；双击恢复默认": "Drag to resize; double-click to reset",
+	"调整侧边栏宽度":       "Resize sidebar",
 	"目录：移到右侧":       "Outline: Move to Right",
 	"目录：移到左侧":       "Outline: Move to Left",
 	"目录：恢复默认宽度":     "Outline: Reset Width",

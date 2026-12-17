@@ -57,8 +57,8 @@ func TestPageWidthButtonAndModes(t *testing.T) {
 	}
 	fullBody := a.doc.ed.BodyWidth()
 	fullPad := a.doc.ed.Padding()
-	if fullPad != 80 {
-		t.Fatalf("full width left padding = %v; want 80", fullPad)
+	if fullPad != 66 {
+		t.Fatalf("full width left padding = %v; want 66", fullPad)
 	}
 	if fullBody <= wideBody {
 		t.Fatalf("full width body %v should exceed wide %v", fullBody, wideBody)

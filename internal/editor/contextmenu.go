@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/diag"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	uiglass "github.com/egoist/mygo/plugins/glass"
@@ -324,7 +325,11 @@ func glassPopoverMenuOptions(t *ui.Theme, pg Page, preferLeftSubmenus bool) ui.P
 	var levels []*glassMenuPanelFrame
 	return ui.PopoverMenuOptions{
 		Panel: func(panel ui.Element) {
+			start := time.Now()
 			panelLevel++
+			defer diag.Slow("menu.panel", start, 2*time.Millisecond, func() string {
+				return fmt.Sprintf("level=%d", panelLevel)
+			})
 			if panelLevel == 0 {
 				dangerActive, dangerDepth = consumeGlassDangerHighlight()
 				prevSubOpenedLeft = preferLeftSubmenus
@@ -637,6 +642,10 @@ func GlassMenuItemTinted(m *ui.Menu, icon *ui.SVG, tint ui.Color, label string) 
 // GlassSubmenuItem adds a submenu trigger item with a crisp vector Lucide icon.
 func GlassSubmenuItem(m *ui.Menu, icon *ui.SVG, label string, build func(*ui.Menu)) *ui.MenuItem {
 	return m.Submenu(label, func(sub *ui.Menu) {
+		start := time.Now()
+		defer diag.Slow("menu.submenu", start, 3*time.Millisecond, func() string {
+			return fmt.Sprintf("label=%q", label)
+		})
 		glassDangerMu.Lock()
 		glassDangerTracker.submenuDepth++
 		glassDangerMu.Unlock()

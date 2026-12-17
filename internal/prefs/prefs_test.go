@@ -191,6 +191,28 @@ func TestLoadUnknownAIProtocol(t *testing.T) {
 	}
 }
 
+func TestSidebarWidthNormalizeAndRoundTrip(t *testing.T) {
+	for _, tc := range []struct{ in, want float32 }{
+		{0, DefaultSidebarWidth},
+		{120, MinSidebarWidth},
+		{244.6, 245},
+		{999, MaxSidebarWidth},
+	} {
+		if got := NormalizeSidebarWidth(tc.in); got != tc.want {
+			t.Fatalf("NormalizeSidebarWidth(%v) = %v; want %v", tc.in, got, tc.want)
+		}
+	}
+
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	if err := s.Save(&Prefs{SidebarWidth: 284}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Load()
+	if err != nil || got.EffectiveSidebarWidth() != 284 {
+		t.Fatalf("sidebar width = %v, err=%v", got.EffectiveSidebarWidth(), err)
+	}
+}
+
 func TestMaxHeightNormalizeAndRoundTrip(t *testing.T) {
 	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
 	p := &Prefs{CodeMaxHeight: 360, ImageMaxHeight: 480}

@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/dbview"
+	"github.com/Ciao1019/ArcMD/internal/diag"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
@@ -19,6 +21,9 @@ import (
 const (
 	// sidebarWidth matches the reference Zen profile's 230 CSS-pixel sidebar.
 	sidebarWidth = 230
+	// sidebarMainMin keeps a usable document pane when a wide saved sidebar
+	// meets a narrow window. The sidebar's own preference is not rewritten.
+	sidebarMainMin = 320
 	// slide is how long the sidebar takes to fold and unfold.
 	slide = 240 * time.Millisecond
 	// peekDelay lets the pointer cross the floating panel's small outer gap.
@@ -27,15 +32,69 @@ const (
 	tabBarHeight = 40
 )
 
+type sidebarResizeState struct {
+	dragging bool
+	start    float32
+	dist     float32
+}
+
+// sidebarWidthForWindow is the sidebar width used by this frame. The stored
+// preference stays put when a narrow window clamps it, so widening the window
+// restores the reader's chosen width.
+func (a *App) sidebarWidthForWindow(winW float32) float32 {
+	w := a.prefs.EffectiveSidebarWidth()
+	if winW > 0 {
+		w = min(w, max(sidebarMainMin/2, winW-sidebarMainMin))
+	}
+	return max(prefs.MinSidebarWidth, w)
+}
+
+// sidebarLayoutWidth is the width last chosen for this frame. It is only a
+// fallback guard for callbacks reached before the first View.
+func (a *App) sidebarLayoutWidth() float32 {
+	if a.sidebarW > 0 {
+		return a.sidebarW
+	}
+	return sidebarWidth
+}
+
 // Content returns the window's content: the view of the app.
 func (a *App) Content() *ui.Content { return ui.View(a.View) }
 
+func (a *App) docTitleForDiag() string {
+	if a.doc == nil {
+		return ""
+	}
+	return a.doc.title()
+}
+
+func (a *App) spaceNameForDiag() string {
+	if a.doc != nil && a.doc.space != nil {
+		return a.doc.space.Name
+	}
+	if sp := a.state.ActiveSpace(); sp != nil {
+		return sp.Name
+	}
+	return ""
+}
+
 // View builds the window from the state, every frame.
 func (a *App) View(c *ui.Context) {
+	frameStart := time.Now()
+	if diag.Enabled() && !a.diagFrame.IsZero() {
+		if gap := frameStart.Sub(a.diagFrame); gap >= 100*time.Millisecond {
+			diag.Logf("app.frame.gap", "gap=%s doc=%q", gap.Round(time.Millisecond), a.docTitleForDiag())
+		}
+	}
+	a.diagFrame = frameStart
+	defer diag.Slow("app.frame", frameStart, 20*time.Millisecond, func() string {
+		return fmt.Sprintf("doc=%q space=%q focus=%v", a.docTitleForDiag(), a.spaceNameForDiag(), a.focus)
+	})
 	a.services = c.Services()
 	a.now, a.reduceMotion = c.Now(), c.Preferences().ReduceMotion
 	a.applyPendingDatabasePeekMode()
 	winW, _ := c.Size()
+	a.sidebarW = a.sidebarWidthForWindow(winW)
 	if winW > 0 {
 		a.narrowTick(winW)
 	}
@@ -162,18 +221,22 @@ func (a *App) View(c *ui.Context) {
 		// The docked sidebar slides as it folds: its column narrows while
 		// what is in it keeps its width, cut by the column.
 		dock := ui.Column(c.Key("dock")).Shrink(0).Clip()
-		target := float32(sidebarWidth)
+		target := a.sidebarW
 		if a.folded() {
 			target = 0
 		}
-		inner := float32(sidebarWidth)
+		inner := a.sidebarW
 		if a.library.open {
 			// The library takes over the sidebar, widened for its rail,
 			// shown even when the sidebar is folded away.
 			inner = a.libraryWidth(winW)
 			target = inner
 		}
-		docked = dock.Animate("width", target, slide)
+		if a.sidebarResize.dragging && !a.folded() && !a.library.open {
+			docked = target
+		} else {
+			docked = dock.Animate("width", target, slide)
+		}
 		a.dockSliding = docked != target
 		dock.Width(docked).Hidden(docked < 0.5).Children(func() {
 			if docked < 0.5 {
@@ -183,7 +246,7 @@ func (a *App) View(c *ui.Context) {
 				a.libraryView(c, inner)
 				return
 			}
-			side := ui.Column(c.Key("side")).Width(sidebarWidth).Grow(1)
+			side := ui.Column(c.Key("side")).Width(a.sidebarW).Grow(1)
 			// Back from the library, the spaces fade in again, as Arc's.
 			pose := ui.Pose{}
 			if a.library.frames == 0 {
@@ -196,6 +259,7 @@ func (a *App) View(c *ui.Context) {
 			side.Children(func() { a.sidebar(c, false) })
 		})
 		a.main(c, docked)
+		a.sidebarResizeHandle(c, docked, winW)
 	})
 	a.mainWindowButtons(c)
 	if a.folded() && docked < 0.5 && !a.library.open && !a.focus {
@@ -366,7 +430,7 @@ func (a *App) peekSidebar(c *ui.Context) {
 	x, _, inside := c.Root().PointerPosition()
 	// Test the final panel area, so moving into it during the slide does
 	// not close it before the animated panel reaches the pointer.
-	over := inside && (x < 8 || a.peek && x < sidebarWidth+12)
+	over := inside && (x < 8 || a.peek && x < a.sidebarW+12)
 	switch {
 	case a.palette.open || a.settingsOpen:
 		a.peek = false
@@ -388,7 +452,7 @@ func (a *App) peekSidebar(c *ui.Context) {
 	look := a.look
 	ui.Overlay(c, func() {
 		_, h := c.Size()
-		panel := ui.Column(c.Key("peek")).Absolute().Left(6).Top(6).Width(sidebarWidth).Height(h-12).
+		panel := ui.Column(c.Key("peek")).Absolute().Left(6).Top(6).Width(a.sidebarW).Height(h-12).
 			Radius(12).Background(a.look.opaqueTop()).Border(1, t.Border.Alpha(0.5)).
 			Draw(func(p *ui.Painter, r ui.Rect) { look.paint(p, r, 12, false) }).
 			Shadow(0, 10, 32, 0, black.Alpha(0.28)).Clip()
@@ -397,9 +461,84 @@ func (a *App) peekSidebar(c *ui.Context) {
 			target = 1
 		}
 		v := panel.Animate("in", target, 150*time.Millisecond)
-		panel.Translate(-(sidebarWidth+24)*(1-v), 0).Hidden(v < 0.01 && !a.peek)
+		panel.Translate(-(a.sidebarW+24)*(1-v), 0).Hidden(v < 0.01 && !a.peek)
 		panel.Children(func() { a.sidebar(c, true) })
 	})
+}
+
+// sidebarResizeHandle puts a narrow drag target on the seam between the
+// docked sidebar and the document. It is drawn over both surfaces, so the
+// pointer can grab it anywhere down the window without stealing the sidebar
+// rows or the document's text selection.
+func (a *App) sidebarResizeHandle(c *ui.Context, docked, winW float32) {
+	if a.folded() || a.library.open || docked < 0.5 || a.carrying != nil {
+		a.sidebarResize = sidebarResizeState{}
+		return
+	}
+	t := c.Theme()
+	handle := ui.Box(c.Key("sidebar-resize")).Absolute().Left(docked - 5).Top(0).Bottom(0).Width(10).
+		Focusable().Role(ui.RoleSplitter).
+		Label(i18n.T("调整侧边栏宽度")).
+		Tooltip(i18n.T("拖动调整宽度；双击恢复默认")).
+		Cursor(ui.CursorResizeEW)
+	active := handle.Hovered() || handle.Pressed() || a.sidebarResize.dragging
+	handle.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if !active {
+			return
+		}
+		col := t.Border.Alpha(0.8)
+		if a.sidebarResize.dragging {
+			col = t.Accent.Alpha(0.8)
+		}
+		p.Fill(ui.Rect{X: r.X + (r.W-2)/2, Y: 0, W: 2, H: r.H}, col, 1)
+	})
+	minW, maxW := a.sidebarResizeBounds(winW)
+	dx, _, held := handle.Dragged()
+	if held {
+		if !a.sidebarResize.dragging {
+			a.sidebarResize.dragging = true
+			a.sidebarResize.start = a.sidebarWidthForWindow(winW)
+			a.sidebarResize.dist = 0
+		}
+		if dx != 0 {
+			a.sidebarResize.dist += dx
+			next := min(maxW, max(minW, a.sidebarResize.start+a.sidebarResize.dist))
+			a.prefs.SidebarWidth = float32(math.Round(float64(next)))
+			c.After(0)
+		}
+	} else if a.sidebarResize.dragging {
+		a.sidebarResize.dragging = false
+		a.sidebarResize.dist = 0
+		a.savePrefs()
+		c.After(0)
+	}
+	if handle.DoubleClicked() {
+		a.sidebarResize = sidebarResizeState{}
+		a.prefs.SidebarWidth = 0
+		a.savePrefs()
+		c.After(0)
+	}
+	step := func(delta float32) {
+		next := min(maxW, max(minW, a.sidebarWidthForWindow(winW)+delta))
+		a.prefs.SidebarWidth = float32(math.Round(float64(next)))
+		a.savePrefs()
+		c.After(0)
+	}
+	if handle.Shortcut(0, ui.KeyLeft) {
+		step(-16)
+	}
+	if handle.Shortcut(0, ui.KeyRight) {
+		step(16)
+	}
+}
+
+func (a *App) sidebarResizeBounds(winW float32) (minW, maxW float32) {
+	minW = prefs.MinSidebarWidth
+	maxW = prefs.MaxSidebarWidth
+	if winW > 0 {
+		maxW = min(maxW, max(minW, winW-sidebarMainMin))
+	}
+	return minW, maxW
 }
 
 // main is the toolbar over the card holding the open document.
@@ -407,7 +546,7 @@ func (a *App) main(c *ui.Context, docked float32) {
 	t := c.Theme()
 	w, _ := c.Size()
 	captionWidth := a.captionWidth()
-	dockTarget := float32(sidebarWidth)
+	dockTarget := a.sidebarLayoutWidth()
 	if a.folded() {
 		dockTarget = 0
 	}

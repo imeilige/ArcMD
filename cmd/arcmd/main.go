@@ -6,11 +6,15 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/app"
+	"github.com/Ciao1019/ArcMD/internal/diag"
 	"github.com/Ciao1019/ArcMD/internal/sysproxy"
 )
 
@@ -38,6 +42,14 @@ func main() {
 		return
 	}
 	_ = installCrashLog(cfg.ConfigDir)
+	if err := diag.Init(filepath.Join(cfg.ConfigDir, "perf.log")); err == nil {
+		defer diag.Close()
+		diag.Logf("session", "ArcMD %s pid=%d go=%s platform=%s/%s started=%s",
+			app.Version, os.Getpid(), runtime.Version(), runtime.GOOS, runtime.GOARCH,
+			time.Now().Format(time.RFC3339))
+	} else {
+		fmt.Fprintf(os.Stderr, "ArcMD diagnostics disabled: %v\n", err)
+	}
 	cfg.StartupGuard = true
 	a, err := app.New(cfg)
 	if err != nil {

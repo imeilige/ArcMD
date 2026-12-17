@@ -3,12 +3,17 @@ package app
 import (
 	"fmt"
 	"io/fs"
+	neturl "net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/database"
+	"github.com/Ciao1019/ArcMD/internal/diag"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
@@ -56,6 +61,10 @@ func (a *App) spaceEditorRevSum(sp *space.Space) uint64 {
 }
 
 func (a *App) cachedLocalImageRefCount(sp *space.Space, targetEval string) int {
+	start := time.Now()
+	defer diag.Slow("app.image_refs", start, 5*time.Millisecond, func() string {
+		return fmt.Sprintf("target=%q", filepath.Base(targetEval))
+	})
 	if sp == nil || sp.IsExternal() {
 		return 0
 	}
@@ -66,15 +75,10 @@ func (a *App) cachedLocalImageRefCount(sp *space.Space, targetEval string) int {
 			return c.count
 		}
 	}
-	refs := a.collectSpaceAttachmentRefs(sp, false)
+	refs := a.collectSpaceAttachmentRefsForTarget(sp, targetEval)
 	count := refs[targetEval]
 	if a.imgRefCache == nil {
 		a.imgRefCache = make(map[string]cachedImageRefCount)
-	}
-	// Cache every resolved key from this scan under the current generation & revSum
-	// so opening/hovering other images in the same frame costs O(1).
-	for k, n := range refs {
-		a.imgRefCache[sp.ID+"\x00"+k] = cachedImageRefCount{gen: a.imgRefGen, revSum: revSum, count: n}
 	}
 	a.imgRefCache[key] = cachedImageRefCount{gen: a.imgRefGen, revSum: revSum, count: count}
 	return count
@@ -88,6 +92,29 @@ func (a *App) collectSpaceAttachmentRefs(sp *space.Space, includeUndo bool) map[
 }
 
 func (a *App) collectSpaceAttachmentRefsExcept(sp *space.Space, includeUndo bool, excludeRel string) map[string]int {
+	return a.collectSpaceAttachmentRefsMatching(sp, includeUndo, excludeRel, "")
+}
+
+func (a *App) collectSpaceAttachmentRefsForTarget(sp *space.Space, targetEval string) map[string]int {
+	return a.collectSpaceAttachmentRefsMatching(sp, false, "", targetEval)
+}
+
+func textMayReferenceImage(text, targetEval string) bool {
+	base := filepath.Base(targetEval)
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return true
+	}
+	if strings.Contains(text, base) {
+		return true
+	}
+	escaped := neturl.PathEscape(base)
+	if escaped != base && strings.Contains(text, escaped) {
+		return true
+	}
+	return strings.Contains(strings.ToLower(text), strings.ToLower(base))
+}
+
+func (a *App) collectSpaceAttachmentRefsMatching(sp *space.Space, includeUndo bool, excludeRel, onlyTarget string) map[string]int {
 	counts := map[string]int{}
 	if sp == nil || sp.IsExternal() {
 		return counts
@@ -105,7 +132,11 @@ func (a *App) collectSpaceAttachmentRefsExcept(sp *space.Space, includeUndo bool
 			}
 		}
 		if full, err := resolveSpaceImage(sp, docRel, u); err == nil {
-			counts[canonicalPath(full)]++
+			target := canonicalPath(full)
+			if onlyTarget != "" && target != onlyTarget {
+				return
+			}
+			counts[target]++
 		}
 	}
 
@@ -135,6 +166,9 @@ func (a *App) collectSpaceAttachmentRefsExcept(sp *space.Space, includeUndo bool
 	}
 
 	checkFrontmatter := func(rel string, text string) {
+		if onlyTarget != "" && !textMayReferenceImage(text, onlyTarget) {
+			return
+		}
 		fm, _, hasFM, _ := database.SplitFrontmatter(text)
 		if !hasFM || fm == nil {
 			return
@@ -175,6 +209,9 @@ func (a *App) collectSpaceAttachmentRefsExcept(sp *space.Space, includeUndo bool
 	}
 
 	checkMarkdownText := func(rel, text string) {
+		if onlyTarget != "" && !textMayReferenceImage(text, onlyTarget) {
+			return
+		}
 		checkFrontmatter(rel, text)
 		if doc, err := imageDocument(rel, text); err == nil {
 			checkModelDoc(rel, doc)
@@ -232,25 +269,65 @@ func (a *App) collectSpaceAttachmentRefsExcept(sp *space.Space, includeUndo bool
 
 	docs, err := vault.List(sp.Root)
 	if err == nil {
-		for _, entry := range docs {
-			if (excludeRel != "" && entry.Path == excludeRel) || resident[entry.Path] || vault.IsWhiteboard(entry.Path) || vault.IsPDF(entry.Path) || vault.IsBook(entry.Path) || vault.IsMDZ(entry.Path) {
-				continue
-			}
-			if vault.IsDatabase(entry.Path) {
+		skip := func(entry vault.Doc) bool {
+			return (excludeRel != "" && entry.Path == excludeRel) || resident[entry.Path] ||
+				vault.IsWhiteboard(entry.Path) || vault.IsPDF(entry.Path) || vault.IsBook(entry.Path) || vault.IsMDZ(entry.Path)
+		}
+		if onlyTarget == "" {
+			for _, entry := range docs {
+				if skip(entry) {
+					continue
+				}
 				text, rerr := vault.Read(sp.Root, entry.Path)
 				if rerr != nil {
 					continue
 				}
-				if db, derr := database.DecodeDatabaseMarkdown(text); derr == nil && db != nil {
-					addRef(entry.Path, db.Cover)
+				if vault.IsDatabase(entry.Path) {
+					if db, derr := database.DecodeDatabaseMarkdown(text); derr == nil && db != nil {
+						addRef(entry.Path, db.Cover)
+					}
+					continue
 				}
-				continue
+				checkMarkdownText(entry.Path, text)
 			}
-			text, rerr := vault.Read(sp.Root, entry.Path)
-			if rerr != nil {
-				continue
+		} else {
+			type candidate struct{ path, text string }
+			workers := min(max(runtime.GOMAXPROCS(0), 1), 8)
+			jobs := make(chan vault.Doc)
+			found := make(chan candidate)
+			var wg sync.WaitGroup
+			for range workers {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for entry := range jobs {
+						text, rerr := vault.Read(sp.Root, entry.Path)
+						if rerr != nil || !textMayReferenceImage(text, onlyTarget) {
+							continue
+						}
+						found <- candidate{path: entry.Path, text: text}
+					}
+				}()
 			}
-			checkMarkdownText(entry.Path, text)
+			go func() {
+				for _, entry := range docs {
+					if !skip(entry) {
+						jobs <- entry
+					}
+				}
+				close(jobs)
+				wg.Wait()
+				close(found)
+			}()
+			for c := range found {
+				if vault.IsDatabase(c.path) {
+					if db, derr := database.DecodeDatabaseMarkdown(c.text); derr == nil && db != nil {
+						addRef(c.path, db.Cover)
+					}
+					continue
+				}
+				checkMarkdownText(c.path, c.text)
+			}
 		}
 	}
 
@@ -263,6 +340,9 @@ func (a *App) collectSpaceAttachmentRefsExcept(sp *space.Space, includeUndo bool
 			if rerr != nil {
 				continue
 			}
+			if onlyTarget != "" && !textMayReferenceImage(text, onlyTarget) {
+				continue
+			}
 			checkMarkdownText(tpl.Path, text)
 		}
 	}
@@ -270,9 +350,9 @@ func (a *App) collectSpaceAttachmentRefsExcept(sp *space.Space, includeUndo bool
 	return counts
 }
 
-// canSafelyMutateSpaceImage reports whether src resolves to a regular file strictly
-// inside d.space.Root and is referenced at most once in the entire space.
-func (a *App) canSafelyMutateSpaceImage(d *document, src string) (full, relSlash string, ok bool) {
+// localSpaceImageFile reports whether src resolves to a regular file strictly
+// inside d.space.Root, without counting references.
+func (a *App) localSpaceImageFile(d *document, src string) (full, relSlash string, ok bool) {
 	if d == nil || d.space == nil || d.space.IsExternal() || src == "" || isRemoteImageURL(src) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(src)), "data:") {
 		return "", "", false
 	}
@@ -292,10 +372,21 @@ func (a *App) canSafelyMutateSpaceImage(d *document, src string) (full, relSlash
 	if info, stErr := os.Lstat(resolved); stErr != nil || !info.Mode().IsRegular() {
 		return "", "", false
 	}
+	return resolved, filepath.ToSlash(relToRoot), true
+}
+
+// canSafelyMutateSpaceImage reports whether src resolves to a regular file strictly
+// inside d.space.Root and is referenced at most once in the entire space.
+func (a *App) canSafelyMutateSpaceImage(d *document, src string) (full, relSlash string, ok bool) {
+	full, relSlash, ok = a.localSpaceImageFile(d, src)
+	if !ok {
+		return "", "", false
+	}
+	targetEval := canonicalPath(full)
 	if a.cachedLocalImageRefCount(d.space, targetEval) > 1 {
 		return "", "", false
 	}
-	return resolved, filepath.ToSlash(relToRoot), true
+	return full, relSlash, true
 }
 
 func isSVGPathOrName(p string) bool {

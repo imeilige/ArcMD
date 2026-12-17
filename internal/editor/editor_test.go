@@ -425,9 +425,14 @@ func TestOutlineCollapses(t *testing.T) {
 	if e.padding <= pad {
 		t.Fatal("page did not take the outline's room back", pad, e.padding)
 	}
-	// Collapsing leaves the pointer on the button that opens it again.
-	if openAt, ok := tt.Find("展开目录"); !ok || openAt != closeAt {
-		t.Fatal("open and collapse buttons apart", openAt, closeAt)
+	// The gutter toggle opens at the same center as the block plus.
+	openAt, ok := tt.Find("展开目录")
+	if !ok || openAt.Y != closeAt.Y || len(e.handles) == 0 {
+		t.Fatal("missing gutter toggle", openAt, closeAt)
+	}
+	plus := e.handles[0].plus()
+	if got, want := openAt.X+openAt.W/2, plus.X+plus.W/2; math.Abs(float64(got-want)) > 0.5 {
+		t.Fatalf("gutter toggle center=%v, plus center=%v", got, want)
 	}
 	if err := tt.Click("展开目录"); err != nil {
 		t.Fatal(err)
@@ -1502,8 +1507,8 @@ func TestFullWidthLayoutAndOutline(t *testing.T) {
 	column, full = 0, true
 	tt.Frame()
 	fullBody, fullPad := e.BodyWidth(), e.Padding()
-	if fullPad != 80 {
-		t.Fatalf("full width left padding = %v; want 80", fullPad)
+	if fullPad != 66 {
+		t.Fatalf("full width left padding = %v; want 66", fullPad)
 	}
 	if fullBody <= wideBody {
 		t.Fatalf("full width should exceed wide column at 1500: wide=%v full=%v", wideBody, fullBody)
@@ -1517,8 +1522,8 @@ func TestFullWidthLayoutAndOutline(t *testing.T) {
 	if e.BodyWidth() >= fullBody {
 		t.Fatalf("opening outline beside full-width page should narrow body: before=%v after=%v", fullBody, e.BodyWidth())
 	}
-	if e.Padding() != 80 {
-		t.Fatalf("full width with outline left padding = %v; want 80", e.Padding())
+	if e.Padding() != 66 {
+		t.Fatalf("full width with outline left padding = %v; want 66", e.Padding())
 	}
 }
 

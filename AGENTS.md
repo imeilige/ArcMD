@@ -89,7 +89,7 @@ gofmt -l .                                           # 必须无输出
   - `dist/darwin-arm64/ArcMD.app`
   - `dist/darwin-arm64/arcmd-<version>-arm64.dmg`
   - 需要校验文件时放 `dist/darwin-arm64/SHA256SUMS`。
-- 历史构建、分支试验或临时功能构建不要留在 `dist/`；需要保留时移到仓库外（例如 `~/Documents/ArcMD-builds/<版本或分支>/`），再用上面的固定命令重新生成当前产物。
+- 历史构建、分支试验或临时功能构建与正式包放在同一个 `dist/darwin-arm64/` 目录下，不另建版本、分支或功能子目录；临时包通过在 DMG 文件名中加用途/日期等后缀区分，`ArcMD.app` 始终是当前构建。
 - 打包完成后先确认上述固定路径存在，再做 `codesign --verify --deep --strict`、读取 `Info.plist` 版本、计算 SHA-256 和挂载 DMG 检查内容；报告里只引用这些固定路径。
 
 ## MyGo 使用约定
