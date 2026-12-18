@@ -182,6 +182,13 @@ type App struct {
 	// sidebarHidden folds the sidebar away with ⌘\; it peeks out
 	// over the content while the pointer is at the window's edge.
 	sidebarHidden bool
+	// sidebarReveal asks the next sidebar frame to show a document's row:
+	// the address pill sets it, and the row scrolls into view already
+	// selected.
+	sidebarReveal place
+	// peekHidden suppresses closed folders' open-document peek in a space
+	// after 全部折叠, until the user opens a folder or a document again.
+	peekHidden    map[string]bool
 	sidebarW      float32
 	sidebarResize sidebarResizeState
 	peek          bool
@@ -265,6 +272,7 @@ type App struct {
 	codeMaxHBuf          string
 	imageMaxHBuf         string
 	searchExtBuf         string
+	dailyFormatFocus     bool
 	codeMaxHSynced       float32
 	imageMaxHSynced      float32
 	toolbarModal         customToolbarModal
@@ -1457,6 +1465,7 @@ func (a *App) reveal(rel string) {
 	if sp == nil {
 		return
 	}
+	delete(a.peekHidden, sp.ID)
 	var dirs []string
 	for dir := path.Dir(rel); dir != "." && dir != "/"; dir = path.Dir(dir) {
 		dirs = append(dirs, dir)
@@ -2178,6 +2187,7 @@ func (a *App) newFolderWith(rel string) {
 // toggleFolder opens or closes a folder in the sidebar.
 func (a *App) toggleFolder(rel string) {
 	sp := a.state.ActiveSpace()
+	delete(a.peekHidden, sp.ID)
 	sp.SetExpanded(rel, !sp.IsExpanded(rel))
 	a.saveState()
 }

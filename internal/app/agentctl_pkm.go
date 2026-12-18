@@ -31,7 +31,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/history"
-	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mdz"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
@@ -228,8 +227,7 @@ func countMarkdownWords(text string) int {
 // ---------------------------------------------------------------------------
 
 func (a *App) dailyNotePath(sp *space.Space, now time.Time) (rel string, exists bool) {
-	templates.English = i18n.English()
-	canonical := templates.PathFor(now)
+	canonical := a.dailyNoteRel(now)
 	candidates := []string{canonical, strings.TrimSuffix(canonical, ".md") + ".arcmd"}
 	for _, cand := range candidates {
 		if a.residentDocument(sp.ID, cand) != nil {
@@ -251,17 +249,8 @@ func (a *App) ensureDailyForControl(sp *space.Space, now time.Time) (rel string,
 	if existing, ok := a.dailyNotePath(sp, now); ok {
 		return existing, false, nil
 	}
-	templates.English = i18n.English()
-	rel = templates.PathFor(now)
-
-	var tmplDoc *model.Document
-	for _, t := range a.spaceTemplates(sp) {
-		if strings.EqualFold(t.Name, templates.DailyTemplate) || strings.EqualFold(t.Name, "Daily") {
-			tmplDoc, _ = readTemplate(sp, t)
-			break
-		}
-	}
-	doc := templates.Daily(tmplDoc, now)
+	rel = a.dailyNoteRel(now)
+	doc := templates.DailyTitled(a.dailyTemplate(sp), now, a.dailyNoteTitle(now))
 	if err := doc.Validate(); err != nil {
 		return "", false, err
 	}

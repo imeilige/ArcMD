@@ -50,6 +50,7 @@ const (
 	tabGeneral    = "general"
 	tabAppearance = "appearance"
 	tabSpaces     = "spaces"
+	tabDaily      = "daily"
 	tabShortcuts  = "shortcuts"
 	tabAI         = "ai"
 	tabAbout      = "about"
@@ -84,6 +85,8 @@ func settingsTabTitle(tab string) string {
 		return i18n.T("外观")
 	case tabSpaces:
 		return i18n.T("空间")
+	case tabDaily:
+		return i18n.T("日记")
 	case tabShortcuts:
 		return i18n.T("快捷键")
 	case tabAI:
@@ -136,6 +139,7 @@ func (a *App) settingsView(c *ui.Context) {
 			heading: i18n.T("工作区"),
 			items: []navItem{
 				{tabSpaces, i18n.T("空间"), "layers"},
+				{tabDaily, i18n.T("日记"), "calendar"},
 				{tabAI, i18n.T("AI 问答"), "ask"},
 			},
 		},
@@ -327,6 +331,8 @@ func (a *App) settingsView(c *ui.Context) {
 										a.settingsAppearance(c, pal)
 									case tabSpaces:
 										a.settingsSpaces(c, pal)
+									case tabDaily:
+										a.settingsDaily(c, pal)
 									case tabShortcuts:
 										a.settingsShortcuts(c, pal)
 									case tabAI:

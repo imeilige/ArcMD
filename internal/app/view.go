@@ -1043,8 +1043,9 @@ func (a *App) sidebarExpandButton(c *ui.Context) ui.Element {
 }
 
 // address shows where the document is as a compact clickable title pill: the
-// space, its folders and its name; a click opens the command bar, while the
-// empty strip to its right remains part of the toolbar's DragWindow region.
+// space, its folders and its name; a click selects the document in the
+// sidebar, unfolding it and opening the folders on the way, while the empty
+// strip to its right remains part of the toolbar's DragWindow region.
 func (a *App) address(c *ui.Context, reserveDrag bool) {
 	t := c.Theme()
 	f := ui.Row(c.Key("address")).Shrink(1).MinWidth(0).Height(30).Radius(8).PaddingX(8).Gap(7).
@@ -1107,7 +1108,11 @@ func (a *App) address(c *ui.Context, reserveDrag bool) {
 		}
 	})
 	if f.Clicked() {
-		a.openPalette()
+		if a.doc != nil && !a.updates.whatsNewOpen {
+			a.selectInSidebar(a.doc.space, a.doc.rel)
+		} else {
+			a.openPalette()
+		}
 	}
 }
 

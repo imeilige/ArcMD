@@ -45,6 +45,77 @@ func TestSidebarDoubleClickDoesNotRename(t *testing.T) {
 	}
 }
 
+func TestAddressClickRevealsDocumentInSidebar(t *testing.T) {
+	a, tt := newTestApp(t)
+	deep := filepath.Join(root(a), "Notes", "Deep")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 180; i++ {
+		name := fmt.Sprintf("%03d.md", i)
+		if err := os.WriteFile(filepath.Join(deep, name), []byte("# "+name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.refreshTree()
+	a.open("Notes/Deep/179.md")
+	sp := a.state.ActiveSpace()
+	sp.SetExpanded("Notes", false)
+	sp.SetExpanded("Notes/Deep", false)
+	a.sidebarHidden = true
+	settle(tt)
+
+	if err := tt.Click("文档路径"); err != nil {
+		t.Fatalf("click address pill: %v", err)
+	}
+	settle(tt)
+	if a.palette.open {
+		t.Fatal("clicking the address pill opened the command palette")
+	}
+	if a.folded() {
+		t.Fatal("clicking the address pill did not unfold the sidebar")
+	}
+	if !sp.IsExpanded("Notes") || !sp.IsExpanded("Notes/Deep") {
+		t.Fatalf("folders around the document were not revealed")
+	}
+	row, ok := tt.AccessByRole(ui.RoleTreeItem, "179")
+	if !ok || !row.Selected || row.Bounds.H <= 0 {
+		t.Fatalf("document row not selected and in view: %+v (found=%v)", row, ok)
+	}
+}
+
+func TestSpaceMenuCollapsesAllFolders(t *testing.T) {
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	sp.SetExpanded("Journal", true)
+	a.open("Journal/Ideas.md")
+	settle(tt)
+	rowVisible := func(rel string) bool {
+		for _, row := range a.rows {
+			if row.rel == rel {
+				return true
+			}
+		}
+		return false
+	}
+	if !rowVisible("Journal/Ideas.md") {
+		t.Fatal("the folder did not show its document")
+	}
+	if _, ok := tt.Find("折叠或展开置顶"); ok {
+		t.Fatal("the space header still has a pin fold button")
+	}
+	if err := tt.RightClick(sp.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("全部折叠"); err != nil {
+		t.Fatalf("collapse all: %v %v", err, tt.Menu())
+	}
+	settle(tt)
+	if sp.IsExpanded("Journal") || rowVisible("Journal/Ideas.md") {
+		t.Fatal("collapse all left a nested row or the open-document peek visible")
+	}
+}
+
 func TestSidebarRenameTextContrastOnSelectedRow(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		mode := "light"

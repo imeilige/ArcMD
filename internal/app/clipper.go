@@ -18,7 +18,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/clipper"
 	"github.com/Ciao1019/ArcMD/internal/database"
-	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/history"
@@ -217,12 +216,16 @@ func (a *App) ctlClipContext() (any, error) {
 	if a.prefs != nil {
 		aiModel = strings.TrimSpace(a.prefs.AI.Model)
 	}
+	dailyDir := path.Dir(a.dailyNoteRel(today()))
+	if dailyDir == "." {
+		dailyDir = ""
+	}
 	return map[string]any{
 		"version":       Version,
 		"protocol":      clipper.ProtocolVersion,
 		"live":          a.isLiveWindow(),
 		"activeSpaceId": activeID,
-		"dailyDir":      templates.Folder(),
+		"dailyDir":      dailyDir,
 		"aiReady":       aiReady,
 		"aiModel":       aiModel,
 		"spaces":        spacesOut,
@@ -569,7 +572,7 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 
 	case "daily":
 		now := time.Now()
-		rel := templates.PathFor(now)
+		rel := a.dailyNoteRel(now)
 		existed := false
 		if full, rErr := vault.Resolve(sp.Root, rel); rErr == nil {
 			if _, stErr := os.Stat(full); stErr == nil {
@@ -578,14 +581,7 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 		}
 		clipChunk := strings.TrimSpace(p.Content)
 		if !existed {
-			var tmplDoc *model.Document
-			for _, t := range a.spaceTemplates(sp) {
-				if strings.EqualFold(t.Name, "日记") || strings.EqualFold(t.Name, "Daily") {
-					tmplDoc, _ = readTemplate(sp, t)
-					break
-				}
-			}
-			initial := editor.ExportMarkdown(templates.Daily(tmplDoc, now))
+			initial := editor.ExportMarkdown(templates.DailyTitled(a.dailyTemplate(sp), now, a.dailyNoteTitle(now)))
 			if clipChunk != "" {
 				initial = insertClipChunk(initial, clipChunk, p.DailyPosition)
 			}

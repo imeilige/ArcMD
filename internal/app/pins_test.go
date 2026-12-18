@@ -232,36 +232,6 @@ func TestPinsSnapshot(t *testing.T) {
 	})
 }
 
-// A click on the space header's icon folds the pinned section away but for the
-// pin holding the open document, and unfolds it.
-func TestHeaderFoldsPins(t *testing.T) {
-	a, tt := newTestApp(t)
-	a.state.Favorites = nil
-	sp := a.state.ActiveSpace()
-	os.WriteFile(filepath.Join(sp.Root, "Alpha.md"), []byte("# A\n"), 0o644)
-	a.refreshTree()
-	a.togglePin(sp, "Welcome.md")
-	a.togglePin(sp, "Alpha.md")
-	settle(tt)
-	if err := tt.Click("折叠或展开置顶"); err != nil {
-		t.Fatal(err)
-	}
-	settle(tt)
-	if !sp.PinsCollapsed {
-		t.Fatal("the click did not fold the pinned section")
-	}
-	if sectionOf(a, "Alpha.md") != "" || sectionOf(a, "Welcome.md") != "pinned" {
-		t.Fatalf("folded: Alpha %q, Welcome %q", sectionOf(a, "Alpha.md"), sectionOf(a, "Welcome.md"))
-	}
-	if err := tt.Click("折叠或展开置顶"); err != nil {
-		t.Fatal(err)
-	}
-	settle(tt)
-	if sp.PinsCollapsed || sectionOf(a, "Alpha.md") != "pinned" {
-		t.Fatal("the second click did not unfold it")
-	}
-}
-
 // A closed folder keeps the open document in sight, one level in.
 func TestFolderPeek(t *testing.T) {
 	a, tt := newTestApp(t)
@@ -298,8 +268,8 @@ func TestFolderGlyphTurns(t *testing.T) {
 	}
 }
 
-// TestHeaderSnapshot renders the header under the pointer and the pinned
-// section folded, with a closed folder keeping its open document in sight.
+// TestHeaderSnapshot renders the header under the pointer, with a closed
+// folder keeping its open document in sight.
 func TestHeaderSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the header")
 	a, tt := newTestApp(t)
@@ -316,37 +286,4 @@ func TestHeaderSnapshot(t *testing.T) {
 	tt.Move(h.X+h.W/2, h.Y+h.H/2)
 	settle(tt)
 	writePNG(t, filepath.Join(dir, "header-hover.png"), tt.Image())
-	tt.Click("折叠或展开置顶")
-	settle(tt)
-	writePNG(t, filepath.Join(dir, "header-folded.png"), tt.Image())
-}
-
-// Folding the pinned section, the rows under it slide up over a few frames,
-// as Cra's list moves them, rather than jumping.
-func TestFoldSlides(t *testing.T) {
-	a, tt := newTestApp(t)
-	a.state.Favorites = nil
-	sp := a.state.ActiveSpace()
-	os.WriteFile(filepath.Join(sp.Root, "Alpha.md"), []byte("# A\n"), 0o644)
-	a.refreshTree()
-	a.togglePin(sp, "Alpha.md")
-	settle(tt)
-	before, _ := tt.Find("Welcome")
-	if err := tt.Click("折叠或展开置顶"); err != nil {
-		t.Fatal(err)
-	}
-	ys := []float32{before.Y}
-	for range 12 {
-		tt.Advance(16 * time.Millisecond)
-		tt.Frame()
-		w, _ := tt.Find("Welcome")
-		ys = append(ys, w.Y)
-	}
-	var most float32
-	for i := 1; i < len(ys); i++ {
-		most = max(most, ys[i-1]-ys[i])
-	}
-	if moved := ys[0] - ys[len(ys)-1]; moved < 30 || most > moved*0.8 {
-		t.Fatalf("the rows jumped instead of sliding: %v", ys)
-	}
 }

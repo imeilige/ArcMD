@@ -18,8 +18,8 @@ func TestSpaceNameEditsInPlace(t *testing.T) {
 		if err := tt.Click("Personal"); err != nil {
 			t.Fatal(err)
 		}
-		if _, editing := tt.Find("空间名称"); editing || a.spaceForm.open || sp.PinsCollapsed {
-			t.Fatalf("click %d started renaming or folded the pins", click)
+		if _, editing := tt.Find("空间名称"); editing || a.spaceForm.open {
+			t.Fatalf("click %d started renaming", click)
 		}
 	}
 	rename := func() {
@@ -35,7 +35,7 @@ func TestSpaceNameEditsInPlace(t *testing.T) {
 	rename()
 	field, ok := tt.Find("空间名称")
 	after, _ := tt.Find("Journal")
-	if !ok || field.X != before.X || field.Y != before.Y || after != row || sp.PinsCollapsed {
+	if !ok || field.X != before.X || field.Y != before.Y || after != row {
 		t.Fatalf("rename moved the sidebar: title %v, field %v, row %v -> %v", before, field, row, after)
 	}
 	tt.Type("工作空间")

@@ -608,14 +608,25 @@ func TestToolbarKeepsWindowDragSpace(t *testing.T) {
 				tt.CloseMenu()
 			}
 
-			// Clicking the compact address pill still opens the command palette.
+			// Clicking the compact address pill selects the document in the
+			// sidebar: a folded sidebar unfolds and the document's row shows.
 			tt.Move(addr.X+addr.W/2, dragY)
 			if got := tt.Cursor(); got != ui.CursorPointer {
 				t.Fatalf("address pill should show pointer cursor, got %v", got)
 			}
 			tt.ClickAt(addr.X+addr.W/2, dragY)
-			if !a.palette.open {
-				t.Fatal("clicking the address pill did not open the command palette")
+			if tc.emptyDoc {
+				if !a.palette.open {
+					t.Fatal("clicking the home address pill did not open the command palette")
+				}
+				return
+			}
+			if a.palette.open {
+				t.Fatal("clicking the address pill opened the command palette")
+			}
+			settle(tt)
+			if a.folded() {
+				t.Fatal("clicking the address pill did not unfold the sidebar")
 			}
 		})
 	}

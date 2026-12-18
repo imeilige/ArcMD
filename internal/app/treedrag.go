@@ -590,9 +590,6 @@ func (a *App) computeSlot(sp *space.Space, pins []*vault.Node, over sidebarDrag)
 	}
 	restingPins := 0
 	for _, n := range pins {
-		if sp.PinsCollapsed && !a.holdsOpen(sp, n.Path) {
-			continue
-		}
 		if n.Path == localRel {
 			continue
 		}
@@ -618,7 +615,7 @@ func (a *App) computeSlot(sp *space.Space, pins []*vault.Node, over sidebarDrag)
 	case d == nil && fromList:
 		if sp.IsPinned(localRel) {
 			idx := slices.IndexFunc(pins, func(n *vault.Node) bool { return n.Path == localRel })
-			if idx >= 0 && (!sp.PinsCollapsed || a.holdsOpen(sp, localRel)) {
+			if idx >= 0 {
 				return slotState{active: true, parent: pinRoot, index: idx, self: true, fromList: true}, restingPins
 			}
 			return slotState{}, restingPins

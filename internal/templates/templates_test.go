@@ -71,3 +71,59 @@ func TestDailyNote(t *testing.T) {
 		t.Fatal("from the daily template", doc.Blocks[0].Text(), doc.Blocks[1].Text())
 	}
 }
+
+func TestFormatDate(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, want string
+	}{
+		{"YYYY-MM-DD", "2026-11-12"},
+		{"YYYYMMDD", "20261112"},
+		{"YYYY.MM.DD", "2026.11.12"},
+		{"YYYY/YYYY-MM-DD", "2026/2026-11-12"},
+		{"YYYY年M月D日 dddd", "2026年11月12日 星期四"},
+		{"ddd HH:mm", "周四 09:30"},
+		{"", "2026-11-12"},
+	} {
+		if got := FormatDate(tc.pattern, day); got != tc.want {
+			t.Errorf("FormatDate(%q) = %q, want %q", tc.pattern, got, tc.want)
+		}
+	}
+	old := English
+	English = true
+	defer func() { English = old }()
+	if got := FormatDate(DefaultTitlePattern(), day); got != "Thursday, November 12, 2026" {
+		t.Fatalf("English title = %q", got)
+	}
+}
+
+func TestDailyPathFor(t *testing.T) {
+	for _, tc := range []struct {
+		dir, pattern, want string
+	}{
+		{"", "YYYY-MM-DD", "日记/2026-11-12.md"},
+		{"C 日记📝/2026", "YYYYMMDD", "C 日记📝/2026/20261112.md"},
+		{"/", "YYYY/YYYY-MM-DD", "2026/2026-11-12.md"},
+		{".", "YYYY.MM.DD", "2026.11.12.md"},
+		{"../outside", "YYYY-MM-DD", "日记/2026-11-12.md"},
+		{"Notes", "YYYY/../MM", "Notes/2026-11-12.md"},
+	} {
+		if got := DailyPathFor(tc.dir, tc.pattern, day); got != tc.want {
+			t.Errorf("DailyPathFor(%q, %q) = %q, want %q", tc.dir, tc.pattern, got, tc.want)
+		}
+	}
+}
+
+func TestDailyTitledUsesConfiguredTitle(t *testing.T) {
+	doc := DailyTitled(nil, day, "20261112")
+	if doc.Blocks[0].Text() != "20261112" || doc.Validate() != nil {
+		t.Fatal("daily note title", doc.Blocks[0].Text())
+	}
+	tmpl := document.New()
+	head := document.NewBlock("heading", "")
+	head.Level = 1
+	tmpl.Blocks = []*document.Block{head, document.NewBlock("paragraph", "{{title}} / {{date}}")}
+	doc = DailyTitled(tmpl, day, "20261112")
+	if doc.Blocks[0].Text() != "20261112" || doc.Blocks[1].Text() != "20261112 / 2026-11-12" {
+		t.Fatal("template title", doc.Blocks[0].Text(), doc.Blocks[1].Text())
+	}
+}

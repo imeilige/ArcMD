@@ -68,11 +68,7 @@ func (a *App) listedNodes(sp *space.Space) []*vault.Node {
 	var walk func(items []*vault.Node, rootPins bool)
 	walk = func(items []*vault.Node, rootPins bool) {
 		for _, n := range items {
-			if rootPins {
-				if sp.PinsCollapsed && !a.holdsOpen(sp, n.Path) {
-					continue
-				}
-			} else if a.hidden(sp, n) {
+			if !rootPins && a.hidden(sp, n) {
 				continue
 			}
 			out = append(out, n)
@@ -81,7 +77,7 @@ func (a *App) listedNodes(sp *space.Space) []*vault.Node {
 			}
 			if sp.IsExpanded(n.Path) {
 				walk(n.Children, false)
-			} else if a.holdsOpen(sp, n.Path) && a.doc.rel != n.Path {
+			} else if !a.peekHidden[sp.ID] && a.holdsOpen(sp, n.Path) && a.doc.rel != n.Path {
 				if doc := vault.Find(n.Children, a.doc.rel); doc != nil && !a.hidden(sp, doc) {
 					out = append(out, doc)
 				}

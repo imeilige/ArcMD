@@ -882,7 +882,7 @@ func (a *App) ctlDocCreate(raw []byte) (any, error) {
 	hasMeta := strings.TrimSpace(p.Icon) != "" || strings.TrimSpace(p.Cover) != "" || p.CoverY != nil || p.Goal != nil || len(p.Frontmatter) > 0
 	now := time.Now()
 	if p.Daily {
-		rel := templates.PathFor(now)
+		rel := a.dailyNoteRel(now)
 		existed := false
 		if full, rErr := vault.Resolve(sp.Root, rel); rErr == nil {
 			if _, stErr := os.Stat(full); stErr == nil {
@@ -890,14 +890,7 @@ func (a *App) ctlDocCreate(raw []byte) (any, error) {
 			}
 		}
 		if !existed {
-			var tmplDoc *model.Document
-			for _, t := range a.spaceTemplates(sp) {
-				if strings.EqualFold(t.Name, "日记") || strings.EqualFold(t.Name, "Daily") {
-					tmplDoc, _ = readTemplate(sp, t)
-					break
-				}
-			}
-			initial := editor.ExportMarkdown(templates.Daily(tmplDoc, now))
+			initial := editor.ExportMarkdown(templates.DailyTitled(a.dailyTemplate(sp), now, a.dailyNoteTitle(now)))
 			if strings.TrimSpace(p.Content) != "" {
 				initial = strings.TrimRight(initial, "\n") + "\n\n" + strings.TrimSpace(p.Content) + "\n"
 			}

@@ -20,7 +20,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
-	"github.com/Ciao1019/ArcMD/internal/templates"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
@@ -454,7 +453,7 @@ func (a *App) appendQuickCapture(sp *space.Space, text string, choice int, now t
 		}
 	}
 	if choice != 1 {
-		sp.SetExpanded(templates.Folder(), true)
+		a.reveal(rel)
 	}
 	a.search.writeSeq++
 	a.refreshTree()

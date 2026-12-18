@@ -99,11 +99,7 @@ func (a *App) countVisibleSidebarRows(sp *space.Space, pins, nodes []*vault.Node
 			if count > limit {
 				return
 			}
-			if rootPins {
-				if sp.PinsCollapsed && !a.holdsOpen(sp, n.Path) {
-					continue
-				}
-			} else if a.hidden(sp, n) {
+			if !rootPins && a.hidden(sp, n) {
 				continue
 			}
 			count++
@@ -114,7 +110,7 @@ func (a *App) countVisibleSidebarRows(sp *space.Space, pins, nodes []*vault.Node
 					} else {
 						walk(n.Children, false)
 					}
-				} else if a.holdsOpen(sp, n.Path) && (a.doc != nil && a.doc.rel != n.Path) {
+				} else if !a.peekHidden[sp.ID] && a.holdsOpen(sp, n.Path) && (a.doc != nil && a.doc.rel != n.Path) {
 					count++
 				}
 			} else if vault.IsDatabase(n.Path) {
@@ -145,6 +141,9 @@ func (a *App) mustKeepSidebarRow(sp *space.Space, n *vault.Node, live bool) bool
 	if vault.IsDatabase(n.Path) {
 		return true
 	}
+	if live && a.sidebarReveal == (place{sp.ID, n.Path}) {
+		return true
+	}
 	if a.isDraggedSidebarSource(sp, n.Path, live) {
 		return true
 	}
@@ -155,6 +154,32 @@ func (a *App) mustKeepSidebarRow(sp *space.Space, n *vault.Node, live bool) bool
 		return true
 	}
 	return false
+}
+
+// selectInSidebar brings the document's row into view and leaves it selected,
+// as clicking the toolbar's address pill does: the sidebar unfolds, the folders
+// holding the document open, and the row scrolls into view.
+func (a *App) selectInSidebar(sp *space.Space, rel string) {
+	if sp == nil || rel == "" {
+		return
+	}
+	a.closeLibrary()
+	a.peek = false
+	a.peekLeave = time.Time{}
+	if a.folded() {
+		if a.narrow {
+			a.narrowShown = true
+		} else {
+			a.sidebarHidden = false
+		}
+	}
+	active := a.state.ActiveSpace()
+	if active == nil || active.ID != sp.ID {
+		return
+	}
+	a.clearPicks("")
+	a.reveal(rel)
+	a.sidebarReveal = place{sp.ID, rel}
 }
 
 func (a *App) sidebarDensity() string {
@@ -443,11 +468,6 @@ func (a *App) spaceColumn(c *ui.Context, sp *space.Space, live, header, favShown
 						virt.beginSection("pinned")
 						slotHere := live && a.slot.active && a.slot.parent == pinRoot
 						for i, n := range pins {
-							// Folded, the section keeps only the pin holding the
-							// open document in sight.
-							if sp.PinsCollapsed && !a.holdsOpen(sp, n.Path) {
-								continue
-							}
 							if slotHere && !a.slot.emitted && a.slot.index <= i {
 								virt.step(c, rh, true)
 								a.dragSlot(c, 0, pinRoot, a.slot.index, a.slot.self)
@@ -509,6 +529,9 @@ func (a *App) spaceColumn(c *ui.Context, sp *space.Space, live, header, favShown
 					}
 					ui.Box(c).Height(6)
 				})
+				if live && a.sidebarReveal.space == sp.ID {
+					a.sidebarReveal = place{}
+				}
 				if err == nil && sticky {
 					footer := ui.Box(c.Key("new-doc-sticky")).PaddingTop(6).Shrink(0)
 					if sess.tree.Y < sess.tree.MaxY-1 {
@@ -726,11 +749,9 @@ func monogram(title string) string {
 
 // spaceHeader is the space's header as Cra measures Arc's: 36 DIPs with
 // 12 DIP corners, the icon in a 26 DIP box 5 in, the name 36 in at 13
-// semibold in the secondary ink. Under the pointer it fills, a chevron
-// takes the icon's place (down, or right while the pinned section is
-// folded, turning a quarter over 0.12 s) and ••• opens the space's menu. A
-// click on the icon folds the pins; renaming is an explicit menu action.
-// Files dropped on the header move to the root.
+// semibold in the secondary ink. Under the pointer it fills and ••• opens
+// the space's menu. Renaming is an explicit menu action. Files dropped on
+// the header move to the root.
 func (a *App) spaceHeader(c *ui.Context, sp *space.Space, live bool) {
 	t := c.Theme()
 	h := ui.Row(c.Key("space-header")).Height(36).PaddingEnd(5).Radius(12).AlignItems(ui.Center).
@@ -752,30 +773,10 @@ func (a *App) spaceHeader(c *ui.Context, sp *space.Space, live bool) {
 	if t.Dark {
 		ink = white.Alpha(0.45)
 	}
-	collapsed := sp.PinsCollapsed
 	h.Children(func() {
-		icon := ui.Box(c.Key("header-icon")).Size(26, 26).Margin(0, 0, 0, 5).Center()
-		if live {
-			icon.Focusable().Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(i18n.T("折叠或展开置顶")).Expanded(!collapsed).Tooltip(i18n.T("折叠或展开置顶"))
-		}
-		icon.Children(func() {
-			hasIcon := sp.Icon != "" || sp.Symbol != ""
-			chevron := lit || collapsed && !hasIcon
-			if chevron {
-				turn := float32(0)
-				if collapsed {
-					turn = -90
-				}
-				ui.Icon(c.Key("chevron"), iconChevronDown).FontSize(13).TextColor(t.TextMuted).
-					AnimatePose(ui.Pose{Rotate: turn}, ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseInOut})
-			} else {
-				spaceGlyph(c, sp.Icon, sp.Symbol, sp.Name, 14.5, t.Accent)
-			}
+		ui.Box(c.Key("header-icon")).Size(26, 26).Margin(0, 0, 0, 5).Center().Children(func() {
+			spaceGlyph(c, sp.Icon, sp.Symbol, sp.Name, 14.5, t.Accent)
 		})
-		if live && icon.Clicked() {
-			sp.PinsCollapsed = !sp.PinsCollapsed
-			a.saveState()
-		}
 		f := &a.spaceForm
 		if live && f.open && f.id == sp.ID && f.edit == "name" {
 			a.spaceNameField(c, f)
@@ -933,6 +934,9 @@ func (a *App) databaseManagedFolderContent(c *ui.Context, sp *space.Space, mdir 
 func (a *App) folderContent(c *ui.Context, sp *space.Space, n *vault.Node, depth int, live bool, prev []rowFrame, virt *sidebarVirtual) {
 	if sp.IsExpanded(n.Path) {
 		a.folderBody(c, sp, n, depth, live, prev, virt)
+		return
+	}
+	if a.peekHidden[sp.ID] {
 		return
 	}
 	if !a.holdsOpen(sp, n.Path) || a.doc.rel == n.Path {
@@ -1096,6 +1100,13 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 	}
 	row.Height(rh).PaddingStart(float32(10 + depth*rowIndent)).PaddingEnd(8).
 		Gap(gap).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(n.Title())
+	if live && a.sidebarReveal == (place{sp.ID, n.Path}) {
+		opts := ui.ScrollIntoViewOptions{Block: ui.ScrollNearest}
+		if !a.reduceMotion {
+			opts.Animation = &ui.Smooth
+		}
+		row.ScrollIntoView(opts)
+	}
 	if n.Dir {
 		row.Role(ui.RoleTreeItem).Expanded(open).Selected(highlighted)
 	} else {
@@ -1644,6 +1655,9 @@ func (a *App) listMenu(m *ui.Menu, sp *space.Space) {
 		a.openWebClipModal("", "")
 	}
 	a.sortMenu(m, sp, "")
+	if menuItem(m, iconChevronUp, i18n.T("全部折叠")).Disabled(len(sp.Expanded) == 0).Chosen() {
+		a.collapseAllFolders(sp)
+	}
 	if menuItem(m, iconCalendar, i18n.T("今日笔记")).Shortcut(ui.Cmd|ui.Alt, ui.KeyT).Chosen() {
 		a.openDaily()
 	}
@@ -1666,6 +1680,20 @@ func (a *App) listMenu(m *ui.Menu, sp *space.Space) {
 	if menuItem(m, iconTrash, i18n.T("最近删除…")).Chosen() {
 		a.openTrash()
 	}
+}
+
+// collapseAllFolders closes every folder in the space, leaving only its
+// first-level rows in the sidebar.
+func (a *App) collapseAllFolders(sp *space.Space) {
+	if sp == nil || len(sp.Expanded) == 0 {
+		return
+	}
+	sp.Expanded = nil
+	if a.peekHidden == nil {
+		a.peekHidden = map[string]bool{}
+	}
+	a.peekHidden[sp.ID] = true
+	a.saveState()
 }
 
 // spaceEditMenu keeps the three independent editors available from both
