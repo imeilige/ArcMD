@@ -135,6 +135,19 @@ type Prefs struct {
 	ToolbarItems []string `json:"toolbarItems,omitempty"`
 	// AutoSpace puts a space between Chinese and Latin text as it is typed.
 	AutoSpace bool `json:"autoSpace,omitempty"`
+	// DailyDir is where daily notes go, relative to a space root: empty
+	// keeps the language's Daily folder, "." or "/" names the root.
+	DailyDir string `json:"dailyDir,omitempty"`
+	// DailyFormat names the daily note's file, with YYYY, MM, DD and other
+	// date tokens; a slash makes folders. Empty keeps YYYY-MM-DD.
+	DailyFormat string `json:"dailyFormat,omitempty"`
+	// DailyTitleFormat names the heading inside a new daily note; empty
+	// keeps the localized date and weekday.
+	DailyTitleFormat string `json:"dailyTitleFormat,omitempty"`
+	// DailyTemplatePath is the file a new daily note starts from: relative
+	// to the space root or absolute. Empty uses .arcmd/templates/日记.md
+	// when the space has one.
+	DailyTemplatePath string `json:"dailyTemplatePath,omitempty"`
 	// CopyPlainText strips Markdown formatting and omits external HTML/Markdown
 	// pasteboard formats on standard copy while keeping ArcMD's internal
 	// fragment format for in-app rich paste.

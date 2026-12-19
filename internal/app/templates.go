@@ -42,14 +42,107 @@ func (a *App) spaceTemplates(sp *space.Space) []templates.Template {
 
 // readTemplate reads and decodes a template of sp.
 func readTemplate(sp *space.Space, t templates.Template) (*model.Document, error) {
-	text, err := vault.Read(sp.Root, t.Path)
+	return readTemplateAt(sp, t.Path)
+}
+
+// readTemplateAt reads a template at path: relative to the space root, or
+// anywhere the user chose when it is absolute.
+func readTemplateAt(sp *space.Space, name string) (*model.Document, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, os.ErrNotExist
+	}
+	var (
+		text string
+		err  error
+	)
+	if filepath.IsAbs(name) {
+		var data []byte
+		data, err = os.ReadFile(name)
+		text = string(data)
+	} else {
+		text, err = vault.Read(sp.Root, name)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if strings.EqualFold(path.Ext(t.Path), ".arcmd") {
+	if strings.EqualFold(path.Ext(name), ".arcmd") {
 		return model.Decode(text)
 	}
 	return editor.ImportMarkdown(text), nil
+}
+
+// dailyDir returns the folder daily notes go in, relative to a space root;
+// "" names the root and the default is the language's Daily folder.
+func (a *App) dailyDir() string {
+	templates.English = i18n.English()
+	templates.Traditional = i18n.Traditional()
+	if a.prefs == nil {
+		return templates.Folder()
+	}
+	dir := strings.TrimSpace(strings.ReplaceAll(a.prefs.DailyDir, `\`, "/"))
+	if dir == "" {
+		return templates.Folder()
+	}
+	return dir
+}
+
+func (a *App) dailyFormat() string {
+	if a.prefs == nil || strings.TrimSpace(a.prefs.DailyFormat) == "" {
+		return templates.DefaultDatePattern
+	}
+	return a.prefs.DailyFormat
+}
+
+func (a *App) dailyTitleFormat() string {
+	templates.English = i18n.English()
+	templates.Traditional = i18n.Traditional()
+	if a.prefs == nil || strings.TrimSpace(a.prefs.DailyTitleFormat) == "" {
+		return templates.DefaultTitlePattern()
+	}
+	return a.prefs.DailyTitleFormat
+}
+
+// dailyNoteRel is today's daily note at the configured place and name.
+func (a *App) dailyNoteRel(now time.Time) string {
+	return templates.DailyPathFor(a.dailyDir(), a.dailyFormat(), now)
+}
+
+// dailyNoteTitle is the heading a new daily note gets.
+func (a *App) dailyNoteTitle(now time.Time) string {
+	title := templates.FormatDate(a.dailyTitleFormat(), now)
+	if strings.TrimSpace(title) == "" {
+		templates.English = i18n.English()
+		templates.Traditional = i18n.Traditional()
+		return templates.DailyTitle(now)
+	}
+	return title
+}
+
+// dailyTemplate reads the daily note template: the file the settings chose,
+// else the space's 日记 template, else none.
+func (a *App) dailyTemplate(sp *space.Space) *model.Document {
+	if a.prefs != nil {
+		if name := strings.TrimSpace(a.prefs.DailyTemplatePath); name != "" {
+			doc, err := readTemplateAt(sp, name)
+			if err != nil {
+				a.notify("日记模板「%s」无法读取，今日笔记从空白开始。%v", name, err)
+				return nil
+			}
+			return doc
+		}
+	}
+	templates.English = i18n.English()
+	templates.Traditional = i18n.Traditional()
+	if t, ok := templates.FindDaily(a.spaceTemplates(sp)); ok {
+		doc, err := readTemplate(sp, t)
+		if err != nil {
+			a.notify("模板「%s」无法读取，今日笔记从空白开始。%v", t.Name, err)
+			return nil
+		}
+		return doc
+	}
+	return nil
 }
 
 // newFromTemplate makes a document from the template t in the folder dir
@@ -146,7 +239,7 @@ func (a *App) openDaily() {
 		return
 	}
 	a.openIn(sp, rel, func(d *document) {
-		sp.SetExpanded(templates.Folder(), true)
+		a.reveal(rel)
 		a.clearLibraryState()
 		a.refreshTree()
 		if d.loadErr == nil {
@@ -161,9 +254,7 @@ func (a *App) openDaily() {
 // ensureDailyNote resolves the same canonical journal for the editor and the desk.
 // Include the initial capture in the exclusive creation so another creator can win safely.
 func (a *App) ensureDailyNote(sp *space.Space, now time.Time, entry string) (rel string, created bool, err error) {
-	templates.English = i18n.English()
-	templates.Traditional = i18n.Traditional()
-	rel = templates.PathFor(now)
+	rel = a.dailyNoteRel(now)
 	for _, candidate := range []string{rel, strings.TrimSuffix(rel, ".md") + ".arcmd"} {
 		full, err := vault.Resolve(sp.Root, candidate)
 		if err != nil {
@@ -183,14 +274,7 @@ func (a *App) ensureDailyNote(sp *space.Space, now time.Time, entry string) (rel
 			return "", false, errMissing
 		}
 	}
-	var tmpl *model.Document
-	if t, ok := templates.FindDaily(a.spaceTemplates(sp)); ok {
-		if tmpl, err = readTemplate(sp, t); err != nil {
-			a.notify("模板「%s」无法读取，今日笔记从空白开始。%v", t.Name, err)
-			tmpl = nil
-		}
-	}
-	doc := templates.Daily(tmpl, now)
+	doc := templates.DailyTitled(a.dailyTemplate(sp), now, a.dailyNoteTitle(now))
 	if err := doc.Validate(); err != nil {
 		return "", false, err
 	}

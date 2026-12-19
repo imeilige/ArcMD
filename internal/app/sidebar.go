@@ -1901,6 +1901,9 @@ func (a *App) folderContent(sp *space.Space, n *vault.Node, depth int, live bool
 		a.folderBody(sp, n, depth, live, virt)
 		return
 	}
+	if a.peekHidden[sp.ID] {
+		return
+	}
 	if !a.holdsOpen(sp, n.Path) || a.doc.rel == n.Path {
 		return
 	}
@@ -2722,6 +2725,9 @@ func (a *App) listMenu(m *editor.PopupMenu, sp *space.Space) {
 		a.openWebClipModal("", "")
 	})
 	a.sortMenu(m, sp, "")
+	menuItem(m, iconChevronUp, i18n.T("全部折叠")).Disabled(len(sp.Expanded) == 0).OnClick(func() {
+		a.collapseAllFolders(sp)
+	})
 	menuItem(m, iconCalendar, i18n.T("今日笔记")).Shortcut(ui.Cmd|ui.Alt, ui.KeyT).OnClick(func() {
 		a.openDaily()
 	})
@@ -2744,6 +2750,20 @@ func (a *App) listMenu(m *editor.PopupMenu, sp *space.Space) {
 	menuItem(m, iconTrash, i18n.T("最近删除…")).OnClick(func() {
 		a.openTrash()
 	})
+}
+
+// collapseAllFolders closes every folder in the space, leaving only its
+// first-level rows in the sidebar.
+func (a *App) collapseAllFolders(sp *space.Space) {
+	if sp == nil || len(sp.Expanded) == 0 {
+		return
+	}
+	sp.Expanded = nil
+	if a.peekHidden == nil {
+		a.peekHidden = map[string]bool{}
+	}
+	a.peekHidden[sp.ID] = true
+	a.saveState()
 }
 
 // spaceEditMenu keeps the three independent editors available from both

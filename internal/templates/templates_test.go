@@ -72,44 +72,58 @@ func TestDailyNote(t *testing.T) {
 	}
 }
 
-func TestDailyFolderByLanguage(t *testing.T) {
-	t.Cleanup(func() { English, Traditional = false, false })
-	English, Traditional = false, true
-	if Folder() != DailyDirHant || PathFor(day) != DailyDirHant+"/2026-11-12.md" {
-		t.Fatal("Traditional folder", Folder(), PathFor(day))
-	}
-	English = true
-	if Folder() != "Daily" {
-		t.Fatal("English wins", Folder())
-	}
-	English, Traditional = false, false
-	if Folder() != DailyDir {
-		t.Fatal("Simplified folder", Folder())
-	}
-	for _, name := range []string{DailyTemplate, DailyDirHant, "daily"} {
-		if !IsDailyTemplate(name) {
-			t.Error("daily template", name)
+func TestFormatDate(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, want string
+	}{
+		{"YYYY-MM-DD", "2026-11-12"},
+		{"YYYYMMDD", "20261112"},
+		{"YYYY.MM.DD", "2026.11.12"},
+		{"YYYY/YYYY-MM-DD", "2026/2026-11-12"},
+		{"YYYY年M月D日 dddd", "2026年11月12日 星期四"},
+		{"ddd HH:mm", "周四 09:30"},
+		{"", "2026-11-12"},
+	} {
+		if got := FormatDate(tc.pattern, day); got != tc.want {
+			t.Errorf("FormatDate(%q) = %q, want %q", tc.pattern, got, tc.want)
 		}
 	}
-	if IsDailyTemplate("周报") {
-		t.Error("not a daily template")
-	}
-	if tpl, ok := FindDaily([]Template{{Name: "周报"}, {Name: DailyDirHant}}); !ok || tpl.Name != DailyDirHant {
-		t.Error("FindDaily", tpl, ok)
+	old := English
+	English = true
+	defer func() { English = old }()
+	if got := FormatDate(DefaultTitlePattern(), day); got != "Thursday, November 12, 2026" {
+		t.Fatalf("English title = %q", got)
 	}
 }
 
-func TestFindDailyPrefersInterfaceLanguage(t *testing.T) {
-	english, traditional := English, Traditional
-	t.Cleanup(func() { English, Traditional = english, traditional })
-	list := []Template{{Name: "daily"}, {Name: "日記"}, {Name: "日记"}}
+func TestDailyPathFor(t *testing.T) {
 	for _, tc := range []struct {
-		english, traditional bool
-		want                 string
-	}{{false, false, "日记"}, {false, true, "日記"}, {true, false, "daily"}} {
-		English, Traditional = tc.english, tc.traditional
-		if got, ok := FindDaily(list); !ok || got.Name != tc.want {
-			t.Errorf("daily template for %s = %q, want %q", Folder(), got.Name, tc.want)
+		dir, pattern, want string
+	}{
+		{"", "YYYY-MM-DD", "日记/2026-11-12.md"},
+		{"C 日记📝/2026", "YYYYMMDD", "C 日记📝/2026/20261112.md"},
+		{"/", "YYYY/YYYY-MM-DD", "2026/2026-11-12.md"},
+		{".", "YYYY.MM.DD", "2026.11.12.md"},
+		{"../outside", "YYYY-MM-DD", "日记/2026-11-12.md"},
+		{"Notes", "YYYY/../MM", "Notes/2026-11-12.md"},
+	} {
+		if got := DailyPathFor(tc.dir, tc.pattern, day); got != tc.want {
+			t.Errorf("DailyPathFor(%q, %q) = %q, want %q", tc.dir, tc.pattern, got, tc.want)
 		}
+	}
+}
+
+func TestDailyTitledUsesConfiguredTitle(t *testing.T) {
+	doc := DailyTitled(nil, day, "20261112")
+	if doc.Blocks[0].Text() != "20261112" || doc.Validate() != nil {
+		t.Fatal("daily note title", doc.Blocks[0].Text())
+	}
+	tmpl := document.New()
+	head := document.NewBlock("heading", "")
+	head.Level = 1
+	tmpl.Blocks = []*document.Block{head, document.NewBlock("paragraph", "{{title}} / {{date}}")}
+	doc = DailyTitled(tmpl, day, "20261112")
+	if doc.Blocks[0].Text() != "20261112" || doc.Blocks[1].Text() != "20261112 / 2026-11-12" {
+		t.Fatal("template title", doc.Blocks[0].Text(), doc.Blocks[1].Text())
 	}
 }
