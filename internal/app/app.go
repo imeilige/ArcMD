@@ -28,6 +28,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/clipper"
 	"github.com/Ciao1019/ArcMD/internal/comments"
+	"github.com/Ciao1019/ArcMD/internal/diag"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/history"
@@ -1247,6 +1248,8 @@ func (a *App) retireClosedDocuments(candidates ...*document) {
 // broken reference does not walk the attachments folder again on every
 // frame; the cache is dropped whenever files change or the document closes.
 func (a *App) imageResourceFor(d *document, url string) editor.ImageResource {
+	start := time.Now()
+	defer diag.Slow("app.image_resource", start, 2*time.Millisecond, func() string { return fmt.Sprintf("url=%q", url) })
 	if d == nil || d.closed.Load() {
 		return editor.ImageResource{}
 	}
@@ -1276,6 +1279,8 @@ func (a *App) imageResourceFor(d *document, url string) editor.ImageResource {
 }
 
 func (a *App) probeImageResourceFor(d *document, url string) editor.ImageResource {
+	start := time.Now()
+	defer diag.Slow("app.image_probe", start, 2*time.Millisecond, func() string { return fmt.Sprintf("url=%q", url) })
 	if d == nil || d.closed.Load() {
 		return editor.ImageResource{}
 	}

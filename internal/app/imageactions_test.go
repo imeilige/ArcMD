@@ -139,6 +139,44 @@ func TestImageContextHostActionsCopySaveOpenDownloadAndTrash(t *testing.T) {
 	_ = model.New()
 }
 
+func TestImageReferenceTargetScan(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+	if err := os.MkdirAll(filepath.Join(root(a), "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	imagePath := filepath.Join(root(a), "assets", "shared photo.png")
+	if err := os.WriteFile(imagePath, makeActionTestPNG(t, 24, 16, color.RGBA{R: 20, G: 80, B: 160, A: 255}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{
+		"A.md":         "![encoded](assets/shared%20photo.png)\n",
+		"B.md":         "![plain](assets/shared photo.png)\n",
+		"Unrelated.md": strings.Repeat("No pictures here.\n", 200),
+	} {
+		if err := vault.Write(root(a), path, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.refreshTree()
+	a.open("A.md")
+	tt.Frame()
+	target := canonicalPath(imagePath)
+	if !textMayReferenceImage("![encoded](assets/shared%20photo.png)", target) || textMayReferenceImage("nothing", target) {
+		t.Fatal("target prefilter mishandled encoded filename")
+	}
+	if got := a.cachedLocalImageRefCount(a.doc.space, target); got != 2 {
+		t.Fatalf("reference count = %d, want 2", got)
+	}
+	if err := vault.Write(root(a), "B.md", "Now unreferenced.\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	if got := a.cachedLocalImageRefCount(a.doc.space, target); got != 1 {
+		t.Fatalf("updated reference count = %d, want 1", got)
+	}
+}
+
 func TestTransformImageRotateFlipOverwriteAndFallback(t *testing.T) {
 	// 1. Pixel-exact coordinate verification on an asymmetric 4x2 image.
 	src := image.NewRGBA(image.Rect(0, 0, 4, 2))
