@@ -206,7 +206,16 @@ func TestClientCaptionAlignmentAndInset(t *testing.T) {
 					t.Fatalf("neighbor button %q missing", neighborLabel)
 				}
 
-				neighborCY := neighbor.Y + neighbor.H/2
+				// A split that shows the tab strip puts it in the first content
+				// row, so the caption buttons align with the strip rather than
+				// with the pane bar below it.
+				align := neighbor
+				if a.splitViewActive() && !a.folded() {
+					if strip, ok := tt.Find("文档标签"); ok && strip.H > 0 {
+						align = strip
+					}
+				}
+				neighborCY := align.Y + align.H/2
 				assertNear(t, "minimize centerY", minR.Y+minR.H/2, neighborCY, 0.5)
 				assertNear(t, "maximize centerY", maxR.Y+maxR.H/2, neighborCY, 0.5)
 				assertNear(t, "close centerY", closeR.Y+closeR.H/2, neighborCY, 0.5)
