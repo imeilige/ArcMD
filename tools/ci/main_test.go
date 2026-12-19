@@ -151,17 +151,16 @@ func TestUpdateFiles(t *testing.T) {
 	if err != nil || !slices.Equal(names, []string{"arcmd-0.2.0-arm64.dmg"}) {
 		t.Fatalf("an unsigned build has no update files: %v %v", names, err)
 	}
+	// This branch ships without the in-app updater, so update manifests,
+	// archives and deltas are never published even if a packager leaves them.
 	write(t, root, "dist/darwin-arm64/update-darwin-arm64.json", "{}")
-	if _, err := collect(root, c, "darwin/arm64"); err == nil {
-		t.Fatal("a manifest without its archive accepted")
-	}
 	write(t, root, "dist/darwin-arm64/arcmd-0.2.0-darwin-arm64.tar.gz", "app")
 	write(t, root, "dist/darwin-arm64/arcmd-0.1.0-to-0.2.0-darwin-arm64.delta", "delta")
 	names, err = collect(root, c, "darwin/arm64")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"arcmd-0.1.0-to-0.2.0-darwin-arm64.delta", "arcmd-0.2.0-arm64.dmg", "arcmd-0.2.0-darwin-arm64.tar.gz", "update-darwin-arm64.json"}
+	want := []string{"arcmd-0.2.0-arm64.dmg"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("names %v, want %v", names, want)
 	}
