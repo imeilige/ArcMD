@@ -33,7 +33,7 @@
 | 附件单目标引用扫描 | `29644e7` | 待移植 | — |
 | `internal/diag` 慢操作日志 | `29644e7` | 待移植 | — |
 | 可选内存 profile | `f36dee3` | 待移植 | — |
-| 移除 App 在线更新与插件自动更新 | 本分支移植 | 已完成（待本次提交哈希） | `gofmt -l .`、`go build ./...`；`go test ./internal/app ./internal/update ./internal/plugin ./internal/prefs -count=1` 通过 |
+| 移除 App 在线更新与插件自动更新 | 本分支移植 | 已完成 `a5064f7` | `gofmt -l .`、`go build ./...`；`go test ./internal/app ./internal/update ./internal/plugin ./internal/prefs -count=1` 通过 |
 
 ## 放弃清单（上游已实现/已被取代）
 
