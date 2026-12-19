@@ -425,6 +425,8 @@ func (e *Editor) command(command string, read func() string, write func(string))
 			}
 			return true
 		}
+		e.cutLine(write)
+		return true
 	}
 	if command == "selectAll" {
 		if len(e.blocks.ids) > 0 {
@@ -894,6 +896,51 @@ func (e *Editor) delete(direction int, word, line bool) {
 		}
 	}
 	e.ReplaceText(&r, "")
+}
+
+// cutLine cuts the line at a collapsed caret. In ordinary text a line is the
+// whole block, so the paragraph disappears and the next one moves up; inside
+// a code or raw block only the hard line under the caret is removed.
+func (e *Editor) cutLine(write func(string)) {
+	if e.ReadOnly {
+		e.refused = true
+		return
+	}
+	leaf := e.Engine.LeafAt(e.Caret)
+	if leaf.Block == nil || leaf.Block.Kind == "image" || e.inlineEditing != "" {
+		return
+	}
+	a, z := e.lineRange(e.Caret)
+	if a < z {
+		e.SetSelection(a, z)
+		e.copySelection(write)
+	}
+	e.clearBlocks()
+	e.sourcePreview = sourcePreview{}
+	if a == leaf.Start && z == leaf.End && !strings.ContainsAny(leaf.Block.Text(), "\r\n") && leaf.Block.Kind != "cell" {
+		e.Engine.RemoveBlock(leaf.Block.ID, false)
+		e.sync()
+		e.reveal, e.vertical = true, false
+		return
+	}
+	start, end := a, z
+	if end < leaf.End {
+		switch {
+		case e.slice(end, end+2) == "\r\n":
+			end += 2
+		case e.slice(end, end+1) == "\n":
+			end++
+		}
+	} else if start > leaf.Start {
+		switch {
+		case start >= 2 && e.slice(start-2, start) == "\r\n":
+			start -= 2
+		case e.slice(start-1, start) == "\n":
+			start--
+		}
+	}
+	e.ReplaceText(&ui.TextInputRange{Start: start, End: end}, "")
+	e.reveal, e.vertical = true, false
 }
 
 func (e *Editor) indent(remove bool) {
