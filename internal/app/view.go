@@ -835,6 +835,9 @@ func (a *App) tabStrip(t *ui.Theme) bool {
 					}
 					menuItem(m, iconPin, label).OnClick(func() { s.setTabFixed(p, !tab.fixed); a.captureTabs(); a.saveState(); a.modelChanged() })
 					menuItem(m, iconX, i18n.T("关闭标签")).OnClick(func() { a.closeTab(p) })
+					if index := s.tabIndex(p); index >= 0 {
+						a.tabBatchMenu(m, s, index)
+					}
 				})
 				item.Children(func() {
 					ui.Text(name).Style(style.FontSize(12.5), style.TextColor(ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0))

@@ -153,12 +153,12 @@ func (a *App) noteShownTab(sp *space.Space, rel string) {
 	// Only the document actually on screen owns a tab: transient contexts
 	// (flushing, checking disk, a window transfer), drafts and a suspended
 	// split show other editors without being the space's visible document.
-	if a.documentContext > 0 || a.doc == nil || a.doc.rel != rel || a.doc.space != sp {
+	if a.documentContext > 0 || a.doc == nil || a.doc.rel != rel {
 		return
 	}
 	s := a.session(a.state.ActiveSpace().ID)
-	p := place{sp.ID, rel}
-	s.ensureTab(p, a.residentDocument(sp.ID, rel))
+	p := place{a.doc.space.ID, rel}
+	s.ensureTab(p, a.residentDocument(a.doc.space.ID, rel))
 	s.activateTab(p)
 }
 
@@ -171,6 +171,17 @@ func (a *App) inTab(sp *space.Space, rel string) bool {
 	}
 	s := a.sessions[active.ID]
 	return s != nil && s.tabIndex(place{sp.ID, rel}) >= 0
+}
+
+// tabsVisible reports whether the strip has more than the one document the
+// address pill would already name.
+func (a *App) tabsVisible() bool {
+	sp := a.state.ActiveSpace()
+	if sp == nil {
+		return false
+	}
+	s := a.session(sp.ID)
+	return len(s.tabs) > 1
 }
 
 func (a *App) activateTab(p place) bool {
