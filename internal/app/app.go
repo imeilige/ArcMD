@@ -275,6 +275,11 @@ type App struct {
 	dragGrab     dragGrab
 	dragSettle   dragSettle
 	homeTabSeq   int
+	// tabElems are the tab strip's elements, tabDragRects their boxes once
+	// laid out, and tabDragMoved whether the drag under way reordered them.
+	tabElems     []ui.Element
+	tabDragRects []ui.Rect
+	tabDragMoved bool
 	fileDrop     fileDropState
 	newDocPulse  time.Time
 	favDrop      *favDrop

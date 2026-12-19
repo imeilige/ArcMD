@@ -811,7 +811,19 @@ func (a *App) tabStrip(t *ui.Theme) bool {
 	// the space actually holds a choice of documents.
 	visible := false
 	ui.Show(func() bool { a.watchModel(); visible = a.tabsVisible(); return visible }, func() {
-		ui.Row().Key("document-tabs").Role(ui.RoleTabList).Label(i18n.T("文档标签")).Style(style.Height(30), style.MinWidth(0), style.Overflow(style.Clip), style.Gap(1), style.Align(style.Center)).Children(func() {
+		var items []ui.Element
+		strip := ui.Row().Key("document-tabs").Role(ui.RoleTabList).Label(i18n.T("文档标签")).Style(style.Height(30), style.MinWidth(0), style.Overflow(style.Clip), style.Gap(1), style.Align(style.Center))
+		// A tab dragged along the strip takes the slot under the pointer.
+		// OnDragMove reports the pointer in window coordinates, as the tab
+		// boxes are, so no travel has to be accumulated.
+		strip.OnDragMove[tabDrag](func(d tabDrag, at ui.Point) { a.dragTab(s, a.tabDragRects, d, at) })
+		// OnDrop is what makes the strip take the value at all: a move-only
+		// target is not hit-tested. Releasing settles the last slot.
+		strip.OnDrop[tabDrag](func(d tabDrag, at ui.Point) {
+			a.dragTab(s, a.tabDragRects, d, at)
+			a.endTabDrag()
+		})
+		strip.Children(func() {
 			ui.For(func() []tabEntry { a.watchModel(); return s.tabs }, func(tab tabEntry) string {
 				return tabKey(tab.place)
 			}, func(tab tabEntry) {
@@ -831,6 +843,13 @@ func (a *App) tabStrip(t *ui.Theme) bool {
 				item := ui.Row().Key("document-tab:"+id).Role(ui.RoleTab).Label(name).Focusable().Style(style.Height(26), style.MinWidth(72), style.MaxWidth(196), style.Padding(0, 5, 0, 9), style.Gap(3), style.Align(style.Center), style.Cursor(style.CursorPointer)).AccessSelected(active)
 				item.Style(style.When(active, style.Background(t.Background), style.Radius(6)))
 				item.Style(style.Hover(style.Background(hoverFill(t))))
+				item.Drag(tabDrag{space: p.space, rel: p.rel}).OnDragging(func(in bool) {
+					if !in {
+						a.endTabDrag()
+						return
+					}
+					a.tabDragRects = a.tabRectsOf(items)
+				})
 				a.contextMenu(item, func(m *editor.PopupMenu) {
 					label := i18n.T("固定标签")
 					if tab.fixed {
@@ -849,7 +868,9 @@ func (a *App) tabStrip(t *ui.Theme) bool {
 					close.OnClick(func() { a.closeTab(p) })
 				})
 				item.OnClick(func() { a.activateTab(p) })
+				items = append(items, item)
 			})
+			a.tabElems = items
 			ui.DynamicOn(func() string {
 				a.watchModel()
 				if a.doc == nil {

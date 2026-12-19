@@ -9,6 +9,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/ui"
 )
 
 // homeTabRel marks a tab that shows the Space Desk rather than a document.
@@ -121,6 +122,73 @@ func (s *spaceSession) setTabFixed(p place, fixed bool) bool {
 	}
 	s.tabs = slices.Insert(s.tabs, at, tab)
 	return true
+}
+
+// moveTab takes the tab at from out and puts it back at to. Fixed tabs stay in
+// their prefix, so a move that would cross that boundary does nothing.
+func (s *spaceSession) moveTab(from, to int) bool {
+	if from < 0 || to < 0 || from >= len(s.tabs) || to >= len(s.tabs) || from == to {
+		return false
+	}
+	if s.tabs[from].fixed != s.tabs[to].fixed {
+		return false
+	}
+	tab := s.tabs[from]
+	s.tabs = slices.Delete(s.tabs, from, from+1)
+	s.tabs = slices.Insert(s.tabs, to, tab)
+	return true
+}
+
+// tabDrag is a tab dragged along the strip.
+type tabDrag struct{ space, rel string }
+
+// tabRectsOf reads the laid-out boxes of the strip's tabs, which are only known
+// after the frame that built them.
+func (a *App) tabRectsOf(items []ui.Element) []ui.Rect {
+	rects := make([]ui.Rect, 0, len(items))
+	for _, item := range items {
+		if !item.Valid() {
+			rects = append(rects, ui.Rect{})
+			continue
+		}
+		rects = append(rects, item.LayoutBounds())
+	}
+	return rects
+}
+
+// dragTab moves the dragged tab to the slot under the pointer: the first tab
+// whose middle it has not passed. rects are the strip's tab boxes as the drag
+// began, in window coordinates: reading them live would make a tab that just
+// moved swap back and forth under a still pointer.
+func (a *App) dragTab(s *spaceSession, rects []ui.Rect, d tabDrag, at ui.Point) {
+	from := s.tabIndex(place{d.space, d.rel})
+	if from < 0 || len(rects) != len(s.tabs) {
+		return
+	}
+	to := len(s.tabs) - 1
+	for i, r := range rects {
+		if r.W > 0 && at.X < r.X+r.W/2 {
+			to = i
+			break
+		}
+	}
+	if !s.moveTab(from, to) {
+		return
+	}
+	a.tabDragMoved = true
+	a.modelChanged()
+}
+
+// endTabDrag saves the order a drag left, once, when the pointer lets go or
+// Escape gives the drag up.
+func (a *App) endTabDrag() {
+	if !a.tabDragMoved {
+		return
+	}
+	a.tabDragMoved = false
+	a.captureTabs()
+	a.saveState()
+	a.modelChanged()
 }
 
 func (a *App) captureTabs() {

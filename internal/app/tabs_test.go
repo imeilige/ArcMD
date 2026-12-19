@@ -180,3 +180,96 @@ func TestClosingHomeTabFallsBackToDocument(t *testing.T) {
 	}
 	tt.Frame()
 }
+
+// dragTabStrip presses a tab and moves the pointer to x, the middle of a tab
+// box, releasing there.
+func dragTabStrip(t *testing.T, tt *ui.Tester, from ui.Rect, toX float32) {
+	t.Helper()
+	y := from.Y + from.H/2
+	start := ui.Point{X: from.X + 20, Y: y}
+	tt.Press(start, 0)
+	for i := 1; i <= 6; i++ {
+		k := float32(i) / 6
+		tt.MoveTo(ui.Point{X: start.X + (toX-start.X)*k, Y: y})
+		tt.Frame()
+	}
+	tt.Release(ui.Point{X: toX, Y: y})
+	tt.Frame()
+}
+
+// Dragging a tab past its neighbour reorders the strip and the saved state.
+func TestTabsReorderByDrag(t *testing.T) {
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	for _, rel := range []string{"First.md", "Second.md"} {
+		if err := vault.Write(sp.Root, rel, "# "+rel+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.open("First.md")
+	a.open("Second.md")
+	tt.Frame()
+	tt.Frame()
+	s := a.session(sp.ID)
+	first, second := s.tabIndex(place{sp.ID, "First.md"}), s.tabIndex(place{sp.ID, "Second.md"})
+	if first < 0 || second < 0 || second != first+1 {
+		t.Fatalf("tabs = %+v", s.tabs)
+	}
+	rects := a.tabRectsOf(a.tabElems)
+	if len(rects) != len(s.tabs) || rects[0].W <= 0 {
+		t.Fatalf("tab boxes = %+v, tabs = %d", rects, len(s.tabs))
+	}
+	dragTabStrip(t, tt, rects[first], rects[second].X+rects[second].W/2+2)
+	if got := s.tabIndex(place{sp.ID, "First.md"}); got != second {
+		t.Fatalf("First.md at %d, want %d (tabs %+v)", got, second, s.tabs)
+	}
+	if s.activeTab == nil || *s.activeTab != (place{sp.ID, "Second.md"}) {
+		t.Fatalf("drag changed the active tab: %v", s.activeTab)
+	}
+	if sp.Tabs == nil || len(sp.Tabs.Open) != len(s.tabs) {
+		t.Fatalf("drag did not save the order: %+v", sp.Tabs)
+	}
+	for i, tab := range sp.Tabs.Open {
+		if tab.Path != s.tabs[i].place.rel {
+			t.Fatalf("saved order %+v differs from %+v", sp.Tabs.Open, s.tabs)
+		}
+	}
+}
+
+// A fixed tab stays in the strip's fixed prefix, whichever way it is dragged.
+func TestTabDragDoesNotCrossFixedBoundary(t *testing.T) {
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	for _, rel := range []string{"First.md", "Second.md"} {
+		if err := vault.Write(sp.Root, rel, "# "+rel+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.open("First.md")
+	a.open("Second.md")
+	tt.Frame()
+	s := a.session(sp.ID)
+	if !s.setTabFixed(place{sp.ID, "First.md"}, true) {
+		t.Fatal("could not fix the first tab")
+	}
+	tt.Frame()
+	tt.Frame()
+	rects := a.tabRectsOf(a.tabElems)
+	if len(rects) != len(s.tabs) || rects[0].W <= 0 {
+		t.Fatalf("tab boxes = %+v, tabs = %d", rects, len(s.tabs))
+	}
+	before := make([]place, len(s.tabs))
+	for i, tab := range s.tabs {
+		before[i] = tab.place
+	}
+	// Fixed tab dragged right, over the documents after it.
+	last := rects[len(rects)-1]
+	dragTabStrip(t, tt, rects[0], last.X+last.W/2+2)
+	// The document after it dragged left, into the fixed prefix.
+	dragTabStrip(t, tt, rects[len(rects)-1], rects[0].X+4)
+	for i, tab := range s.tabs {
+		if tab.place != before[i] {
+			t.Fatalf("fixed boundary crossed: tabs %+v, want %+v", s.tabs, before)
+		}
+	}
+}
