@@ -640,6 +640,7 @@ func (a *App) Run() error {
 		return nil
 	}
 	a.styleCfg.portablePath = discoverPortableStylePathFor(a.cfg)
+	stopMemoryProfileSignal := func() {}
 	wd, _ := os.Getwd()
 	coldLaunch := parseLaunchArgs(os.Args[1:], wd)
 	var pending []string
@@ -823,6 +824,7 @@ func (a *App) Run() error {
 			TrafficLightPosition: &mygo.Point{X: 18, Y: 20},
 			Vibrancy:             mygo.VibrancySidebar,
 		}, a.View)
+		stopMemoryProfileSignal = a.startMemoryProfileSignal()
 		a.win.OnFocus(func() { a.win.Update(a.onWindowFocus) })
 		a.win.OnLeaveFullScreen(func() {
 			if a.hideAfterFullScreen {
@@ -869,6 +871,7 @@ func (a *App) Run() error {
 		a.syncTray()
 	})
 	err := mygo.App.Run()
+	stopMemoryProfileSignal()
 	a.clearStartupGuard()
 	a.stopAgentIPC()
 	a.destroyTray()
