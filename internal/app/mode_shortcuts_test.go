@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -189,8 +190,8 @@ func TestModeShortcutSpaceDeskAndUnsavedPrompt(t *testing.T) {
 	tt.Key(ctrlCmd(), ui.KeyS)
 	settle(tt)
 
-	// Unsaved document with autosave off in focus mode: canceling the prompt
-	// preserves focus mode; discarding exits focus mode and shows Space Desk.
+	// An unsaved document with autosave off stays in its tab when focus mode
+	// gives way to Space Desk, so no save decision is needed.
 	a.open("Welcome.md")
 	settle(tt)
 	a.prefs.NoAutosave = true
@@ -202,28 +203,20 @@ func TestModeShortcutSpaceDeskAndUnsavedPrompt(t *testing.T) {
 
 	tt.Key(ctrlCmd(), ui.KeyH)
 	settle(tt)
-	if !a.unsaved.open || !a.focus || a.doc == nil {
-		t.Fatalf("expected unsaved prompt while staying in focus: unsaved=%v focus=%v doc=%v", a.unsaved.open, a.focus, a.doc)
-	}
-	if err := tt.Click("取消"); err != nil {
-		t.Fatalf("click cancel: %v", err)
-	}
-	settle(tt)
-	if a.unsaved.open || !a.focus || a.doc == nil {
-		t.Fatalf("canceling unsaved prompt should keep focus mode: unsaved=%v focus=%v doc=%v", a.unsaved.open, a.focus, a.doc)
-	}
-
-	tt.Key(ctrlCmd(), ui.KeyH)
-	settle(tt)
-	if err := tt.Click("不保存"); err != nil {
-		t.Fatalf("click discard: %v", err)
-	}
-	settle(tt)
-	if a.unsaved.open || a.focus || a.library.open || a.doc != nil {
-		t.Fatalf("discarding into space-home failed: unsaved=%v focus=%v library=%v doc=%v", a.unsaved.open, a.focus, a.library.open, a.doc)
+	if a.unsaved.open || a.focus || a.doc != nil {
+		t.Fatalf("Space Desk asked for a save or stayed in focus: unsaved=%v focus=%v doc=%v", a.unsaved.open, a.focus, a.doc)
 	}
 	if !tt.HasText("最近编辑") {
-		t.Fatalf("Space Desk not shown after discard: %q", tt.Texts())
+		t.Fatalf("Space Desk not shown: %q", tt.Texts())
+	}
+
+	// The tab kept the unsaved text.
+	if !a.activateTab(place{space: a.state.ActiveSpace().ID, rel: "Welcome.md"}) {
+		t.Fatal("could not return to the Welcome.md tab")
+	}
+	settle(tt)
+	if a.doc == nil || !a.doc.dirty() || !strings.Contains(a.doc.text(), "unsaved change") {
+		t.Fatalf("returning to the tab lost the draft: doc=%v", a.doc)
 	}
 }
 

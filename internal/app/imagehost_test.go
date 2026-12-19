@@ -325,10 +325,13 @@ func TestMixedDropWaitsForImageHost(t *testing.T) {
 			}
 			if mode == "manual save" {
 				settle(tt)
-				if !a.unsaved.open || a.doc != d || !strings.Contains(d.text(), url) {
-					t.Fatal("expected a decision about the document containing the upload")
+				if a.unsaved.open {
+					t.Fatal("a tab keeps the upload, so navigating needs no save decision")
 				}
-				if err := tt.Click("保存"); err != nil {
+				if a.residentDocument(d.space.ID, d.rel) != d || !strings.Contains(d.text(), url) {
+					t.Fatal("the tab holding the upload was lost")
+				}
+				if err := d.save(); err != nil {
 					t.Fatal(err)
 				}
 			}

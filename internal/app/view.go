@@ -470,6 +470,7 @@ func (a *App) shortcuts() {
 			}
 		})
 		a.commandShortcut("palette", func() { a.openPalette() })
+		a.commandShortcut("close-tab", func() { a.closeActiveTab() })
 		// Library allows switching workspace modes, while a dialog over it
 		// must keep its keyboard focus and pending edits.
 		modeShortcut := func(id string, run func()) {
@@ -798,6 +799,82 @@ func (a *App) mainWithDock(dock func() float32) {
 	})
 }
 
+// tabStrip draws the space's document tabs in the toolbar's address row, so
+// tabs never add height to the layout. It reports whether it drew any.
+func (a *App) tabStrip(t *ui.Theme) bool {
+	sp := a.state.ActiveSpace()
+	if sp == nil {
+		return false
+	}
+	s := a.session(sp.ID)
+	// A single tab would only repeat the address pill; the strip appears once
+	// the space actually holds a choice of documents.
+	visible := false
+	ui.Show(func() bool { a.watchModel(); visible = len(s.tabs) > 1; return visible }, func() {
+		ui.Row().Key("document-tabs").Role(ui.RoleTabList).Label(i18n.T("文档标签")).Style(style.Height(30), style.MinWidth(0), style.Overflow(style.Clip), style.Gap(1), style.Align(style.Center)).Children(func() {
+			ui.For(func() []tabEntry { a.watchModel(); return s.tabs }, func(tab tabEntry) string {
+				return tab.place.space + "\x00" + tab.place.rel
+			}, func(tab tabEntry) {
+				p := tab.place
+				active := func() bool { return s.activeTab != nil && *s.activeTab == p }
+				name := path.Base(p.rel)
+				id := p.space + ":" + p.rel
+				ink := func() style.Color {
+					if active() {
+						return t.Text
+					}
+					return t.TextMuted
+				}
+				item := ui.Row().Key("document-tab:"+id).Role(ui.RoleTab).Label(name).Focusable().Style(style.Height(26), style.MinWidth(72), style.MaxWidth(196), style.Padding(0, 5, 0, 9), style.Gap(3), style.Align(style.Center), style.Cursor(style.CursorPointer)).AccessSelected(active)
+				item.Style(style.When(active, style.Background(t.Background), style.Radius(6)))
+				item.Style(style.Hover(style.Background(hoverFill(t))))
+				a.contextMenu(item, func(m *editor.PopupMenu) {
+					label := i18n.T("固定标签")
+					if tab.fixed {
+						label = i18n.T("取消固定标签")
+					}
+					menuItem(m, iconPin, label).OnClick(func() { s.setTabFixed(p, !tab.fixed); a.captureTabs(); a.saveState(); a.modelChanged() })
+					menuItem(m, iconX, i18n.T("关闭标签")).OnClick(func() { a.closeTab(p) })
+				})
+				item.Children(func() {
+					ui.Text(name).Style(style.FontSize(12.5), style.TextColor(ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+					close := ui.Box().Key("tab-close:"+id).Role(ui.RoleButton).Label(i18n.T("关闭标签")).Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable()
+					close.Children(func() { ui.Icon(iconX).Style(style.FontSize(12), style.TextColor(ink)) })
+					close.OnClick(func() { a.closeTab(p) })
+				})
+				item.OnClick(func() { a.activateTab(p) })
+			})
+			ui.DynamicOn(func() string {
+				a.watchModel()
+				if a.doc == nil {
+					return ""
+				}
+				if a.doc.saveErr != nil {
+					return i18n.T("保存失败")
+				}
+				if a.doc.hasUnsavedChanges() {
+					return i18n.T("已修改")
+				}
+				return ""
+			}, func(status string) {
+				if status == "" {
+					return
+				}
+				d := a.doc
+				if d == nil {
+					return
+				}
+				color := t.TextMuted
+				if d.saveErr != nil {
+					color = style.Palette.Danger
+				}
+				ui.Text(status).Style(style.FontSize(12), style.TextColor(color), style.NoWrap(true), style.NoShrink(true)).Tooltip(errText(d.saveErr))
+			})
+		})
+	})
+	return visible
+}
+
 type documentPresentation struct {
 	archivePage                          string
 	archiveRail                          bool
@@ -1009,7 +1086,9 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 			a.contextMenu(slot, a.customToolbarContextMenu)
 		}
 		slot.Children(func() {
-			a.address(usable >= 520)
+			if !a.tabStrip(t) {
+				a.address(usable >= 520)
+			}
 			if !a.updates.whatsNewOpen && a.doc != nil && a.doc.space.IsTemporaryExternal(a.doc.rel) {
 				ui.Box().Style(style.Width(6), style.NoShrink(true))
 				a.temporaryExternalControls(t, a.doc.space, a.doc.rel)

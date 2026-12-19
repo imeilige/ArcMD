@@ -113,6 +113,7 @@ func TestEmptyNestedTaskSurvivesDocumentSwitch(t *testing.T) {
 	}
 	checkTask()
 	a.open("Welcome.md")
+	a.closeTab(place{space: a.state.ActiveSpace().ID, rel: name})
 	tt.Frame()
 	if got, err := vault.Read(root(a), name); err != nil || !strings.Contains(got, "   - [ ]") {
 		t.Fatalf("saved Markdown = %q, %v", got, err)
@@ -696,6 +697,7 @@ func TestAppHTMLEndToEndWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.open("NoteCheckFallback.md")
+	a.closeTab(place{space: a.state.ActiveSpace().ID, rel: "HtmlFlow.md"})
 	a.open("HtmlFlow.md")
 	reloaded := a.doc.ed.Doc.PlainText()
 	if !strings.Contains(reloaded, "Alt") || !strings.Contains(reloaded, "EnterKey") {

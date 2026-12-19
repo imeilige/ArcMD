@@ -78,6 +78,7 @@ func TestReadingLockSurvivesSwitchAndRestart(t *testing.T) {
 	if a.doc.ed.ReadOnly {
 		t.Fatal("a different document inherited the lock")
 	}
+	a.closeTab(place{space: a.state.ActiveSpace().ID, rel: rel})
 	a.open(rel)
 	tt.Frame()
 	if a.doc == locked || !a.doc.ed.ReadOnly {
@@ -151,6 +152,7 @@ func TestClosedReadingLockSkipsBatchEdits(t *testing.T) {
 	a.open("Locked.md")
 	a.setDocumentReadOnly(a.doc, true)
 	a.open("Editable.md")
+	a.closeTab(place{space: a.state.ActiveSpace().ID, rel: "Locked.md"})
 	a.refreshSearch()
 	tt.Frame()
 	sp := a.state.ActiveSpace()

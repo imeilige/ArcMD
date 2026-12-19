@@ -120,11 +120,17 @@ func TestMixedPermanentAndTemporaryExternalCleanupOnSwitch(t *testing.T) {
 		t.Fatalf("reloaded external files = %+v, want only Saved.md", extReloaded)
 	}
 
-	// Switching back to Saved.md retires Temp.md and drops it immediately.
+	// Switching back to Saved.md keeps Temp.md in its tab; closing the tab
+	// retires it and drops the temporary registration.
 	a.open("Saved.md")
 	settle(tt)
+	if _, exists := sp.ExternalFiles["Temp.md"]; !exists {
+		t.Fatalf("a temporary file with a tab should stay registered: %+v", sp.ExternalFiles)
+	}
+	a.closeTab(place{space: sp.ID, rel: "Temp.md"})
+	settle(tt)
 	if _, exists := sp.ExternalFiles["Temp.md"]; exists {
-		t.Fatalf("temporary file remained after switching away: %+v", sp.ExternalFiles)
+		t.Fatalf("temporary file remained after its tab closed: %+v", sp.ExternalFiles)
 	}
 }
 
@@ -278,7 +284,9 @@ func TestExternalSiblingFolderSupportedDocsTempBrowseAndSwitch(t *testing.T) {
 		t.Fatalf("root folder changed on subfolder click: %+v", a.externalFolder)
 	}
 	sp := a.state.Get(space.ExternalID)
-	if len(sp.ExternalFiles) != 1 || sp.ExternalFiles["Guide.md"] == "" {
+	// The entry document is still open in a tab, so exactly it and the
+	// clicked sibling are registered; browsing adds no other sibling.
+	if len(sp.ExternalFiles) != 2 || sp.ExternalFiles["Guide.md"] == "" || sp.ExternalFiles["README.md"] == "" {
 		t.Fatalf("browsing sibling tree cluttered ExternalFiles: %+v", sp.ExternalFiles)
 	}
 	// Unopened sibling files must not enter search index.

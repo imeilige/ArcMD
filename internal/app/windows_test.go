@@ -202,6 +202,7 @@ func TestDetachedWindowFileDrop(t *testing.T) {
 			if choice != "already open" {
 				file = externalFile(t, "Solo.md", "external file\n")
 			}
+			residentBefore := len(a.residentDocuments())
 			r, ok := wt.Find("文档")
 			if !ok || !wt.DropFiles(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, file) {
 				t.Fatal("could not drop a file in the second window")
@@ -232,7 +233,7 @@ func TestDetachedWindowFileDrop(t *testing.T) {
 				t.Fatal("a save conflict must stay in the receiving window")
 			}
 			if choice == "already open" || choice == "取消" || choice == "conflict" {
-				if w.doc != old || !old.dirty() || len(a.residentDocuments()) != 2 {
+				if w.doc != old || !old.dirty() || len(a.residentDocuments()) != residentBefore {
 					t.Fatal("a focus-only or cancelled drop replaced a document")
 				}
 				return

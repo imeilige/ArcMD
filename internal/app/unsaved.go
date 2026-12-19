@@ -129,6 +129,9 @@ func (a *App) leavingCurrentDoc() []*document {
 	if inPins(d.space, d.rel) {
 		return nil
 	}
+	if a.inTab(d.space, d.rel) {
+		return nil
+	}
 	if a.split != nil && !a.paneNavigation {
 		return nil
 	}

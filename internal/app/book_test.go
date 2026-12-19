@@ -747,12 +747,12 @@ func TestBookCornerVerticalAlignment(t *testing.T) {
 	if !ok {
 		t.Fatal("missing EPUB find island button")
 	}
-	addrBox, ok := tt.AccessNamed("文档路径")
+	addrBox, ok := toolbarPathBounds(tt)
 	if !ok {
 		t.Fatal("missing address bar")
 	}
-	if outlineBtn.Bounds.Y <= addrBox.Bounds.Y+addrBox.Bounds.H {
-		t.Fatalf("EPUB outline button (%+v) should live in floating island below toolbar (%+v)", outlineBtn.Bounds, addrBox.Bounds)
+	if outlineBtn.Bounds.Y <= addrBox.Y+addrBox.H {
+		t.Fatalf("EPUB outline button (%+v) should live in floating island below toolbar (%+v)", outlineBtn.Bounds, addrBox)
 	}
 
 	badgeMid := badgeRect.Y + badgeRect.H/2

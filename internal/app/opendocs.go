@@ -185,6 +185,10 @@ func (a *App) closeOpen(sp *space.Space, rel string) {
 		delete(a.openDocs, p)
 		a.collapseClosedDatabase(sp, rel)
 		a.bounce = bounce{p, a.now}
+		if s := a.sessions[sp.ID]; s != nil {
+			s.removeTab(p)
+			a.captureTabs()
+		}
 		a.retireClosedDocuments(closed)
 		return
 	}
@@ -196,6 +200,13 @@ func (a *App) closeOpen(sp *space.Space, rel string) {
 	delete(a.openDocs, p)
 	a.collapseClosedDatabase(sp, rel)
 	a.bounce = bounce{p, a.now}
+	removed := false
+	if s := a.sessions[sp.ID]; s != nil {
+		_, removed = s.removeTab(p)
+	}
+	if removed {
+		a.captureTabs()
+	}
 	a.showAfter(sp, rel)
 	a.retireClosedDocuments(closed)
 }

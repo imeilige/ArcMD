@@ -702,7 +702,7 @@ func TestSnapshotFileDrop(t *testing.T) {
 	}
 }
 
-func TestCancelDropDoesNotImport(t *testing.T) {
+func TestDropKeepsUnsavedDraftInTab(t *testing.T) {
 	for _, kind := range []string{"folder", "external", "sidebar"} {
 		t.Run(kind, func(t *testing.T) {
 			a, tt := dropApp(t)
@@ -741,92 +741,66 @@ func TestCancelDropDoesNotImport(t *testing.T) {
 				t.Fatal("drop not accepted")
 			}
 			tt.Frame()
-			check := func() {
-				t.Helper()
-				if a.doc != doc || !doc.dirty() || len(sp.ExternalFiles) != registered {
-					t.Fatal("drop changed the document or external collection without confirmation")
+			// The draft stays in its tab, so the drop needs no save decision.
+			if a.unsaved.open {
+				t.Fatal("a tab keeps the draft, so a drop needs no save decision")
+			}
+			if a.residentDocument(doc.space.ID, doc.rel) != doc || !doc.dirty() {
+				t.Fatal("the drop lost the unsaved draft")
+			}
+			switch kind {
+			case "external":
+				if a.doc == doc || !a.doc.space.IsExternal() || a.doc.rel != "Other.md" {
+					t.Fatalf("the dropped file did not open: %v", a.doc)
 				}
-				if copied != "" {
-					if _, err := os.Stat(copied); !os.IsNotExist(err) {
-						t.Fatalf("unexpected import at %s: %v", copied, err)
-					}
+				if len(sp.ExternalFiles) != registered+1 {
+					t.Fatalf("the dropped external file was not registered: %+v", sp.ExternalFiles)
+				}
+			default:
+				if _, err := os.Stat(copied); err != nil {
+					t.Fatalf("the drop did not import %s: %v", copied, err)
 				}
 			}
-			check()
-			if !a.unsaved.open {
-				t.Fatal("missing save decision")
-			}
-			if err := tt.Click("取消"); err != nil {
-				t.Fatal(err)
-			}
-			settle(tt)
-			check()
 		})
 	}
 }
 
-func TestMixedWindowDropWaitsForSaveDecision(t *testing.T) {
-	for _, choice := range []string{"保存", "不保存"} {
-		t.Run(choice, func(t *testing.T) {
-			a, tt := dropApp(t)
-			doc, sp := a.doc, a.state.ActiveSpace()
-			prev, err := os.ReadFile(doc.fullPath())
-			if err != nil {
-				t.Fatal(err)
-			}
-			a.prefs.NoAutosave = true
-			doc.ed.ReplaceText(nil, "pending edit")
-			tt.Frame()
-			dir := t.TempDir()
-			first := writeExternalFile(t, dir, "First.md", []byte("first"))
-			second := writeExternalFile(t, dir, "Second.md", []byte("second"))
-			pdf := writeExternalFile(t, dir, "Paper.pdf", buildRichSamplePDF(t))
-			drop := func() {
-				t.Helper()
-				if !tt.DropFiles(ui.Point{X: 300, Y: 18}, first, pdf, second) {
-					t.Fatal("window did not receive drop")
-				}
-				tt.Frame()
-				if !a.unsaved.open || a.doc != doc || !doc.dirty() {
-					t.Fatal("drop bypassed the save decision")
-				}
-				if ext := a.state.Get(space.ExternalID); ext != nil && len(ext.ExternalFiles) > 0 {
-					t.Fatal("external files registered before the decision")
-				}
-				if _, err := os.Stat(filepath.Join(sp.Root, "Paper.pdf")); !os.IsNotExist(err) {
-					t.Fatal("imported a file before the decision")
-				}
-				if got, err := os.ReadFile(doc.fullPath()); err != nil || string(got) != string(prev) {
-					t.Fatal("drop wrote the pending edit before the decision")
-				}
-			}
-			drop()
-			if err := tt.Click("取消"); err != nil {
-				t.Fatal(err)
-			}
-			settle(tt)
-			drop()
-			if err := tt.Click(choice); err != nil {
-				t.Fatal(err)
-			}
-			settle(tt)
-			ext := a.state.Get(space.ExternalID)
-			if ext == nil || len(ext.ExternalFiles) != 2 || a.doc.space != ext || a.doc.rel != "First.md" {
-				t.Fatal("the batch did not open the first document and register both Markdown files")
-			}
-			if _, err := os.Stat(filepath.Join(sp.Root, "Paper.pdf")); err != nil {
-				t.Fatal(err)
-			}
-			got, err := os.ReadFile(doc.fullPath())
-			if err != nil || strings.Contains(string(got), "pending edit") != (choice == "保存") {
-				t.Fatal("disk content does not match the user's decision")
-			}
-			for _, visit := range a.history {
-				if visit.rel == "Paper.pdf" || visit.rel == "Second.md" {
-					t.Fatal("batch navigated through intermediate documents")
-				}
-			}
-		})
+func TestMixedDropKeepsUnsavedDraftInTab(t *testing.T) {
+	a, tt := dropApp(t)
+	doc, sp := a.doc, a.state.ActiveSpace()
+	a.prefs.NoAutosave = true
+	doc.ed.ReplaceText(nil, "pending edit")
+	tt.Frame()
+	dir := t.TempDir()
+	first := writeExternalFile(t, dir, "First.md", []byte("first"))
+	second := writeExternalFile(t, dir, "Second.md", []byte("second"))
+	pdf := writeExternalFile(t, dir, "Paper.pdf", buildRichSamplePDF(t))
+	if !tt.DropFiles(ui.Point{X: 300, Y: 18}, first, pdf, second) {
+		t.Fatal("window did not receive drop")
+	}
+	tt.Frame()
+	// The tab keeps the draft, so the drop never asks to save it.
+	if a.unsaved.open {
+		t.Fatal("a tab keeps the draft, so a drop needs no save decision")
+	}
+	if a.residentDocument(doc.space.ID, doc.rel) != doc || !doc.dirty() {
+		t.Fatal("the draft left its tab")
+	}
+	ext := a.state.Get(space.ExternalID)
+	if ext == nil || len(ext.ExternalFiles) != 2 || a.doc.space != ext || a.doc.rel != "First.md" {
+		t.Fatal("the batch did not open the first document and register both Markdown files")
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "Paper.pdf")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(doc.fullPath())
+	if err != nil || strings.Contains(string(got), "pending edit") {
+		t.Fatal("the drop wrote the pending edit to disk")
+	}
+	for _, visit := range a.history {
+		if visit.rel == "Paper.pdf" || visit.rel == "Second.md" {
+			t.Fatal("batch navigated through intermediate documents")
+		}
 	}
 }
 

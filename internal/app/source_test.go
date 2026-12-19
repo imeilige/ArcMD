@@ -237,11 +237,20 @@ func TestSourceModeUnsavedPromptAndDiskConflict(t *testing.T) {
 	a.doc.preview = "# Edited In Source\n"
 	tt.Frame()
 
-	// Navigating away with autosave off prompts to save.
+	// Navigating away keeps the unsaved source in its resident tab, so
+	// switching documents does not prompt.
 	a.open("Journal/Ideas.md")
 	tt.Frame()
+	if a.unsaved.open || a.doc.rel != "Journal/Ideas.md" {
+		t.Fatal("opening another tab prompted or failed to navigate")
+	}
+	if !a.activateTab(place{space: a.state.ActiveSpace().ID, rel: "Manual.md"}) || a.doc.preview != "# Edited In Source\n" || !a.doc.dirty() {
+		t.Fatal("returning to the source tab did not preserve its unsaved edit")
+	}
+	a.closeTab(place{space: a.state.ActiveSpace().ID, rel: "Manual.md"})
+	tt.Frame()
 	if !a.unsaved.open {
-		t.Fatal("expected unsaved prompt when leaving source-edited document with autosave off")
+		t.Fatal("expected unsaved prompt when closing the source-edited tab")
 	}
 	if err := tt.Click("保存"); err != nil {
 		t.Fatal(err)
@@ -256,7 +265,9 @@ func TestSourceModeUnsavedPromptAndDiskConflict(t *testing.T) {
 
 	// Re-open Manual.md in source mode, edit, then simulate external disk change.
 	a.open("Manual.md")
-	a.toggleSource()
+	if !a.doc.source {
+		a.toggleSource()
+	}
 	tt.Frame()
 	a.doc.preview = "# Local Source Edit\n"
 	tt.Frame()

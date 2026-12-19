@@ -44,6 +44,9 @@ func TestTypedImageAutosaveAndReopen(t *testing.T) {
 	tt.Type(")")
 	checkSaved("![示意图](badge.svg)")
 	a.open("Other.md")
+	// Tabs keep a document's editor alive, so close it before checking the
+	// on-disk Markdown is parsed into an image block on reopening.
+	a.closeTab(place{space: a.state.ActiveSpace().ID, rel: "Image.md"})
 	a.open("Image.md")
 	b := a.doc.ed.Doc.Blocks[0]
 	if b.Kind != "image" || b.Text() != "示意图" || a.imageResourceFor(a.doc, b.URL).SVG == nil {

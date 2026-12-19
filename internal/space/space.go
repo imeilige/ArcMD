@@ -27,9 +27,10 @@ type SplitPane struct {
 }
 
 type Space struct {
-	Split *Split `json:"split,omitempty"`
-	ID    string `json:"id"`
-	Name  string `json:"name"`
+	Tabs  *TabState `json:"tabs,omitempty"`
+	Split *Split    `json:"split,omitempty"`
+	ID    string    `json:"id"`
+	Name  string    `json:"name"`
 	// Icon is a short glyph shown in the space switcher, usually an emoji;
 	// empty with a Symbol, or for a space without an icon.
 	Icon string `json:"icon"`
@@ -97,6 +98,16 @@ type Space struct {
 	// instead of <Root>/.arcmd/history, leaving shared folders and Git
 	// repositories untouched (version 13).
 	ExternalHistory bool `json:"externalHistory,omitempty"`
+}
+
+type DocumentTab struct {
+	Space string `json:"space"`
+	Path  string `json:"path"`
+	Fixed bool   `json:"fixed,omitempty"`
+}
+type TabState struct {
+	Open   []DocumentTab `json:"open,omitempty"`
+	Active int           `json:"active"`
 }
 
 // Sorts are the ways a folder may sort, beside its own order ("").

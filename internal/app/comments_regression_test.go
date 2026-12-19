@@ -144,11 +144,10 @@ func TestInlineCommentSaveFailure(t *testing.T) {
 			}
 			writes := d.savedWrites
 			a.prefs.NoAutosave = true
-			a.open("Other.md")
-			if !a.unsaved.open || a.doc != d {
-				t.Fatal("missing save prompt")
+			// The tab keeps the unsaved comment, so no save decision is needed.
+			if a.unsaved.open || !a.inTab(d.space, d.rel) {
+				t.Fatal("the pending comment lost its tab")
 			}
-			a.unsaved = unsavedPrompt{}
 			if err := os.Remove(blocked); err != nil {
 				t.Fatal(err)
 			}
@@ -159,6 +158,7 @@ func TestInlineCommentSaveFailure(t *testing.T) {
 				t.Fatal("retry should only write comments")
 			}
 			a.open("Other.md")
+			a.closeTab(place{space: d.space.ID, rel: d.rel})
 			a.open("Note.md")
 			if len(a.doc.comments.Threads) != 1 || a.doc.comments.Threads[0].Replies[0].Body != "review note" {
 				t.Fatal("reopening lost the comment")

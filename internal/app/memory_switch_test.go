@@ -145,6 +145,7 @@ func TestSwitchMarkdownFilesReclaimsClosedDocumentsAndBitmaps(t *testing.T) {
 	tt.Frame()
 	drain()
 	tt.Frame()
+	a.closeTab(place{space: a.state.ActiveSpace().ID, rel: "Welcome.md"})
 	runGC()
 
 	var mBefore runtime.MemStats
@@ -156,7 +157,9 @@ func TestSwitchMarkdownFilesReclaimsClosedDocumentsAndBitmaps(t *testing.T) {
 
 	const switches = 28
 	for step := range switches {
+		previous := a.doc
 		a.open(fmt.Sprintf("Doc%d.md", (step+1)%4))
+		a.closeTab(place{space: previous.space.ID, rel: previous.rel})
 		tt.Frame()
 		drain()
 		tt.Advance(24 * time.Millisecond)
@@ -238,7 +241,12 @@ func TestSwitchDocumentsWithOutlinesReleasesClosedEditors(t *testing.T) {
 	var docs []weak.Pointer[document]
 	var editors []weak.Pointer[editor.Editor]
 	for i := range count {
+		previous := a.doc
 		a.open(fmt.Sprintf("Note%02d.md", i))
+		if previous != nil {
+			a.closeTab(place{space: previous.space.ID, rel: previous.rel})
+		}
+		a.closeTab(place{space: a.state.ActiveSpace().ID, rel: "Welcome.md"})
 		tt.Frame()
 		tt.Advance(100 * time.Millisecond)
 		if !tt.HasText(fmt.Sprintf("Section %d", i)) {
@@ -280,7 +288,9 @@ func TestRapidSwitchCancelsPendingImageDecodesForClosedDocuments(t *testing.T) {
 
 	var closedRefs []*document
 	for i := range 8 {
+		previous := a.doc
 		a.open(fmt.Sprintf("Fast%d.md", i))
+		a.closeTab(place{space: previous.space.ID, rel: previous.rel})
 		tt.Frame()
 		if i < 7 {
 			closedRefs = append(closedRefs, a.doc)
@@ -415,7 +425,8 @@ func TestSpaceSwitchClearsActiveSessionDocAndReclaimsOldNotes(t *testing.T) {
 		t.Fatalf("expected active space session.doc to be nil after returning, got %q", s.doc.rel)
 	}
 
-	// Switching to Beta.md in Personal must now allow Alpha.md's document to be GC'd.
+	// Closing Alpha's tab and switching to Beta.md must allow its document to be GC'd.
+	a.closeTab(place{space: personal.ID, rel: "Alpha.md"})
 	a.open("Beta.md")
 	for range 8 {
 		tt.Advance(50 * time.Millisecond)

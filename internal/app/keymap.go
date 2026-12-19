@@ -42,6 +42,7 @@ func zoomInDefaults() []editor.Combo {
 // bindings are the commands that can be rebound, in the order the
 // settings list them.
 var bindings = []binding{
+	{id: "close-tab", label: "关闭标签", defaults: []editor.Combo{combo(ui.Cmd, ui.KeyW)}},
 	{id: "palette", label: "命令栏", defaults: []editor.Combo{combo(ui.Cmd, ui.KeyK), combo(ui.Cmd, ui.KeyL), combo(ui.Cmd, ui.KeyP)}},
 	{id: "new-doc", label: "新建文档", defaults: []editor.Combo{combo(ui.Cmd, ui.KeyN)}},
 	{id: "new-board", label: "新建白板", defaults: []editor.Combo{combo(ui.Cmd|ui.Alt, ui.KeyB)}},

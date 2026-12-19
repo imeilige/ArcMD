@@ -92,6 +92,10 @@ type place struct{ space, rel string }
 // spaceSession keeps each space's last editor and sidebar scroll position
 // while the window is open. The Markdown file remains authoritative.
 type spaceSession struct {
+	tabsKnown   bool
+	tabs        []tabEntry
+	activeTab   *place
+	tabMRU      []place
 	morphDrafts [homeActCount]homeMorphDraft
 	// doc is the document the space showed when it was left: its own, or
 	// a favorite of another space, which it shows again on coming back.
@@ -573,13 +577,11 @@ func New(cfg Config) (*App, error) {
 			}
 			if hasSavedSplit && sp.Split.Shown {
 				a.restoreSplits()
-				if a.split == nil && sp.LastOpen != "" {
-					a.open(sp.LastOpen)
+				if a.split == nil {
+					a.openStartupTab(sp)
 				}
 			} else {
-				if sp.LastOpen != "" {
-					a.open(sp.LastOpen)
-				}
+				a.openStartupTab(sp)
 				a.restoreSplits()
 			}
 		} else {
@@ -936,9 +938,8 @@ func (a *App) hideMain(w mainWindow) bool {
 		}
 	}
 	a.finishSpaceEdit()
-	if a.captureSplits() {
-		a.saveState()
-	}
+	a.captureTabs()
+	a.saveState()
 	a.flushReadingPositions()
 	if w != nil {
 		if w.IsFullScreen() {
@@ -1114,6 +1115,7 @@ func (a *App) sidebarChanged() { a.sidebarRevision++; a.modelChanged() }
 // saveState writes spaces.json, telling the user when it fails.
 func (a *App) saveState() {
 	defer a.sidebarChanged()
+	a.captureTabs()
 	a.captureSplits()
 	if err := a.store.Save(a.state); err != nil {
 		a.notify("保存空间设置失败。%v", err)
@@ -1343,6 +1345,9 @@ func (a *App) session(id string) *spaceSession {
 	if s == nil {
 		s = &spaceSession{}
 		a.sessions[id] = s
+		if sp := a.state.Get(id); sp != nil && sp.Tabs != nil {
+			a.restoreTabState(s, sp)
+		}
 	}
 	return s
 }
@@ -1487,6 +1492,11 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 		return false
 	}
 	restoring := a.doc == nil && sp.LastOpen == rel
+	if !a.confirmNavigation(func() { a.openIn(sp, rel, shown...) }) {
+		return false
+	}
+	// Read after the navigation decision: answering it may flush a resident tab
+	// to disk, and the text read before that save is stale.
 	text, err := readDocSource(sp, rel)
 	if err != nil {
 		if a.noteMissingExternal(sp, rel, err) {
@@ -1501,9 +1511,6 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 		} else {
 			a.notify("打开 %s 失败。%v", vault.Title(rel), err)
 		}
-		return false
-	}
-	if !a.confirmNavigation(func() { a.openIn(sp, rel, shown...) }) {
 		return false
 	}
 	prev := a.doc
@@ -1525,6 +1532,7 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 		}
 	}
 	if resident := a.residentDocument(sp.ID, rel); resident != nil {
+		replaced := false
 		if !resident.hasUnsavedChanges() && resident.diskText != text {
 			replacement := a.openDoc(sp, rel, text, resident.source)
 			if resident.isPDF() && replacement.isPDF() {
@@ -1553,6 +1561,14 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 			}
 			a.replaceReferences(resident, replacement)
 			resident = replacement
+			replaced = true
+		}
+		// A tab keeps the document in memory while another one is shown, but
+		// the hidden page drops its scroll geometry; put the reader back where
+		// they left it, as a reopened document would. A replacement already
+		// carries the live position, which is fresher than the saved one.
+		if !replaced && resident != prev {
+			a.restoreReadingPosition(resident)
 		}
 		a.doc = resident
 	} else if kept := a.keptDoc(sp, rel, text); kept != nil {
@@ -1617,6 +1633,9 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 	if !restoring {
 		a.reveal(rel)
 	}
+	// Register the tab before saving: the store keeps the space's tabs, and a
+	// restart must see the document that is on screen now.
+	a.noteShownTab(sp, rel)
 	if sp.LastOpen != rel {
 		sp.LastOpen = rel
 		a.saveState()

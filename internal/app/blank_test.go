@@ -69,27 +69,18 @@ func TestNewDocumentFromLibraryWaitsForUnsavedDecision(t *testing.T) {
 	settle(tt)
 	tt.Key(ui.Cmd, ui.KeyN)
 	settle(tt)
-	if !a.unsaved.open || !a.library.open {
-		t.Fatal("creating a document should ask before leaving Library")
+	if a.unsaved.open {
+		t.Fatal("a tab keeps the draft, so creating a document needs no save decision")
 	}
-	if err := tt.Click("取消"); err != nil {
-		t.Fatal(err)
+	if a.library.open || a.doc == nil || a.doc.rel != untitled+".md" || !tt.Focused("文档") {
+		t.Fatal("creating should make a single document and focus its editor")
 	}
-	settle(tt)
-	if !a.library.open || a.doc != old || !old.dirty() {
-		t.Fatal("canceling should keep Library and the pending edit")
-	}
-	if _, err := os.Stat(filepath.Join(root(a), untitled+".md")); !os.IsNotExist(err) {
-		t.Fatalf("canceling left a new document on disk: stat error %v", err)
-	}
-	tt.Key(ui.Cmd, ui.KeyN)
-	settle(tt)
-	if err := tt.Click("不保存"); err != nil {
-		t.Fatal(err)
+	if !a.activateTab(place{space: a.state.ActiveSpace().ID, rel: old.rel}) {
+		t.Fatal("the pending document lost its tab")
 	}
 	settle(tt)
-	if a.library.open || a.unsaved.open || a.doc == nil || a.doc.rel != untitled+".md" || !tt.Focused("文档") {
-		t.Fatal("confirming should create a single document and focus its editor")
+	if a.doc != old || !old.dirty() {
+		t.Fatal("the pending edit was lost")
 	}
 }
 
@@ -259,30 +250,25 @@ func TestCreateFileWithAutosaveOff(t *testing.T) {
 			tt.Type(" unsaved text")
 			tc.create(a)
 			settle(tt)
-			if !a.unsaved.open || a.doc != old || !old.dirty() {
-				t.Fatal("creation bypassed the unsaved prompt")
+			// A tab keeps the draft, so creating a file needs no save decision.
+			if a.unsaved.open {
+				t.Fatal("creation asked to save a draft that its tab keeps")
 			}
-			if _, err := os.Stat(target); !os.IsNotExist(err) {
-				t.Fatalf("created file before receiving a decision: %v", err)
+			if _, err := os.Stat(target); err != nil {
+				t.Fatalf("file was not created: %v", err)
 			}
-			if err := tt.Click("取消"); err != nil {
-				t.Fatal(err)
-			}
-			settle(tt)
-			if a.doc != old || !old.dirty() {
-				t.Fatal("canceling lost pending edits")
-			}
-			tc.create(a)
-			settle(tt)
-			if err := tt.Click("不保存"); err != nil {
-				t.Fatal(err)
-			}
-			settle(tt)
-			if a.doc == nil || a.doc.rel != tc.target || a.unsaved.open {
-				t.Fatalf("expected newly created %s to be open", tc.target)
+			if a.doc == nil || a.doc.rel != tc.target {
+				t.Fatalf("expected newly created %s to be open, got %v", tc.target, a.doc)
 			}
 			if data, err := vault.Read(root(a), old.rel); err != nil || data != original {
 				t.Fatalf("original file changed: %q, %v", data, err)
+			}
+			if !a.activateTab(place{space: a.state.ActiveSpace().ID, rel: old.rel}) {
+				t.Fatal("the original document lost its tab")
+			}
+			settle(tt)
+			if a.doc != old || !old.dirty() {
+				t.Fatal("the unsaved draft was lost")
 			}
 		})
 	}

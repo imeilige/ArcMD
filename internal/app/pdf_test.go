@@ -439,12 +439,12 @@ func TestPDFCornerVerticalAlignment(t *testing.T) {
 	if !ok {
 		t.Fatal("missing PDF find island button")
 	}
-	addrBox, ok := tt.AccessNamed("文档路径")
+	addrBox, ok := toolbarPathBounds(tt)
 	if !ok {
 		t.Fatal("missing address bar")
 	}
-	if outlineBtn.Bounds.Y <= addrBox.Bounds.Y+addrBox.Bounds.H {
-		t.Fatalf("PDF outline button (%+v) should live in floating island below toolbar (%+v)", outlineBtn.Bounds, addrBox.Bounds)
+	if outlineBtn.Bounds.Y <= addrBox.Y+addrBox.H {
+		t.Fatalf("PDF outline button (%+v) should live in floating island below toolbar (%+v)", outlineBtn.Bounds, addrBox)
 	}
 
 	badgeMid := badgeRect.Y + badgeRect.H/2

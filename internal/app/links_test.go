@@ -270,9 +270,9 @@ func TestFollowLinkJumpsToHeadingOfAnotherDocument(t *testing.T) {
 	}
 }
 
-// With autosave off, the heading is reached once the user has said what to
-// do with the document open now.
-func TestFollowLinkWaitsForUnsavedPrompt(t *testing.T) {
+// With autosave off, following a link keeps the draft in its tab and opens
+// the destination at the heading.
+func TestFollowLinkKeepsUnsavedDraftInTab(t *testing.T) {
 	a, tt := newTestApp(t)
 	writePage(t, a, "Guide.md", "# Guide\n\n[Other](Other.md#用法)\n")
 	writePage(t, a, "Other.md", "# Other\n\n"+fillerParagraphs(40)+"## 用法\n\nUsage body.\n\n"+fillerParagraphs(40))
@@ -287,51 +287,24 @@ func TestFollowLinkWaitsForUnsavedPrompt(t *testing.T) {
 			t.Fatal("the document did not stay unsaved")
 		}
 	}
-	prompted := func() {
-		t.Helper()
-		tt.Frame()
-		if !a.unsaved.open || a.doc.rel != "Guide.md" {
-			t.Fatalf("no prompt before leaving the unsaved document: open=%v doc=%q", a.unsaved.open, a.doc.rel)
-		}
-	}
 
 	draft()
 	a.followLink("Other.md#用法")
-	prompted()
-	if err := tt.Click("取消"); err != nil {
-		t.Fatal(err)
-	}
-	settle(tt)
-	if a.unsaved.open || a.doc.rel != "Guide.md" {
-		t.Fatalf("cancel left the prompt %v on %q", a.unsaved.open, a.doc.rel)
-	}
-
-	// A link given up on waits for nothing: opening the document another
-	// way starts at its top.
-	a.open("Other.md")
-	prompted()
-	if err := tt.Click("不保存"); err != nil {
-		t.Fatal(err)
-	}
-	settle(tt)
-	if a.doc.rel != "Other.md" || a.doc.ed.Scroll.Y() != 0 {
-		t.Fatalf("after giving up the link, %q shows at %.0f", a.doc.rel, a.doc.ed.Scroll.Y())
-	}
-
-	a.open("Guide.md")
-	settle(tt)
-	draft()
-	a.followLink("Other.md#用法")
-	prompted()
-	if err := tt.Click("保存"); err != nil {
-		t.Fatal(err)
-	}
 	settle(tt)
 	if a.unsaved.open || a.doc.rel != "Other.md" {
-		t.Fatalf("saving did not go on to %q", a.doc.rel)
+		t.Fatalf("following the link prompted or did not open %q: open=%v doc=%q", "Other.md", a.unsaved.open, a.doc.rel)
 	}
 	if !atTopOfPage(t, a.doc, headingBlock(t, a.doc, "用法").ID) {
-		t.Fatalf("after saving, the heading shows at %.0f", pageY(t, a.doc, headingBlock(t, a.doc, "用法").ID))
+		t.Fatalf("the linked heading shows at %.0f", pageY(t, a.doc, headingBlock(t, a.doc, "用法").ID))
+	}
+
+	// The tab holds the unsaved draft while the link opens another document.
+	if !a.activateTab(place{space: a.state.ActiveSpace().ID, rel: "Guide.md"}) {
+		t.Fatal("could not return to the Guide.md tab")
+	}
+	tt.Frame()
+	if a.doc.rel != "Guide.md" || !a.doc.dirty() {
+		t.Fatalf("returning to the tab lost the draft: doc=%q dirty=%v", a.doc.rel, a.doc.dirty())
 	}
 }
 

@@ -15,6 +15,18 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// toolbarPathBounds finds the document pill that anchors the toolbar's
+// height. Once a space holds two documents the tab strip takes its place.
+func toolbarPathBounds(tt *ui.Tester) (ui.Rect, bool) {
+	if el, ok := tt.AccessNamed("文档路径"); ok {
+		return el.Bounds, true
+	}
+	if el, ok := tt.AccessByRole(ui.RoleTabList, "文档标签"); ok {
+		return el.Bounds, true
+	}
+	return ui.Rect{}, false
+}
+
 // newTestApp makes an app whose files live in a temporary folder.
 func newTestApp(t testing.TB) (*App, *ui.Tester) {
 	t.Helper()
