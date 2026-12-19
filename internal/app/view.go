@@ -812,7 +812,7 @@ func (a *App) tabStrip(t *ui.Theme) bool {
 	visible := false
 	ui.Show(func() bool { a.watchModel(); visible = a.tabsVisible(); return visible }, func() {
 		var items []ui.Element
-		strip := ui.Row().Key("document-tabs").Role(ui.RoleTabList).Label(i18n.T("文档标签")).Style(style.Height(30), style.MinWidth(0), style.Overflow(style.Clip), style.Gap(1), style.Align(style.Center))
+		strip := ui.Row().Key("document-tabs").Role(ui.RoleTabList).Label(i18n.T("文档标签")).Style(style.Height(30), style.Grow(1), style.Basis(0), style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.Overflow(style.Clip), style.Gap(1), style.Align(style.Center))
 		// A tab dragged along the strip takes the slot under the pointer.
 		// OnDragMove reports the pointer in window coordinates, as the tab
 		// boxes are, so no travel has to be accumulated.
