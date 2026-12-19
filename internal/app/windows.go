@@ -175,6 +175,14 @@ func (a *App) makeWindow(title string, view func(), close func() bool) windowHan
 	return win
 }
 
+// applyWindowMinWidth updates the main window's minimum width after the
+// preference changes.
+func (a *App) applyWindowMinWidth() {
+	if a.win != nil {
+		a.win.SetMinimumSize(int(a.prefs.EffectiveWindowMinWidth()), 420)
+	}
+}
+
 // closeWindow saves the window's document and lets the window go, unless
 // it cannot be saved.
 func (a *App) closeWindow(w *docWindow) bool {

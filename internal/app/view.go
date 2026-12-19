@@ -395,6 +395,7 @@ func (a *App) maintainWindow(c *ui.Context) {
 		a.saveState()
 	}
 	a.maintainDocuments(c)
+	a.replaceHistoryTick(c)
 	a.pluginSyncTick()
 	a.pluginUpdateTick()
 	a.styleConfigTick()

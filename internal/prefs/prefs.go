@@ -48,6 +48,14 @@ const (
 	DefaultAssistantWidth float32 = 380
 )
 
+// Main window minimum width bounds and default in DIPs; 0 in prefs.json means
+// DefaultWindowMinWidth.
+const (
+	MinWindowMinWidth     float32 = 480
+	MaxWindowMinWidth     float32 = 1200
+	DefaultWindowMinWidth float32 = 640
+)
+
 // File sidebar width bounds and default in DIPs; 0 in prefs.json means
 // DefaultSidebarWidth, the Zen-aligned 230.
 const (
@@ -55,6 +63,42 @@ const (
 	MaxSidebarWidth     float32 = 480
 	DefaultSidebarWidth float32 = 230
 )
+
+// HistoryLimit is how many find or replace terms ArcMD remembers.
+const HistoryLimit = 10
+
+// NormalizeHistory trims each term, drops empty and repeated ones, and
+// keeps the most recent HistoryLimit.
+func NormalizeHistory(list []string) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(list), HistoryLimit))
+	for _, term := range list {
+		term = strings.TrimSpace(term)
+		if term == "" {
+			continue
+		}
+		dup := false
+		for _, have := range out {
+			if have == term {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		out = append(out, term)
+		if len(out) == HistoryLimit {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
 
 // AssistantScrollMode controls how the assistant conversation responds to a
 // newly sent question and streamed replies. The zero preference is smart.
@@ -108,6 +152,10 @@ type Prefs struct {
 	// RecentCommands are the command bar's commands used last, latest
 	// first, which it lists first.
 	RecentCommands []string `json:"recentCommands,omitempty"`
+	// FindHistory and ReplaceHistory are the find-and-replace window's
+	// terms, latest first, each kept apart.
+	FindHistory    []string `json:"findHistory,omitempty"`
+	ReplaceHistory []string `json:"replaceHistory,omitempty"`
 	// Language is the interface's language, "zh-Hans", "zh-Hant" or "en"; "" follows
 	// the system.
 	Language string `json:"language,omitempty"`
@@ -133,6 +181,9 @@ type Prefs struct {
 	OutlinePosition string  `json:"outlinePosition,omitempty"`
 	OutlineWidth    float32 `json:"outlineWidth,omitempty"`
 	AssistantWidth  float32 `json:"assistantWidth,omitempty"`
+	// WindowMinWidth is the main window's minimum width in DIPs. 0 keeps
+	// DefaultWindowMinWidth.
+	WindowMinWidth float32 `json:"windowMinWidth,omitempty"`
 	// SidebarWidth is the docked file sidebar's width. 0 keeps the default 230.
 	SidebarWidth float32 `json:"sidebarWidth,omitempty"`
 	// SidebarClosed folds the file sidebar away across launches; false keeps
@@ -612,6 +663,24 @@ func (p *Prefs) EffectiveAssistantWidth() float32 {
 	return NormalizeAssistantWidth(p.AssistantWidth)
 }
 
+// NormalizeWindowMinWidth clamps width to [MinWindowMinWidth, MaxWindowMinWidth]
+// rounded to whole DIPs, returning DefaultWindowMinWidth for invalid values.
+func NormalizeWindowMinWidth(width float32) float32 {
+	if math.IsNaN(float64(width)) || math.IsInf(float64(width), 0) || width <= 0 {
+		return DefaultWindowMinWidth
+	}
+	width = float32(math.Round(float64(width)))
+	return min(MaxWindowMinWidth, max(MinWindowMinWidth, width))
+}
+
+// EffectiveWindowMinWidth returns the main window minimum width in DIPs.
+func (p *Prefs) EffectiveWindowMinWidth() float32 {
+	if p == nil {
+		return DefaultWindowMinWidth
+	}
+	return NormalizeWindowMinWidth(p.WindowMinWidth)
+}
+
 // NormalizeSidebarWidth clamps width to [MinSidebarWidth, MaxSidebarWidth]
 // rounded to whole DIPs, returning DefaultSidebarWidth for invalid or non-positive values.
 func NormalizeSidebarWidth(w float32) float32 {
@@ -729,6 +798,16 @@ func (p *Prefs) normalize() {
 	p.CodeMaxHeight = sanitizeMaxHeight(p.CodeMaxHeight)
 	p.ImageMaxHeight = sanitizeMaxHeight(p.ImageMaxHeight)
 	p.ToolbarItems = NormalizeToolbarItems(p.ToolbarItems)
+	p.FindHistory = NormalizeHistory(p.FindHistory)
+	p.ReplaceHistory = NormalizeHistory(p.ReplaceHistory)
+	if p.WindowMinWidth != 0 {
+		width := NormalizeWindowMinWidth(p.WindowMinWidth)
+		if width == DefaultWindowMinWidth {
+			p.WindowMinWidth = 0
+		} else {
+			p.WindowMinWidth = width
+		}
+	}
 	if d := strings.TrimSpace(p.SpacesDir); d != "" {
 		d = filepath.Clean(d)
 		if filepath.IsAbs(d) {

@@ -1128,7 +1128,11 @@ func (a *App) settingsAppearance(pal settingsLook) {
 					})
 				}
 				step("dec", i18n.T("减小")+label, iconMinus, value <= lo+0.001, -stepSize)
-				ui.Textf("%.2g", value).Style(style.Width(48), style.FontSize(13), style.FontWeight(600), style.TextColor(pal.text), style.TextAlign(style.Center), style.NoWrap(true))
+				shown := fmt.Sprintf("%.2g", value)
+				if key == "window-min-width" {
+					shown = fmt.Sprintf("%.0f", value)
+				}
+				ui.Text(shown).Style(style.Width(48), style.FontSize(13), style.FontWeight(600), style.TextColor(pal.text), style.TextAlign(style.Center), style.NoWrap(true))
 				step("inc", i18n.T("增大")+label, iconPlus, value >= hi-0.001, stepSize)
 			})
 		})
@@ -1137,6 +1141,11 @@ func (a *App) settingsAppearance(pal settingsLook) {
 	stepperRow("font-size", i18n.T("正文字号"), a.prefs.ReadingSize(), 1, 12, 28, func(v float32) { a.prefs.FontSize = v })
 	settingsDivider(pal)
 	stepperRow("line-height", i18n.T("行距"), a.prefs.ReadingLine(), .1, 1.2, 2.2, func(v float32) { a.prefs.LineHeight = v })
+	settingsDivider(pal)
+	stepperRow("window-min-width", i18n.T("主窗口最小宽度"), a.prefs.EffectiveWindowMinWidth(), 40, prefs.MinWindowMinWidth, prefs.MaxWindowMinWidth, func(v float32) {
+		a.prefs.WindowMinWidth = v
+		a.applyWindowMinWidth()
+	})
 
 	settingsSection(pal, i18n.T("助手"), "")
 	stepperRow("assistant-font-size", i18n.T("助手字号"), a.prefs.AssistantReadingSize(), 1, prefs.MinAssistantFontSize, prefs.MaxAssistantFontSize, func(v float32) { a.prefs.AssistantFontSize = v })
@@ -1178,6 +1187,8 @@ func (a *App) settingsAppearance(pal settingsLook) {
 			a.prefs.FontSize, a.prefs.LineHeight, a.prefs.Font, a.prefs.Page, a.prefs.SidebarDensity, a.prefs.PaperPreset = 0, 0, "", "", "", ""
 			a.prefs.UIFontFamily, a.prefs.FontFamily, a.prefs.LatinFontFamily, a.prefs.CodeFontFamily = "", "", "", ""
 			a.prefs.AssistantFontSize = 0
+			a.prefs.WindowMinWidth = 0
+			a.applyWindowMinWidth()
 			a.prefs.PreferPresetPaper = a.hasCustomPaper()
 			a.prefs.OutlineDensity, a.prefs.OutlinePosition, a.prefs.OutlineWidth = "", "", 0
 			a.prefs.SidebarWidth = 0
