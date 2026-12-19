@@ -770,6 +770,7 @@ func (a *App) settingsGeneral(pal settingsLook) {
 	settingsDivider(pal)
 	settingsToggleRow(pal, "decode-pasted-urls", i18n.T("粘贴时解码链接文字"), i18n.T("粘贴单个网址时显示可读的中文等字符，保留原始链接地址。"), &a.prefs.DecodePastedURLs, a.savePrefs)
 	settingsDivider(pal)
+	a.settingsSearchIndex(pal)
 	codeWrap := !a.prefs.CodeNoWrap
 	settingsToggleRow(pal, "code-wrap", i18n.T("代码块自动换行"), i18n.T("关闭后长代码行横向滚动，也可在单个代码块右上角单独切换。"), &codeWrap, func() {
 		a.prefs.CodeNoWrap = !codeWrap

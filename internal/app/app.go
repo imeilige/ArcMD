@@ -285,6 +285,7 @@ type App struct {
 	moreMenuOpen         bool
 	codeMaxHBuf          string
 	imageMaxHBuf         string
+	searchExtBuf         string
 	dailyFormatFocus     bool
 	codeMaxHSynced       float32
 	imageMaxHSynced      float32

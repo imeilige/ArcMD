@@ -817,3 +817,20 @@ func TestAISendShortcutLoadUnknownValue(t *testing.T) {
 		t.Fatalf("unexpected normalization: %+v", p.AI)
 	}
 }
+
+func TestSearchIndexRules(t *testing.T) {
+	s := SearchIndex{
+		NameOnlyFolders:    []string{"attachments"},
+		NameOnlyExtensions: NormalizeNameOnlyExtensions("pdf, *.EPUB  zip"),
+	}
+	if !s.NameOnly("/space/attachments/a.md", "attachments/a.md") || !s.NameOnly("/space/read.PDF", "read.PDF") {
+		t.Fatal("expected folder and extension rules to match")
+	}
+	if s.NameOnly("/space/docs/a.md", "docs/a.md") {
+		t.Fatal("unexpected name-only match")
+	}
+	got := NormalizeNameOnlyExtensions("pdf, .PDF，*.zip")
+	if strings.Join(got, ",") != ".pdf,.zip" {
+		t.Fatalf("normalized extensions = %v", got)
+	}
+}

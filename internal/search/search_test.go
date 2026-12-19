@@ -45,6 +45,28 @@ func TestExplicitFilesDoNotScanTheirParents(t *testing.T) {
 	}
 }
 
+func TestNameOnlySkipsContentAndRuleChangeReindexes(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "docs/readme.md", "body needle")
+	p := &plain{}
+	rules := func(rel string) bool { return strings.HasPrefix(rel, "docs/") }
+	ix := Refresh(nil, []Root{{Space: "s", Path: root, NameOnly: rules}}, p.extract)
+	if ix.Len() != 1 || p.reads != 0 {
+		t.Fatalf("name-only refresh indexed %d entries with %d reads", ix.Len(), p.reads)
+	}
+	if hits := ix.Search("needle", nil, 10); len(hits) != 0 {
+		t.Fatalf("name-only content was searchable: %+v", hits)
+	}
+	p.reads = 0
+	ix = Refresh(ix, []Root{{Space: "s", Path: root}}, p.extract)
+	if p.reads != 1 {
+		t.Fatalf("rule change did not reindex content, reads=%d", p.reads)
+	}
+	if hits := ix.Search("needle", nil, 10); len(hits) != 1 {
+		t.Fatalf("content was not searchable after rule removal: %+v", hits)
+	}
+}
+
 func write(t *testing.T, root, rel, text string) {
 	t.Helper()
 	p := filepath.Join(root, filepath.FromSlash(rel))

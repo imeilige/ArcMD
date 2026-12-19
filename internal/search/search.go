@@ -24,6 +24,9 @@ type Root struct {
 	Path  string // its folder
 	// Files, when non-nil, limits indexing to an explicit collection.
 	Files vault.Files
+	// NameOnly reports documents whose path alone is indexed. Their contents
+	// are not read into the full-text index.
+	NameOnly func(rel string) bool
 }
 
 // Extract turns a document file's content into the plain text searched,
@@ -61,7 +64,8 @@ type entry struct {
 	tags       []string // deduplicated #tag names (first-seen casing) for RAM tag aggregation
 	codeSpans  [][2]int // non-prose byte intervals excluded from tag/link matching
 	diskBacked bool     // when true, text lives at (textOff, textLen) in Index.cachePath
-	metaReady  bool     // when true, links and tags were pre-extracted from text
+	nameOnly   bool
+	metaReady  bool // when true, links and tags were pre-extracted from text
 	textOff    int64
 	textLen    uint32
 	size       int64
@@ -142,6 +146,7 @@ type rootDoc struct {
 	fullFile string
 	size     int64
 	mod      time.Time
+	nameOnly bool
 }
 
 // entryMetadata owns its small strings: an icon sliced from Markdown
@@ -152,6 +157,7 @@ func (d rootDoc) entryMetadata(ex Extracted) *entry {
 	return &entry{
 		file:      d.fullFile,
 		icon:      strings.Clone(ex.Icon),
+		nameOnly:  d.nameOnly,
 		links:     links,
 		tags:      tags,
 		codeSpans: spans,
@@ -185,20 +191,23 @@ func collectRootDocs(roots []Root) []rootDoc {
 		}
 		for _, d := range docs {
 			root, rel := r.Path, d.Path
+			fullFile := filepath.Join(root, filepath.FromSlash(rel))
 			if r.Files != nil {
 				full, err := r.Files.Resolve(rel)
 				if err != nil {
 					continue
 				}
 				root, rel = filepath.Dir(full), filepath.Base(full)
+				fullFile = full
 			}
 			out = append(out, rootDoc{
 				k:        key{r.Space, d.Path},
 				root:     root,
 				rel:      rel,
-				fullFile: filepath.Join(root, filepath.FromSlash(rel)),
+				fullFile: fullFile,
 				size:     d.Size,
 				mod:      d.Modified,
+				nameOnly: r.NameOnly != nil && r.NameOnly(d.Path),
 			})
 		}
 	}
@@ -246,7 +255,7 @@ func docsMatchPrev(prev *Index, docs []rootDoc) bool {
 			return false
 		}
 		e, ok := prev.entries[d.k]
-		if !ok || e == nil || e.file != d.fullFile || e.size != d.size || !e.mod.Equal(d.mod) {
+		if !ok || e == nil || e.file != d.fullFile || e.size != d.size || !e.mod.Equal(d.mod) || e.nameOnly != d.nameOnly {
 			return false
 		}
 	}
@@ -295,7 +304,7 @@ func RefreshChangedWithFile(prev *Index, roots []Root, extract Extract, extractF
 	changed := false
 	for _, d := range docs {
 		if prev != nil {
-			if e, ok := prev.entries[d.k]; ok && e != nil && e.file == d.fullFile && e.size == d.size && e.mod.Equal(d.mod) && (!e.diskBacked || prevReader != nil) {
+			if e, ok := prev.entries[d.k]; ok && e != nil && e.file == d.fullFile && e.size == d.size && e.mod.Equal(d.mod) && e.nameOnly == d.nameOnly && (!e.diskBacked || prevReader != nil) {
 				next.entries[d.k] = e
 				next.order = append(next.order, d.k)
 				if e.diskBacked {
@@ -306,7 +315,10 @@ func RefreshChangedWithFile(prev *Index, roots []Root, extract Extract, extractF
 				continue
 			}
 		}
-		ex, ok := extractDoc(d, extract, extractFile)
+		ex, ok := Extracted{}, true
+		if !d.nameOnly {
+			ex, ok = extractDoc(d, extract, extractFile)
+		}
 		if !ok {
 			continue
 		}
@@ -381,7 +393,7 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 
 	for _, d := range docs {
 		if prev != nil {
-			if old, ok := prev.entries[d.k]; ok && old != nil && old.file == d.fullFile && old.size == d.size && old.mod.Equal(d.mod) && (!old.diskBacked || prevReader != nil) {
+			if old, ok := prev.entries[d.k]; ok && old != nil && old.file == d.fullFile && old.size == d.size && old.mod.Equal(d.mod) && old.nameOnly == d.nameOnly && (!old.diskBacked || prevReader != nil) {
 				links, tags, codeSpans := old.links, old.tags, old.codeSpans
 				if !old.metaReady && !old.diskBacked {
 					links, tags = extractEntryMeta(old.text, codeSpans)
@@ -395,6 +407,7 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 				e := &entry{
 					file:      old.file,
 					icon:      old.icon,
+					nameOnly:  old.nameOnly,
 					links:     links,
 					tags:      tags,
 					codeSpans: codeSpans,
@@ -429,7 +442,10 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 			}
 		}
 
-		ex, ok := extractDoc(d, extract, extractFile)
+		ex, ok := Extracted{}, true
+		if !d.nameOnly {
+			ex, ok = extractDoc(d, extract, extractFile)
+		}
 		if !ok {
 			continue
 		}

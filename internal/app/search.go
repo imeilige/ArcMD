@@ -604,6 +604,15 @@ func (a *App) refreshSearch() {
 	roots := make([]search.Root, 0, len(a.state.Spaces))
 	for _, sp := range a.state.Spaces {
 		r := search.Root{Space: sp.ID, Path: sp.Root}
+		if a.prefs != nil && !a.prefs.SearchIndex.Empty() {
+			root := sp.Root
+			rules := a.prefs.SearchIndex
+			rules.NameOnlyFolders = append([]string(nil), rules.NameOnlyFolders...)
+			rules.NameOnlyExtensions = append([]string(nil), rules.NameOnlyExtensions...)
+			r.NameOnly = func(rel string) bool {
+				return rules.NameOnly(filepath.Join(root, filepath.FromSlash(rel)), rel)
+			}
+		}
 		if sp.IsExternal() {
 			r.Files = vault.Files(maps.Clone(sp.ExternalFiles))
 			if r.Files == nil {
