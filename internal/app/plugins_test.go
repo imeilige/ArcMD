@@ -29,7 +29,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/uitest"
-	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -2098,7 +2097,7 @@ func TestPluginUpdateAllReviewsEachPackage(t *testing.T) {
 	}
 }
 
-func TestPluginUpdateHonorsChangesDuringDownload(t *testing.T) {
+func TestPluginUpdateDefersWhileRunning(t *testing.T) {
 	a, tt := libraryApp(t)
 	v2 := strings.Replace(testCloudSyncManifestJSON, `"0.1.0"`, `"0.2.3"`, 1)
 	srv := newMockPluginRegistry(t, "", v2)
@@ -2118,85 +2117,10 @@ func TestPluginUpdateHonorsChangesDuringDownload(t *testing.T) {
 	a.pluginsUI.sync = false
 	done := make(chan func(), 1)
 	a.runAsync = func(f func()) { done <- f }
-	a.prefs.AutoUpdatePlugins = true
-	a.applyCatalogPluginUpdate(listing, true)
-	a.prefs.AutoUpdatePlugins = false
-	(<-done)()
-	if got := a.findInstalledPlugin(man.ID).Manifest.Version; got != man.Version {
-		t.Fatal("disabling automatic updates during download still installed the package")
-	}
-	a.applyCatalogPluginUpdate(listing, false)
+	a.applyCatalogPluginUpdate(listing)
 	a.pluginRunState(man.ID).busy = true
 	(<-done)()
 	if got := a.findInstalledPlugin(man.ID).Manifest.Version; got != man.Version {
 		t.Fatal("a plugin that started running during download was replaced")
-	}
-}
-
-func TestPluginAutoUpdatePreferenceAndBackgroundCheck(t *testing.T) {
-	a, tt := libraryApp(t)
-	if a.prefs.AutoUpdatePlugins {
-		t.Fatal("AutoUpdatePlugins must default to false")
-	}
-	v1 := strings.Replace(testCloudSyncManifestJSON, `"0.1.0"`, `"0.1.1"`, 1)
-	v2 := strings.Replace(testCloudSyncManifestJSON, `"0.1.0"`, `"0.2.3"`, 1)
-	v3 := strings.Replace(
-		strings.Replace(testCloudSyncManifestJSON, `"0.1.0"`, `"0.3.0"`, 1),
-		`"ui:panel"`, `"ui:panel", "document:write"`, 1,
-	)
-
-	srv, setManifest := newMutableMockPluginRegistry(t, v1)
-	a.pluginsUI.httpClient = srv.Client()
-	a.pluginsUI.registryURL = srv.URL + "/index.json"
-	a.pluginsUI.sync = true
-
-	// Install v0.1.1 first.
-	a.openPlugins()
-	settle(tt)
-	if err := tt.Click("安装 云端同步"); err != nil {
-		t.Fatal(err)
-	}
-	settle(tt)
-	if err := tt.Click("下载并安装"); err != nil {
-		t.Fatal(err)
-	}
-	settle(tt)
-	tt.Key(0, ui.KeyEscape)
-	settle(tt)
-	if p := a.findInstalledPlugin(cloudSyncPluginID); p == nil {
-		t.Fatalf("v0.1.1 not installed: installErr=%q", a.pluginsUI.install.err)
-	}
-
-	// Publish v0.2.3 while AutoUpdatePlugins is false -> advancing time must NOT auto-update.
-	setManifest(v2)
-	tt.Advance(update.FirstCheck + time.Second)
-	settle(tt)
-	if p := a.findInstalledPlugin(cloudSyncPluginID); p == nil || p.Manifest.Version != "0.1.1" {
-		t.Fatalf("plugin should not auto-update when AutoUpdatePlugins is false: %+v", p)
-	}
-
-	// Enable AutoUpdatePlugins via UI switch -> immediately checks and updates v0.1.1 -> v0.2.3.
-	if err := tt.Click("切换自动更新官方插件"); err != nil {
-		t.Fatal(err)
-	}
-	settle(tt)
-	if !a.prefs.AutoUpdatePlugins {
-		t.Fatal("AutoUpdatePlugins should be persisted true")
-	}
-	if p := a.findInstalledPlugin(cloudSyncPluginID); p == nil || p.Manifest.Version != "0.2.3" {
-		t.Fatalf("expected auto-update to 0.2.3, got %+v", p)
-	}
-
-	// Publish v0.3.0 with a new permission -> background check must NOT auto-install.
-	setManifest(v3)
-	a.notices = nil
-	a.deferredNotices = nil
-	tt.Advance(update.Interval + time.Second)
-	settle(tt)
-	if p := a.findInstalledPlugin(cloudSyncPluginID); p == nil || p.Manifest.Version != "0.2.3" {
-		t.Fatalf("auto-update must skip updates that add permissions, got %+v", p)
-	}
-	if !tt.HasText("v0.2.3 → v0.3.0 可更新") {
-		t.Fatalf("expected pending update badge after skipped auto-update, got %q", tt.Texts())
 	}
 }

@@ -14,7 +14,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
-	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -86,7 +85,7 @@ func (a *App) View() {
 				_, changed = a.checkStyleConfigDetailed(false)
 			}
 			a.scheduleStyleConfigPoll(c, styleConfigPollInterval)
-			if changed || space.ThemeOf(a.state.ActiveSpace()).IsTimeGradient() || (a.updatesEnabled() && update.Due(a.updates.next, c.Now())) {
+			if changed || space.ThemeOf(a.state.ActiveSpace()).IsTimeGradient() {
 				a.modelChanged()
 			}
 		}
@@ -244,7 +243,6 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.modalView(func() bool { return a.cardPicker.open }, a.cardPickerView)
 	a.modalView(func() bool { return a.newModal.open }, a.newModalView)
 	a.modalView(func() bool { return a.webClipModal.open }, a.webClipModalView)
-	a.updateToast()
 	a.modalView(func() bool { return a.settingsOpen }, a.settingsView)
 	a.modalView(func() bool { return a.toolbarModal.open }, a.customToolbarView)
 	a.modalView(func() bool { return a.replace.open }, a.replaceView)
@@ -252,7 +250,6 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.modalView(func() bool { return a.versions.open }, a.versionsView)
 	a.modalView(func() bool { return a.cleanupModal.open }, a.attachmentCleanupView)
 	a.modalView(func() bool { return a.assetsNameModal.open }, a.assetsDirNameView)
-	a.modalView(func() bool { return a.updates.window }, a.updateWindowView)
 	a.modalView(func() bool { return a.updates.communityOpen }, a.communityGroupView)
 	a.modalView(func() bool { return a.updates.sponsorOpen }, a.sponsorView)
 	a.pdfExportView()
@@ -400,8 +397,6 @@ func (a *App) maintainWindow(c *ui.Context) {
 	a.pluginUpdateTick()
 	a.styleConfigTick()
 	a.showNotices(c)
-	a.updateTick()
-	a.updateToastTick()
 }
 
 func (a *App) maintainDocuments(c *ui.Context) {

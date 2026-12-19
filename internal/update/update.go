@@ -1,28 +1,10 @@
-// Package update holds what ArcMD's software updates decide without the
-// window: what the sidebar's update banner says and when that goes into a
-// toast (after Cra's UpdateNotice, MIT), how often the releases are
-// checked, and the release notes made plain for the update window. The
-// downloading and replacing of the app is MyGo's Updater; this package has
-// no dependency on it.
+// Package update reads ArcMD's CHANGELOG for the read-only release notes.
+// ArcMD does not update itself; new versions come from GitHub Releases.
 package update
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
-	"time"
-
-	"github.com/Ciao1019/ArcMD/internal/i18n"
-)
-
-const (
-	// FirstCheck is how long after launch the first background check runs,
-	// so that it does not slow the start.
-	FirstCheck = 10 * time.Second
-	// Interval is the time between background checks while ArcMD runs.
-	Interval = 2 * time.Hour
-	// RetryInterval is how soon a failed background check is retried.
-	RetryInterval = 15 * time.Minute
 )
 
 // Repository is where releases are published.
@@ -36,86 +18,6 @@ func ReleaseURL(version string) string {
 	}
 	return Repository + "/releases/tag/v" + strings.TrimPrefix(version, "v")
 }
-
-// Kind is what a notice is about.
-type Kind int
-
-const (
-	// Ready is an update downloaded and one restart away.
-	Ready Kind = iota + 1
-	// Available is an update found while automatic updates are off.
-	Available
-)
-
-// Notice is what the update banner says (Arc's SidebarBanner
-// updateAvailable), and the toast for a window whose sidebar is hidden.
-type Notice struct {
-	Kind    Kind
-	Version string
-}
-
-// Current is the banner's news: a downloaded update before a found one,
-// nothing once its ✕ was pressed, which hides it until the next launch as
-// in Arc.
-func Current(ready, found string, dismissed bool) *Notice {
-	switch {
-	case dismissed:
-		return nil
-	case ready != "":
-		return &Notice{Ready, ready}
-	case found != "":
-		return &Notice{Available, found}
-	}
-	return nil
-}
-
-// Title is the banner's title, also the toast's text.
-func (n Notice) Title() string {
-	if n.Kind == Ready {
-		return i18n.T("更新已准备就绪！")
-	}
-	return i18n.T("ArcMD 有新版本")
-}
-
-// Subtitle is the banner's second line.
-func (n Notice) Subtitle() string {
-	if n.Kind == Ready {
-		return i18n.T("点击重新启动")
-	}
-	return "ArcMD " + n.Version
-}
-
-// ToastTitle is the text shown on the top-right floating toast.
-func (n Notice) ToastTitle() string {
-	if n.Kind == Ready {
-		return i18n.T("更新已准备就绪！")
-	}
-	return fmt.Sprintf(i18n.T("ArcMD %s 可用"), n.Version)
-}
-
-// Button is the toast's button: what clicking the banner does.
-func (n Notice) Button() string {
-	if n.Kind == Ready {
-		return i18n.T("重新启动")
-	}
-	return i18n.T("查看更新")
-}
-
-// Toast returns the notice to toast, or nil: only while the sidebar, which
-// carries the banner, is hidden, and once a launch for each notice (told is
-// the last one toasted), so that hiding and showing the sidebar does not
-// bring it back. A later notice, such as the found update finishing its
-// download or a newer release, is news again.
-func Toast(n *Notice, told *Notice, sidebarVisible bool) *Notice {
-	if n == nil || sidebarVisible || told != nil && *told == *n {
-		return nil
-	}
-	return n
-}
-
-// Due reports whether a background check is due at now, given when the
-// next one was planned; a zero plan is the launch's first check.
-func Due(next, now time.Time) bool { return !next.IsZero() && !now.Before(next) }
 
 var (
 	notesLink        = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)

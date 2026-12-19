@@ -231,17 +231,6 @@ type Prefs struct {
 	// Keys rebind commands, by their IDs, to shortcuts written as
 	// "Cmd+Shift+K"; a command left out keeps its default.
 	Keys map[string]string `json:"keys,omitempty"`
-	// AutoDownloadUpdate downloads new versions in the background as soon as
-	// a check finds one. When false (default), ArcMD notifies the user first
-	// and downloads only after they confirm in the update dialog.
-	AutoDownloadUpdate bool `json:"autoDownloadUpdate,omitempty"`
-	// AutoUpdatePlugins checks the official plugin catalog in the background
-	// and automatically installs newer versions of installed plugins that do
-	// not request additional permissions.
-	AutoUpdatePlugins bool `json:"autoUpdatePlugins,omitempty"`
-	// PendingUpdate is the version ArcMD restarted to install; the launch
-	// that runs it says ArcMD was updated, then clears it.
-	PendingUpdate string `json:"pendingUpdate,omitempty"`
 	// TourSeen is set once the tour of the window was finished or skipped.
 	// Until then every launch shows it: the first of a new installation,
 	// and the first after an update from a version that had no tour.

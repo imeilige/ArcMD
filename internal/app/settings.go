@@ -1370,33 +1370,18 @@ func (a *App) settingsSpaces(pal settingsLook) {
 		&a.prefs.ExternalSiblingFolder, a.applyExternalFolderPreference)
 }
 
-// settingsUpdates is the general tab's updates: whether ArcMD downloads
-// new versions by itself, and the check of "检查更新…".
+// settingsUpdates shows the running version and opens the read-only
+// changelog. ArcMD does not update itself.
 func (a *App) settingsUpdates(pal settingsLook) {
 	settingsSection(pal, i18n.T("更新"), "")
-	auto := a.prefs.AutoDownloadUpdate
-	settingsToggleRow(pal, "auto-update", i18n.T("自动在后台下载更新"), i18n.T("默认发现新版本时先提示你，点击后再下载；开启后将在后台静默下载，重启生效。"), &auto, func() {
-		a.toggleAutoUpdate()
-	})
-	settingsDivider(pal)
-	autoPlugins := a.prefs.AutoUpdatePlugins
-	settingsToggleRow(pal, "auto-update-plugins", i18n.T("自动更新官方插件"), i18n.T("开启后将在后台检查官方目录并自动更新无新增权限的已安装插件；若版本新增权限仍会提示确认。"), &autoPlugins, func() {
-		a.toggleAutoUpdatePlugins()
-	})
-	settingsDivider(pal)
 	ui.Row().Key("check").Style(style.Padding(14, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2.5)).Children(func() {
 			ui.Text(i18n.T("当前版本 ")+Version).Style(style.FontSize(13.5), style.FontWeight(500), style.TextColor(pal.text))
-			ui.DynamicOn(func() string { a.watchModel(); return a.updateSummary() }, func(summary string) {
-				ui.Text(summary).Style(style.FontSize(12), style.TextColor(pal.muted))
-			})
+			ui.Text(i18n.T("新版本请从 GitHub Releases 手动下载安装。")).Style(style.FontSize(12), style.TextColor(pal.muted))
 		})
 		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			settingsBtn(pal, "whats-new", i18n.T("更新日志"), sbtnSecondary, false).OnClick(func() {
 				a.openWhatsNew(Version)
-			})
-			settingsBtn(pal, "check-now", i18n.T("检查更新…"), sbtnSecondary, false).OnClick(func() {
-				a.checkForUpdates()
 			})
 		})
 	})

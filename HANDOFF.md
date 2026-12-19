@@ -33,6 +33,7 @@
 | 附件单目标引用扫描 | `29644e7` | 待移植 | — |
 | `internal/diag` 慢操作日志 | `29644e7` | 待移植 | — |
 | 可选内存 profile | `f36dee3` | 待移植 | — |
+| 移除 App 在线更新与插件自动更新 | 本分支移植 | 已完成（待本次提交哈希） | `gofmt -l .`、`go build ./...`；`go test ./internal/app ./internal/update ./internal/plugin ./internal/prefs -count=1` 通过 |
 
 ## 放弃清单（上游已实现/已被取代）
 
@@ -50,7 +51,7 @@
 
 ## 移植顺序（剩余）
 
-1. 移除 App 在线更新与插件自动更新逻辑（涉及 `update.go`/`updateview.go`/`plugins.go`/`palette.go`/`settings.go`/`mygo.json`）。
+1. 移除 App 在线更新与插件自动更新逻辑：已完成。
 2. 嵌入引用章节折叠与复制选中内容（`editor/note_section.go`、`document/fold.go` 等）。
 3. 搜索「仅索引文件名」设置（`searchsettings.go` + prefs 规则 + 索引过滤）。
 4. 附件单目标扫描 + `internal/diag`。

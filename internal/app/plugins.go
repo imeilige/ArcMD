@@ -23,7 +23,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
-	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 	uiglass "github.com/egoist/mygo/plugins/glass"
@@ -57,16 +56,14 @@ type pluginState struct {
 	settings    pluginSettingsState
 	sheet       pluginSheetState
 
-	catalogRevision    uint64
-	registryURL        string
-	remoteCatalog      []plugin.Listing
-	registryLoading    bool
-	registryLoaded     bool
-	registryErr        string
-	updating           map[string]bool
-	manualUpdates      []plugin.Listing
-	autoUpdateNext     time.Time
-	notifiedPermUpdate map[string]string
+	catalogRevision uint64
+	registryURL     string
+	remoteCatalog   []plugin.Listing
+	registryLoading bool
+	registryLoaded  bool
+	registryErr     string
+	updating        map[string]bool
+	manualUpdates   []plugin.Listing
 
 	lastAutoSync time.Time
 	saveSyncDue  time.Time
@@ -404,9 +401,6 @@ func (a *App) fetchPluginRegistry(force bool) {
 		a.pluginsUI.registryLoading = false
 		if err != nil {
 			a.pluginsUI.registryErr = err.Error()
-			if a.prefs != nil && a.prefs.AutoUpdatePlugins {
-				a.pluginsUI.autoUpdateNext = a.now.Add(update.RetryInterval)
-			}
 			return
 		}
 		a.pluginsUI.registryLoaded = true
@@ -415,12 +409,6 @@ func (a *App) fetchPluginRegistry(force bool) {
 			a.pluginsUI.remoteCatalog = idx.Plugins
 		} else {
 			a.pluginsUI.remoteCatalog = nil
-		}
-		if a.prefs != nil && a.prefs.AutoUpdatePlugins {
-			a.pluginsUI.autoUpdateNext = a.now.Add(update.Interval)
-			for _, listing := range a.updatablePlugins() {
-				a.applyCatalogPluginUpdate(listing, true)
-			}
 		}
 	}
 
@@ -521,12 +509,10 @@ func (a *App) libraryPlugins() {
 		query, failure string
 		revision       uint64
 		loading        bool
-		autoUpdate     bool
 	}
 	ui.DynamicOn(func() listKey {
 		a.watchModel()
-		autoUpdate := a.prefs != nil && a.prefs.AutoUpdatePlugins
-		return listKey{a.pluginsUI.query, a.pluginsUI.registryErr, a.pluginsUI.catalogRevision, a.pluginsUI.registryLoading, autoUpdate}
+		return listKey{a.pluginsUI.query, a.pluginsUI.registryErr, a.pluginsUI.catalogRevision, a.pluginsUI.registryLoading}
 	}, func(k listKey) { a.pluginList(k.query, t, ink) })
 }
 
@@ -566,7 +552,6 @@ func (a *App) pluginList(query string, t *ui.Theme, ink style.Color) {
 
 	updatable := a.updatablePlugins()
 	hasCatalogSection := len(shownRemote) > 0 || a.pluginsUI.registryLoading || a.pluginsUI.registryErr != ""
-	showAutoToggle := a.pluginRegistryURL() != "" && len(words) == 0 && a.prefs != nil
 	if len(shownInstalled) == 0 && len(a.brokenPlugins) == 0 && !hasCatalogSection {
 		if len(words) > 0 {
 			ui.Text(i18n.T("没有符合搜索的插件")).Style(style.FontSize(13), style.TextColor(ink.Alpha(0.55)), style.AlignSelf(style.Center), style.Margin(24, 0, 0, 0))
@@ -619,20 +604,6 @@ func (a *App) pluginList(query string, t *ui.Theme, ink style.Color) {
 					})
 				})
 			}
-		}
-		if showAutoToggle {
-			pluginGlassCard("plugin-auto-update").Children(func() {
-				ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1.5)).Children(func() {
-						ui.Text(i18n.T("自动更新官方插件")).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(ink.Alpha(0.9)))
-						ui.Text(i18n.T("后台检查目录并自动更新无新增权限的官方插件")).Style(style.FontSize(11.5), style.LineHeight(1.4), style.TextColor(ink.Alpha(0.58)))
-					})
-					auto := ui.NewSignal(a.prefs.AutoUpdatePlugins)
-					ui.Switch(auto, "").Key("toggle-plugin-auto-update").Label(i18n.T("切换自动更新官方插件")).OnChange(func() {
-						a.toggleAutoUpdatePlugins()
-					})
-				})
-			})
 		}
 	})
 }
@@ -982,17 +953,6 @@ func (a *App) preparePluginInstall(listing plugin.Listing, archive []byte, finis
 	go func() { post(prepare()) }()
 }
 
-func (a *App) notifyPluginNewPermissionUpdate(rawName, id, version string) {
-	if a.pluginsUI.notifiedPermUpdate == nil {
-		a.pluginsUI.notifiedPermUpdate = map[string]string{}
-	}
-	if a.pluginsUI.notifiedPermUpdate[id] == version {
-		return
-	}
-	a.pluginsUI.notifiedPermUpdate[id] = version
-	a.notify("插件「%s」有新版本 v%s（包含新增权限），请前往插件页确认更新。", i18n.T(rawName), version)
-}
-
 func (a *App) updatePluginFromCatalog(listing plugin.Listing) {
 	a.queuePluginUpdates([]plugin.Listing{listing})
 }
@@ -1010,7 +970,7 @@ func (a *App) queuePluginUpdates(listings []plugin.Listing) {
 	a.modelChanged()
 }
 
-func (a *App) applyCatalogPluginUpdate(listing plugin.Listing, auto bool) {
+func (a *App) applyCatalogPluginUpdate(listing plugin.Listing) {
 	cur := a.findInstalledPlugin(listing.ID)
 	if cur == nil || !plugin.IsNewerVersion(listing.Version, cur.Manifest.Version) {
 		return
@@ -1019,11 +979,7 @@ func (a *App) applyCatalogPluginUpdate(listing plugin.Listing, auto bool) {
 		return
 	}
 	if len(plugin.AddedPermissions(cur.Manifest.Permissions, listing.Permissions)) > 0 {
-		if auto {
-			a.notifyPluginNewPermissionUpdate(cur.Manifest.Name, listing.ID, listing.Version)
-		} else {
-			a.promptUpdateRemotePlugin(cur.Manifest, listing)
-		}
+		a.promptUpdateRemotePlugin(cur.Manifest, listing)
 		return
 	}
 	a.setPluginUpdating(listing.ID, true)
@@ -1031,31 +987,23 @@ func (a *App) applyCatalogPluginUpdate(listing plugin.Listing, auto bool) {
 		a.setPluginUpdating(listing.ID, false)
 		latestCur := a.findInstalledPlugin(listing.ID)
 		if err != nil {
-			if auto {
-				a.pluginsUI.autoUpdateNext = a.now.Add(update.RetryInterval)
-			} else {
-				name := listing.Name
-				if latestCur != nil && latestCur.Manifest != nil {
-					name = latestCur.Manifest.Name
-				}
-				a.notify("更新插件「%s」失败。%v", i18n.T(name), err)
+			name := listing.Name
+			if latestCur != nil && latestCur.Manifest != nil {
+				name = latestCur.Manifest.Name
 			}
+			a.notify("更新插件「%s」失败。%v", i18n.T(name), err)
 			return
 		}
 		man := staged.Manifest
-		if latestCur == nil || !plugin.IsNewerVersion(man.Version, latestCur.Manifest.Version) || (auto && !a.prefs.AutoUpdatePlugins) {
+		if latestCur == nil || !plugin.IsNewerVersion(man.Version, latestCur.Manifest.Version) {
 			return
 		}
 		if a.pluginRunState(listing.ID).busy {
-			if !auto {
-				a.queuePluginUpdates([]plugin.Listing{listing})
-			}
+			a.queuePluginUpdates([]plugin.Listing{listing})
 			return
 		}
 		if pluginNeedsReview(latestCur.Manifest, man) {
-			if auto {
-				a.notifyPluginNewPermissionUpdate(man.Name, listing.ID, man.Version)
-			} else if a.pluginsUI.install.open {
+			if a.pluginsUI.install.open {
 				// A different confirmation opened during the download. Resume after it closes.
 				a.pluginsUI.manualUpdates = append(a.pluginsUI.manualUpdates, listing)
 			} else {
@@ -1065,48 +1013,27 @@ func (a *App) applyCatalogPluginUpdate(listing plugin.Listing, auto bool) {
 		}
 		inst, err := staged.CommitUpdate(latestCur.Manifest)
 		if err != nil {
-			if !auto {
-				a.notify("更新插件「%s」失败。%v", i18n.T(latestCur.Manifest.Name), err)
-			}
+			a.notify("更新插件「%s」失败。%v", i18n.T(latestCur.Manifest.Name), err)
 			return
 		}
 		a.closePluginInstance(listing.ID)
 		a.reloadPlugins()
-		a.notifyPluginUpdated(inst.Manifest, auto)
+		a.notifyPluginUpdated(inst.Manifest)
 	})
 }
 
-func (a *App) notifyPluginUpdated(m *plugin.Manifest, auto bool) {
+func (a *App) notifyPluginUpdated(m *plugin.Manifest) {
 	name := i18n.T(m.Name)
 	unknown := strings.Join(m.UnknownMenuLocations(), ", ")
 	switch {
-	case auto && unknown != "":
-		a.notify("已自动更新插件「%s」到 v%s（已忽略不支持的菜单位置：%s）。", name, m.Version, unknown)
 	case unknown != "":
 		a.notify("已更新插件「%s」到 v%s（已忽略不支持的菜单位置：%s）。", name, m.Version, unknown)
-	case auto:
-		a.notify("已自动更新插件「%s」到 v%s。", name, m.Version)
 	default:
 		a.notify("已更新插件「%s」到 v%s。", name, m.Version)
 	}
 }
 
-func (a *App) toggleAutoUpdatePlugins() {
-	if a.prefs == nil {
-		return
-	}
-	a.prefs.AutoUpdatePlugins = !a.prefs.AutoUpdatePlugins
-	a.savePrefs()
-	a.pluginsUI.catalogRevision++
-	a.modelChanged()
-	if a.prefs.AutoUpdatePlugins && a.pluginRegistryURL() != "" {
-		a.pluginsUI.autoUpdateNext = time.Time{}
-		a.fetchPluginRegistry(true)
-	}
-}
-
-// pluginUpdateTick checks the official plugin catalog on launch and
-// periodically while AutoUpdatePlugins is enabled.
+// pluginUpdateTick runs manual plugin updates one at a time.
 func (a *App) pluginUpdateTick() {
 	// Only one manual download or confirmation owns the dialog at a time.
 	for len(a.pluginsUI.manualUpdates) > 0 && !a.pluginsUI.install.open && len(a.pluginsUI.updating) == 0 {
@@ -1116,24 +1043,7 @@ func (a *App) pluginUpdateTick() {
 		}
 		next := a.pluginsUI.manualUpdates[i]
 		a.pluginsUI.manualUpdates = slices.Delete(a.pluginsUI.manualUpdates, i, i+1)
-		a.applyCatalogPluginUpdate(next, false)
-	}
-	if a.prefs == nil || !a.prefs.AutoUpdatePlugins || a.pluginRegistryURL() == "" || len(a.installed) == 0 {
-		return
-	}
-	c := ui.Current()
-	now := c.Now()
-	if a.pluginsUI.autoUpdateNext.IsZero() {
-		a.pluginsUI.autoUpdateNext = now.Add(update.FirstCheck)
-	}
-	if update.Due(a.pluginsUI.autoUpdateNext, now) {
-		a.pluginsUI.autoUpdateNext = now.Add(update.Interval)
-		if !a.pluginsUI.registryLoading {
-			a.fetchPluginRegistry(true)
-		}
-	}
-	if wait := a.pluginsUI.autoUpdateNext.Sub(now); wait > 0 {
-		a.wakeModelAfter(wait)
+		a.applyCatalogPluginUpdate(next)
 	}
 }
 
@@ -1246,7 +1156,7 @@ func (a *App) confirmInstallPlugin() {
 		a.closePluginInstance(id)
 		a.reloadPlugins()
 		if updatingFrom != "" {
-			a.notifyPluginUpdated(inst.Manifest, false)
+			a.notifyPluginUpdated(inst.Manifest)
 			return
 		}
 		name := i18n.T(inst.Manifest.Name)

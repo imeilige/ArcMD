@@ -16,7 +16,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/uistate"
-	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo/style"
@@ -593,16 +592,7 @@ func (a *App) actions() []action {
 	cmd(i18n.T("键盘快捷键"), "", func() { a.openSettings(tabShortcuts) })
 	cmd(i18n.T("关于 ArcMD"), "", func() { a.openSettings(tabAbout) })
 	cmd(i18n.T("新手教程"), "", a.startTour)
-	cmd(i18n.T("检查更新…"), "", a.checkForUpdates)
 	cmd(i18n.T("查看更新日志"), "", func() { a.openWhatsNew(Version) })
-	if n := a.updateNotice(); n != nil && n.Kind == update.Ready {
-		cmd(i18n.T("重新启动以安装更新"), "", a.installUpdate)
-	}
-	auto := i18n.T("开启后台自动下载更新")
-	if a.prefs.AutoDownloadUpdate {
-		auto = i18n.T("关闭后台自动下载更新")
-	}
-	cmd(auto, "", a.toggleAutoUpdate)
 	cmd(i18n.T("刷新文档列表"), "", a.refreshTree)
 	if a.canGo(-1) {
 		cmd(i18n.T("后退"), "⌘[", func() { a.goHistory(-1) })

@@ -44,7 +44,7 @@ internal/pdf/         纯 Go 矢量 PDF 写出（Type 3 字形子集 + `/Outline
 internal/pdfdoc/      只读 PDF 解析与渲染：纯 Go 结构/大纲/文本解析 + 零 CGO 系统原生栅格化（macOS PDFKit、Linux Poppler/pdftoppm、Windows WinRT PdfDocument）（不依赖 UI）
 internal/bookdoc/     只读 HTML 与 EPUB 解析：纯 Go ZIP/OPF/NCX/nav 目录解析、DRM 识别、编码探测、内嵌资源与全文检索（不依赖 UI）
 internal/mdz/         MDZip (.mdz) v1.2.0 规范编解码：纯 Go 安全 ZIP 校验、manifest 解析、Unicode NFC 入口发现、相对链接解析与合规打包（不依赖 UI）
-internal/update/      软件更新：横幅/Toast 该说什么、检查间隔、发布说明转纯文本（不依赖 UI；下载与替换由 mygo.Updater 完成）
+internal/update/      发布说明：读取 CHANGELOG 章节与 Release 链接（只读，不依赖 UI；ArcMD 不做在线更新）
 internal/templates/   空间模板（.arcmd/templates）与今日笔记：列出、套用、占位符 {{date}} {{time}} {{weekday}} {{title}}（不依赖 UI）
 internal/spacefs/     问答 Agent 读文档的只读视图：每篇文档投影成带行号的 Markdown（行 → 顶层块与纯文本行），search / glob / grep / read / outline / links 与空间概览，未保存内容作为 live 页面叠加（不依赖 UI）
 internal/agent/       问答 Agent：与服务无关的消息模型、工具调用循环（并行工具、步数与上下文预算、重试、取消）、Chat Completions 与 Responses 流式适配器、服务预设、系统提示与 [路径#L12-L18] 引用解析（不依赖 UI）
@@ -188,7 +188,7 @@ ARCMD_AI_KEY=sk-xxx go run ./cmd/arcmd ask -space 工作 "为什么延期？"   
 - **版本历史**（`internal/history`、`versions.go`，⌥⌘Y、「⋯」菜单、命令栏）：每次保存后在空间的 `.arcmd/history/<文档路径>/` 记一个快照（`20261108-153000.000.md`，兼容已有 `.arcmd` 快照），10 分钟内的连续编辑合并为一个，最多 100 个；本次会话第一次覆盖前，先把磁盘上原来的内容记为「打开时的版本」（文件名带 `~`，不会被合并掉）。支持保存、重命名与筛选受保护的命名里程碑（`labels.json`，不参与合并与上限淘汰）；窗口左侧按时间列出版本，右侧以字素级 LCS 行内高亮显示恢复后相对当前内容增减的精确字符/词改动（只显示改动及前后两行），「恢复此版本」是编辑器的一个撤销步骤。重命名/移动文档时历史跟着走。
 - **最近删除**（`internal/trashbin`、`trash.go`，资料库「最近删除」、命令栏）：移到废纸篓前先把文件或文件夹复制到配置文件夹的 `trash/<id>/`（超过 200MB 不复制并提示去系统废纸篓找），保留 30 天；资料库的「最近删除」页里「恢复」放回原位置（重名时编号，绝不覆盖，空间已移除则提示），「移除」只删 ArcMD 的副本。移到废纸篓失败时不留副本。
 - **导出 PDF / 打印**（`export.go`、`pdfexport.go`、`vectorpdf.go`、`internal/pdf`，⇧⌘E、「⋯」菜单、命令栏）：用单独的编辑器实例按 A4（794×1123 DIP，上下边距 48）排版，`Editor.Paginate` 只在内容块之间或段落的行之间分页，通过 `Editor.ExportVectorPage` 直接写出纯 Go 矢量 PDF（嵌入式 KaTeX 常规/粗体/斜体与系统字体轮廓生成 Type 3 字体子集及 `/ToUnicode` 映射，支持可选与搜索；标题生成层级 `/Outlines` 书签，外部 URL 与文档内 `#标题` 锚点生成可点击 `/Link` 注释；正文、表格、代码块、公式与 Mermaid 图表全矢量绘制，图片仍为嵌入图像），不再整页光栅化为 JPEG；导出和打印在页脚写页码，进度窗口支持取消并清理临时输出，压缩与磁盘写入在工作 goroutine 完成。导出在文档旁生成「标题.pdf」（重名编号，不覆盖）并在访达中显示；「打印…」把 PDF 放到临时目录用系统预览打开，在那里打印。纸面总是浅色。
-- **自动更新**（`update.go` / `updateview.go`、`internal/update`，按 Cra 的 SoftwareUpdater / UpdateBanner / ShinyToast / UpdaterWindow 移植）：用 `mygo.Updater` 从 GitHub Releases（`mygo.json` 的 `updates.github` = `Ciao1019/ArcMD`）获取签名的更新包。公钥在 `updates.publicKey`，私钥只在维护者本机（`mygo keygen`）和仓库 secret `MYGO_UPDATER_PRIVATE_KEY` 中，**绝不进仓库**；CI 打包时签名，`tools/ci` 把 `update-<平台>.json`、更新归档和 delta 一并放进 Release；没有私钥时照常打包，只是不产出更新文件。启动 10 秒后检查，之后每 8 小时一次（`c.After` 驱动，测试注入 `updateService`）；开发版本或不可写的安装位置 `Enabled()` 为假，从不后台检查。
+- **更新说明**（`update.go` / `updateview.go`、`internal/update`）：ArcMD 不做在线更新。设置和更新日志入口只展示内置 `CHANGELOG.md` 发布说明，并提供 GitHub Releases 链接，用户手动下载安装新版本。
   - 默认后台下载（设置「通用 › 更新」可关，prefs.json 的 `noAutoUpdate`）。下载完成后空间切换栏上方出现 56 高的「更新已准备就绪！/ 点击重新启动」卡片：圆角 11，白色自左上向右下渐淡，文字为空间色的深色调；右侧是 40×37、镂空下载箭头的心形。卡片从下方 14 滑入并淡入（0.35s），0.25s 后心形跳一次：箭头上提、下沉、回弹，心形波纹放大到 129% 并淡出，2 秒一拍；悬停时循环，右上角出现 ×，× 隐藏到下次启动。关闭自动更新时卡片为「ArcMD 有新版本 / ArcMD x.y.z」，点击打开更新窗口。色值在 `theme.go` 的 `bannerColors`。
   - 点击就绪卡片先保存所有文档（失败则不重启），把版本记入 prefs.json 的 `pendingUpdate` 后 `mygo.App.Relaunch`；新版本首次启动显示 134 高的「ArcMD 已更新！」卡片（标题旁闪烁的四角星，0.9 倍、略倾斜地弹入），三行「新功能」（打开该版本的 Release 页）、「在 GitHub 上点星」与「进入交流群」（弹出交流群二维码模态卡片，提示扫一扫备注 ArcMD 添加进群），× 关闭。下载好的更新即使不点重启，也会在退出后安装。
   - 侧边栏隐藏（收起、窄窗、专注模式）时，同样的消息以 Toast 出现在页面右上角（高 42、圆角 10、空间色渐变与描边，从顶部中点 0.4 倍弹入，`toastColors`），带「重新启动 / 更新」按钮与 ×；每条消息每次启动只提示一次，新版本会再次提示。

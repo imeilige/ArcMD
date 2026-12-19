@@ -86,7 +86,7 @@ func (a *App) mainDocHasFullscreenModal() bool {
 func (a *App) captionBlocked() bool {
 	return a.palette.open || a.newModal.open || a.settingsOpen || a.toolbarModal.open ||
 		a.replace.open || a.tagRename.open || a.versions.open || a.cleanupModal.open ||
-		a.updates.window || a.updates.communityOpen || a.updates.sponsorOpen ||
+		a.updates.communityOpen || a.updates.sponsorOpen ||
 		a.pdfExport != nil || a.imgExport != nil || a.docxExport != nil ||
 		a.pluginModalOpen() || a.gitChanges.open || (a.mergeUI.open && a.mergeUI.session != nil) ||
 		a.unsaved.open || a.tour.open ||

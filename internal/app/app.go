@@ -533,9 +533,6 @@ func New(cfg Config) (*App, error) {
 			return nil, err
 		}
 	}
-	if !cfg.Phone {
-		a.startUpdates()
-	}
 	a.initPlugins()
 	a.reloadPlugins()
 	a.syncTree()
@@ -813,7 +810,6 @@ func (a *App) Run() error {
 			{Role: mygo.RoleWindow, Submenu: windowItems},
 		}))
 		a.watchFiles = a.watchFolder
-		a.updates.svc, a.updates.async = mygoUpdates{}, true
 		a.win = newAppWindow(mygo.WindowOptions{
 			Title:                "ArcMD",
 			Width:                1240,
@@ -989,19 +985,13 @@ func (a *App) closeMain(w mainWindow, goos string) bool {
 	return true
 }
 
-// appMenu is the application menu, with "检查更新…" after About on macOS
-// as Sparkle's; the other systems keep their own, and reach the updates
-// from the ⋯ menu and the command bar.
+// appMenu is the application menu on macOS.
 func (a *App) appMenu() *mygo.MenuItem {
 	if runtime.GOOS != "darwin" {
 		return &mygo.MenuItem{Role: mygo.RoleAppMenu}
 	}
 	return &mygo.MenuItem{Label: "ArcMD", Submenu: []*mygo.MenuItem{
 		{Role: mygo.RoleAbout},
-		{Label: i18n.T("检查更新…"), Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.showMainWindow()
-			a.win.Update(a.checkForUpdates)
-		}},
 		mygo.Separator(),
 		{Label: i18n.T("设置…"), Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.showMainWindow()

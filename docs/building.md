@@ -106,36 +106,18 @@ signing without notarization); Windows packages are unsigned. Operating-system
 code signing and notarization require separate certificates; they are
 independent of the update signing key below.
 
-## Signed updates
+## Updating ArcMD
 
-In-app signed automatic updates and delta patches target macOS `.app` bundles,
-Windows `.exe`/`.zip` installs, and Linux `.tar.gz` portable installs. Linux
-`.deb` and Arch `.pkg.tar.zst` packages split files across `/opt/arcmd` and
-`/usr/share` under the system package manager layout, so in-app updates are
-automatically disabled for them and upgrades are handled by the package manager.
-AppImages mount a read-only filesystem. Quit ArcMD, replace the AppImage
-at the same path and run `chmod +x` on the new file to keep CLI links working.
-
-`mygo.json` contains the public key used to verify application updates.
-Keep the matching private key outside the repository and configure it as
-the repository Actions secret `MYGO_UPDATER_PRIVATE_KEY`:
-
-```sh
-gh secret set MYGO_UPDATER_PRIVATE_KEY --repo Ciao1019/ArcMD < /secure/path/mygo-update.key
-```
-
-The command reads the key through standard input. Never commit the private
-key or include it in release assets. Recreating the GitHub repository also
-requires configuring this secret again. Local and pull-request builds can
-run without it; tagged release builds require it and include signed update
-archives and `update-<platform>.json` manifests.
+ArcMD does not perform online or automatic updates. Download new versions
+manually from the GitHub Releases page and replace the installed application
+using the platform's normal installation procedure.
 
 ## Publish a release
 
 To publish a release, first set the same version in `mygo.json` and
 `internal/app/app.go`, update both README badges, and add a `## X.Y.Z`
-section to `CHANGELOG.md`. The changelog supplies the release notes both
-on GitHub and in the application's updater. Commit the prepared source,
+section to `CHANGELOG.md`. The changelog supplies release notes on GitHub and
+in ArcMD's read-only update log. Commit the prepared source,
 then push the matching tag:
 
 ```sh

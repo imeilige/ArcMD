@@ -349,7 +349,6 @@ func (a *App) sidebar(floating bool) {
 					a.favStripOver = false
 				}
 				a.pagerView(favShown)
-				a.updateBanner()
 				padded("foot", a.spaceBar)
 			})
 		})

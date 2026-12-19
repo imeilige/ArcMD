@@ -111,29 +111,15 @@ func collect(root string, c config, platform string) ([]string, error) {
 			return nil, fmt.Errorf("missing or empty package: %s", filepath.Join(build, f.src))
 		}
 	}
-	// A build signed for updates also writes the platform's manifest, the
-	// archive it names and deltas from earlier versions, which installed
-	// apps download from the release.
-	if goos != "android" {
-		updates, err := updateFiles(build, c, target)
-		if err != nil {
+	if cliPkg := cliArchiveName(c, goos, target); cliPkg != "" {
+		cliPath := filepath.Join(build, cliPkg)
+		if info, err := os.Stat(cliPath); err == nil {
+			if !info.Mode().IsRegular() || info.Size() == 0 {
+				return nil, fmt.Errorf("empty standalone CLI package: %s", cliPath)
+			}
+			files = append(files, releaseFile{src: cliPkg, dst: cliPkg})
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
-		}
-		for _, name := range updates {
-			if !slices.ContainsFunc(files, func(f releaseFile) bool { return f.src == name }) {
-				files = append(files, releaseFile{src: name, dst: name})
-			}
-		}
-		if cliPkg := cliArchiveName(c, goos, target); cliPkg != "" {
-			cliPath := filepath.Join(build, cliPkg)
-			if info, err := os.Stat(cliPath); err == nil {
-				if !info.Mode().IsRegular() || info.Size() == 0 {
-					return nil, fmt.Errorf("empty standalone CLI package: %s", cliPath)
-				}
-				files = append(files, releaseFile{src: cliPkg, dst: cliPkg})
-			} else if !errors.Is(err, fs.ErrNotExist) {
-				return nil, err
-			}
 		}
 	}
 	portable := ""
@@ -171,30 +157,6 @@ func collect(root string, c config, platform string) ([]string, error) {
 	// LF is required even on Windows: the release job verifies these on Linux.
 	if err := os.WriteFile(filepath.Join(release, "SHA256SUMS-"+target+".txt"), []byte(checksums.String()), 0o644); err != nil {
 		return nil, err
-	}
-	return names, nil
-}
-
-// updateFiles lists the update files of a build in dir: none when it was
-// not signed, else the manifest, the archive and any deltas.
-func updateFiles(dir string, c config, target string) ([]string, error) {
-	manifest := "update-" + target + ".json"
-	if _, err := os.Stat(filepath.Join(dir, manifest)); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
-	}
-	archive := fmt.Sprintf("%s-%s-%s.tar.gz", c.Slug, c.Version, target)
-	if info, err := os.Stat(filepath.Join(dir, archive)); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-		return nil, fmt.Errorf("update manifest without its archive: %s", filepath.Join(dir, archive))
-	}
-	names := []string{manifest, archive}
-	deltas, err := filepath.Glob(filepath.Join(dir, "*.delta"))
-	if err != nil {
-		return nil, err
-	}
-	for _, d := range deltas {
-		names = append(names, filepath.Base(d))
 	}
 	return names, nil
 }

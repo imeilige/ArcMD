@@ -414,21 +414,18 @@ func TestPluginCatalogUpdateWarnsAboutIgnoredMenus(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.reloadPlugins()
-	for i, version := range []string{"0.2.0", "0.3.0"} {
+	for _, version := range []string{"0.2.0", "0.3.0"} {
 		update := strings.Replace(manifest, man.Version, version, 1)
 		srv := newMockPluginRegistry(t, "", update)
 		a.pluginsUI.httpClient = srv.Client()
 		a.pluginsUI.registryURL = srv.URL + "/index.json"
 		a.notices = nil
-		a.prefs.AutoUpdatePlugins = i == 1
 		a.fetchPluginRegistry(true)
-		if !a.prefs.AutoUpdatePlugins {
-			listing, ok := a.availablePluginUpdate(a.findInstalledPlugin(man.ID))
-			if !ok {
-				t.Fatalf("missing update: %s", a.pluginsUI.registryErr)
-			}
-			a.applyCatalogPluginUpdate(listing, false)
+		listing, ok := a.availablePluginUpdate(a.findInstalledPlugin(man.ID))
+		if !ok {
+			t.Fatalf("missing update: %s", a.pluginsUI.registryErr)
 		}
+		a.applyCatalogPluginUpdate(listing)
 		if got := a.findInstalledPlugin(man.ID); got == nil || got.Manifest.Version != version {
 			t.Fatalf("update to %s failed: %q", version, a.notices)
 		}
