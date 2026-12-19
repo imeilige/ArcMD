@@ -19,6 +19,17 @@ var current atomic.Value
 
 func init() { current.Store("zh-Hans") }
 
+// mergeTranslations adds extra's entries to dst without replacing ones the
+// main table already has, so feature files can keep their own translations.
+func mergeTranslations(dst, extra map[string]string) {
+	for k, v := range extra {
+		if _, ok := dst[k]; ok {
+			continue
+		}
+		dst[k] = v
+	}
+}
+
 // SetLanguage shows the interface in tag: English for any "en" tag,
 // Traditional Chinese for a Traditional Chinese tag, Simplified Chinese
 // otherwise.
