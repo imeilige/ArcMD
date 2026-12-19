@@ -810,15 +810,18 @@ func (a *App) tabStrip(t *ui.Theme) bool {
 	// A single tab would only repeat the address pill; the strip appears once
 	// the space actually holds a choice of documents.
 	visible := false
-	ui.Show(func() bool { a.watchModel(); visible = len(s.tabs) > 1; return visible }, func() {
+	ui.Show(func() bool { a.watchModel(); visible = a.tabsVisible(); return visible }, func() {
 		ui.Row().Key("document-tabs").Role(ui.RoleTabList).Label(i18n.T("文档标签")).Style(style.Height(30), style.MinWidth(0), style.Overflow(style.Clip), style.Gap(1), style.Align(style.Center)).Children(func() {
 			ui.For(func() []tabEntry { a.watchModel(); return s.tabs }, func(tab tabEntry) string {
-				return tab.place.space + "\x00" + tab.place.rel
+				return tabKey(tab.place)
 			}, func(tab tabEntry) {
 				p := tab.place
 				active := func() bool { return s.activeTab != nil && *s.activeTab == p }
-				name := path.Base(p.rel)
-				id := p.space + ":" + p.rel
+				name := i18n.T("主页")
+				if !p.isHome() {
+					name = path.Base(p.rel)
+				}
+				id := tabKey(p)
 				ink := func() style.Color {
 					if active() {
 						return t.Text
@@ -1071,6 +1074,10 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 			if !a.updates.whatsNewOpen && a.doc == nil && a.split == nil && !(a.spaceForm.open && a.spaceForm.id == "") {
 				homeBtn.Style(style.Background(glass(t)))
 			}
+			a.contextMenu(homeBtn, func(m *editor.PopupMenu) {
+				menuItem(m, iconHome, i18n.T("打开主页")).OnClick(func() { a.openHomeTab(false) })
+				menuItem(m, iconPlus, i18n.T("在新标签中打开主页")).OnClick(func() { a.openHomeTab(true) })
+			})
 			homeBtn.OnClick(func() {
 				a.openSpaceHome()
 			})

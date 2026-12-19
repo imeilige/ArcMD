@@ -91,3 +91,92 @@ func TestDocumentTabsRestoreAndShortcut(t *testing.T) {
 		t.Fatal("close-tab shortcut did not close the active tab")
 	}
 }
+
+// A Space Desk tab persists as a home entry with no path and comes back as the
+// space's active tab.
+func TestHomeTabPersistsAndRestores(t *testing.T) {
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	if err := vault.Write(sp.Root, "First.md", "# First\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.open("First.md")
+	a.openHomeTab(true)
+	s := a.session(sp.ID)
+	homeIndex := s.homeTabIndex()
+	if homeIndex < 0 || s.activeTab == nil || !s.activeTab.isHome() {
+		t.Fatalf("home tab: tabs=%d active=%v", len(s.tabs), s.activeTab)
+	}
+	if !a.isSpaceDeskActive() || a.doc != nil {
+		t.Fatal("the desk is not on screen")
+	}
+	a.captureTabs()
+	if sp.Tabs == nil || len(sp.Tabs.Open) != len(s.tabs) || sp.Tabs.Active != homeIndex {
+		t.Fatalf("captured tabs = %+v", sp.Tabs)
+	}
+	if home := sp.Tabs.Open[homeIndex]; !home.Home || home.Path != "" || home.Space != sp.ID {
+		t.Fatalf("home entry = %+v", home)
+	}
+
+	// A fresh session restores the home tab as the one shown.
+	restored := &spaceSession{}
+	a.sessions[sp.ID] = restored
+	a.restoreTabState(restored, sp)
+	if len(restored.tabs) != len(s.tabs) || restored.activeTab == nil || !restored.activeTab.isHome() || !restored.desk {
+		t.Fatalf("restored: tabs=%d active=%v desk=%v", len(restored.tabs), restored.activeTab, restored.desk)
+	}
+	tt.Frame()
+}
+
+// Coming back to a space lands on its desk tab, with the draft it was writing.
+func TestHomeTabKeepsDeskAndDraftAcrossSpaces(t *testing.T) {
+	a, tt := newTestApp(t)
+	first := a.state.ActiveSpace()
+	second := a.state.Add("Second", t.TempDir())
+	a.openHomeTab(false)
+	tt.Frame()
+	tt.Key(0, ui.KeyN)
+	tt.Frame()
+	if a.home.morphView != homeMorphComposer {
+		t.Fatal("the desk composer did not open")
+	}
+	tt.Type("Home draft")
+	tt.Frame()
+
+	a.switchSpace(second.ID)
+	tt.Frame()
+	a.switchSpace(first.ID)
+	tt.Frame()
+	if !a.isSpaceDeskActive() || a.doc != nil {
+		t.Fatal("the space did not come back to its desk")
+	}
+	if !a.session(first.ID).desk {
+		t.Fatal("the session forgot it was left on the desk")
+	}
+	if got := a.session(first.ID).morphDrafts[homeActNote].text; got != "Home draft" {
+		t.Fatalf("draft = %q", got)
+	}
+}
+
+// Closing the only desk tab shows the document behind it again.
+func TestClosingHomeTabFallsBackToDocument(t *testing.T) {
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	if err := vault.Write(sp.Root, "First.md", "# First\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.open("First.md")
+	a.openHomeTab(false)
+	s := a.session(sp.ID)
+	if s.activeTab == nil || !s.activeTab.isHome() {
+		t.Fatal("the desk tab is not active")
+	}
+	a.closeTab(*s.activeTab)
+	if a.doc == nil || a.doc.rel != "First.md" {
+		t.Fatalf("closing the desk tab did not show the document: %v", a.doc)
+	}
+	if s.homeTabIndex() >= 0 || s.tabIndex(place{sp.ID, "First.md"}) < 0 {
+		t.Fatalf("tabs after close = %+v", s.tabs)
+	}
+	tt.Frame()
+}

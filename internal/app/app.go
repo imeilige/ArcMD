@@ -99,7 +99,10 @@ type spaceSession struct {
 	morphDrafts [homeActCount]homeMorphDraft
 	// doc is the document the space showed when it was left: its own, or
 	// a favorite of another space, which it shows again on coming back.
-	doc           *document
+	doc *document
+	// desk remembers that the space was left on its Space Desk tab, so coming
+	// back shows it instead of reopening LastOpen.
+	desk          bool
 	tree          uistate.ScrollPosition
 	stickyNewDoc  bool
 	split         *splitGroup
@@ -271,6 +274,7 @@ type App struct {
 	dragPose     *ui.Signal[dragCardPose]
 	dragGrab     dragGrab
 	dragSettle   dragSettle
+	homeTabSeq   int
 	fileDrop     fileDropState
 	newDocPulse  time.Time
 	favDrop      *favDrop
@@ -2316,6 +2320,12 @@ func (a *App) restoreSpaceSession(sp *space.Space) {
 	}
 	if session.splitShown && session.split != nil {
 		a.restoreSplit(session.split, session.split.active)
+		clearSessionDoc()
+		return
+	}
+	// A Space Desk tab is a tab like any other: reopening it must not fall
+	// through to the last document.
+	if session.desk {
 		clearSessionDoc()
 		return
 	}

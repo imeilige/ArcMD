@@ -267,55 +267,7 @@ func (a *App) isSpaceDeskActive() bool {
 // openSpaceHome leaves the active document (flushing or confirming unsaved edits
 // and keeping pinned documents loaded in the background) to show the Space Desk.
 func (a *App) openSpaceHome() {
-	defer a.modelChanged()
-	sp := a.state.ActiveSpace()
-	if sp == nil || sp.IsExternal() {
-		return
-	}
-	if a.doc == nil && a.split == nil {
-		if a.updates.whatsNewOpen {
-			a.closeWhatsNew()
-		}
-		a.finishSpaceEdit()
-		a.focus = false
-		a.clearLibraryState()
-		a.moreMenuOpen = false
-		a.peek = false
-		a.peekLeave = time.Time{}
-		return
-	}
-	if a.autosaveEnabled() {
-		if !a.flush() {
-			return
-		}
-	} else if !a.confirmLeaveDocs(a.leavingCurrentDoc(), a.openSpaceHome) {
-		return
-	}
-	if a.updates.whatsNewOpen {
-		a.closeWhatsNew()
-	}
-	a.finishSpaceEdit()
-	a.focus = false
-	a.clearLibraryState()
-	a.moreMenuOpen = false
-	a.peek = false
-	a.peekLeave = time.Time{}
-	a.suspendSplit()
-	prev := a.doc
-	a.syncOpen()
-	if len(a.history) > 0 && a.at < len(a.history) {
-		a.history = a.history[:a.at+1]
-	}
-	a.at = len(a.history)
-	a.doc = nil
-	if s := a.sessions[sp.ID]; s != nil {
-		s.doc = nil
-	}
-	if sp.LastOpen != "" {
-		sp.LastOpen = ""
-		a.saveState()
-	}
-	a.retireClosedDocuments(prev)
+	a.openHomeTab(false)
 }
 
 func (a *App) setMorphView(next homeMorphView, act homeMorphAction) {

@@ -3,15 +3,35 @@ package app
 import (
 	"os"
 	"slices"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 )
 
+// homeTabRel marks a tab that shows the Space Desk rather than a document.
+// The NUL prefix cannot collide with a document path; each home tab adds
+// "#n" so a space can keep several.
+const homeTabRel = "\x00home"
+
 type tabEntry struct {
 	place place
 	fixed bool
 	doc   *document
+}
+
+// isHome reports whether the tab shows the Space Desk.
+func (p place) isHome() bool { return strings.HasPrefix(p.rel, homeTabRel) }
+
+// tabKey names a tab for layout keys and element ids.
+func tabKey(p place) string { return p.space + ":" + strings.ReplaceAll(p.rel, "\x00", "#") }
+
+// newHomePlace names the next Space Desk tab of a space.
+func (a *App) newHomePlace(spaceID string) place {
+	a.homeTabSeq++
+	return place{space: spaceID, rel: homeTabRel + "#" + strconv.Itoa(a.homeTabSeq)}
 }
 
 func (s *spaceSession) tabIndex(p place) int {
@@ -22,6 +42,24 @@ func (s *spaceSession) tabIndex(p place) int {
 	}
 	return -1
 }
+
+// homeTabIndex finds the first Space Desk tab, or -1.
+func (s *spaceSession) homeTabIndex() int {
+	for i := range s.tabs {
+		if s.tabs[i].place.isHome() {
+			return i
+		}
+	}
+	return -1
+}
+
+// addHomeTab appends a Space Desk tab, which holds no document.
+func (s *spaceSession) addHomeTab(p place) int {
+	s.tabsKnown = true
+	s.tabs = append(s.tabs, tabEntry{place: p})
+	return len(s.tabs) - 1
+}
+
 func (s *spaceSession) ensureTab(p place, d *document) int {
 	s.tabsKnown = true
 	if i := s.tabIndex(p); i >= 0 {
@@ -93,7 +131,11 @@ func (a *App) captureTabs() {
 		}
 		saved := &space.TabState{Active: -1}
 		for i, tab := range s.tabs {
-			saved.Open = append(saved.Open, space.DocumentTab{Space: tab.place.space, Path: tab.place.rel, Fixed: tab.fixed})
+			entry := space.DocumentTab{Space: tab.place.space, Path: tab.place.rel, Fixed: tab.fixed}
+			if tab.place.isHome() {
+				entry.Home, entry.Path = true, ""
+			}
+			saved.Open = append(saved.Open, entry)
 			if s.activeTab != nil && *s.activeTab == tab.place {
 				saved.Active = i
 			}
@@ -107,6 +149,14 @@ func (a *App) restoreTabState(s *spaceSession, sp *space.Space) {
 	}
 	s.tabsKnown = true
 	for i, tab := range sp.Tabs.Open {
+		if tab.Home {
+			position := s.addHomeTab(a.newHomePlace(sp.ID))
+			s.tabs[position].fixed = tab.Fixed
+			if i == sp.Tabs.Active {
+				s.activateTab(s.tabs[position].place)
+			}
+			continue
+		}
 		owner := a.state.Get(tab.Space)
 		if owner == nil || !vault.IsDocument(tab.Path) || (owner != sp && !a.state.IsFavorite(owner.ID, tab.Path)) {
 			continue
@@ -128,6 +178,9 @@ func (a *App) restoreTabState(s *spaceSession, sp *space.Space) {
 	if s.activeTab == nil && len(s.tabs) > 0 {
 		s.activateTab(s.tabs[0].place)
 	}
+	if s.activeTab != nil && s.activeTab.isHome() {
+		s.desk = true
+	}
 	if len(s.tabs) == 0 {
 		// Every saved tab was gone: let the space open its last document.
 		s.tabsKnown = false
@@ -143,6 +196,10 @@ func (a *App) openStartupTab(sp *space.Space) {
 	}
 	if s.activeTab != nil {
 		p := *s.activeTab
+		if p.isHome() {
+			s.desk = true
+			return
+		}
 		a.openIn(a.state.Get(p.space), p.rel)
 	}
 }
@@ -160,6 +217,7 @@ func (a *App) noteShownTab(sp *space.Space, rel string) {
 	p := place{a.doc.space.ID, rel}
 	s.ensureTab(p, a.residentDocument(a.doc.space.ID, rel))
 	s.activateTab(p)
+	s.desk = false
 }
 
 // inTab reports whether the space on screen holds the document as a tab.
@@ -181,7 +239,8 @@ func (a *App) tabsVisible() bool {
 		return false
 	}
 	s := a.session(sp.ID)
-	return len(s.tabs) > 1
+	// A lone Space Desk tab still needs the strip, or nothing would show it.
+	return len(s.tabs) > 1 || len(s.tabs) == 1 && s.tabs[0].place.isHome()
 }
 
 func (a *App) activateTab(p place) bool {
@@ -193,12 +252,92 @@ func (a *App) activateTab(p place) bool {
 	if s.tabIndex(p) < 0 {
 		return false
 	}
+	if p.isHome() {
+		if !a.leaveDocumentFor(func() { a.activateTab(p) }) {
+			return false
+		}
+		a.showHomeTabPlace(p)
+		return true
+	}
 	sp := a.state.Get(p.space)
 	if sp == nil || !a.showIn(sp, p.rel) {
 		return false
 	}
 	a.noteShownTab(sp, p.rel)
 	return true
+}
+
+// leaveDocumentFor flushes or confirms the document on screen before something
+// else replaces it. A deferred answer rebuilds through proceed.
+func (a *App) leaveDocumentFor(proceed func()) bool {
+	if a.doc == nil && a.split == nil {
+		return true
+	}
+	if a.autosaveEnabled() {
+		return a.flush()
+	}
+	return a.confirmLeaveDocs(a.leavingCurrentDoc(), proceed)
+}
+
+// openHomeTab shows the Space Desk in a tab: the open one, unless newTab asks
+// for another as the toolbar's menu does.
+func (a *App) openHomeTab(newTab bool) {
+	defer a.modelChanged()
+	sp := a.state.ActiveSpace()
+	if sp == nil || sp.IsExternal() {
+		return
+	}
+	if !a.leaveDocumentFor(func() { a.openHomeTab(newTab) }) {
+		return
+	}
+	a.finishSpaceEdit()
+	a.focus = false
+	a.clearLibraryState()
+	a.moreMenuOpen = false
+	a.peek = false
+	a.peekLeave = time.Time{}
+	s := a.session(sp.ID)
+	var p place
+	if !newTab {
+		if s.activeTab != nil && s.activeTab.isHome() {
+			p = *s.activeTab
+		} else if i := s.homeTabIndex(); i >= 0 {
+			p = s.tabs[i].place
+		}
+	}
+	if !p.isHome() {
+		p = a.newHomePlace(sp.ID)
+		s.addHomeTab(p)
+	}
+	a.showHomeTabPlace(p)
+}
+
+// showHomeTabPlace makes home tab p the one shown. It only swaps the view: the
+// space's draft and the Desk's overlays survive switching away and back.
+func (a *App) showHomeTabPlace(p place) {
+	sp := a.state.Get(p.space)
+	s := a.sessions[p.space]
+	if sp == nil || s == nil || s.tabIndex(p) < 0 {
+		return
+	}
+	if a.updates.whatsNewOpen {
+		a.closeWhatsNew()
+	}
+	// Always, even without a split: suspendSplit captures the reading position
+	// of the document being left, which the desk tab would otherwise lose.
+	a.suspendSplit()
+	prev := a.doc
+	a.syncOpen()
+	if len(a.history) > 0 && a.at < len(a.history) {
+		a.history = a.history[:a.at+1]
+	}
+	a.at = len(a.history)
+	s.activateTab(p)
+	s.doc = nil
+	s.desk = true
+	a.doc = nil
+	a.retireClosedDocuments(prev)
+	a.modelChanged()
 }
 func (a *App) closeActiveTab() {
 	sp := a.state.ActiveSpace()

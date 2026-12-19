@@ -103,7 +103,9 @@ type Space struct {
 type DocumentTab struct {
 	Space string `json:"space"`
 	Path  string `json:"path"`
-	Fixed bool   `json:"fixed,omitempty"`
+	// Home marks a tab showing the space's Space Desk; Path stays empty.
+	Home  bool `json:"home,omitempty"`
+	Fixed bool `json:"fixed,omitempty"`
 }
 type TabState struct {
 	Open   []DocumentTab `json:"open,omitempty"`
