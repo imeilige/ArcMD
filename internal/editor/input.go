@@ -97,6 +97,16 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		return true
 	}
 	e.sync()
+	if ev.Kind == canvasinput.PointerDown && ev.Button == 0 || (ev.Kind == canvasinput.PointerMove || ev.Kind == canvasinput.PointerUp) {
+		child, x0, y0 := e.noteSectionAt(ev.X, ev.Y)
+		if child != nil {
+			ev.X -= x0
+			ev.Y = ev.Y - y0 + child.Scroll.Y()
+			if child.input(ev, read, write, open) {
+				return true
+			}
+		}
+	}
 	if ev.Button == 0 {
 		switch ev.Kind {
 		case canvasinput.PointerDown:
@@ -385,6 +395,10 @@ func (e *Editor) command(command string, read func() string, write func(string))
 	// Copy leaves the page where the reader scrolled, even when the
 	// selected text is now offscreen.
 	if command == "copy" {
+		if child := e.noteSectionCopyChild(); child != nil {
+			child.copySelection(write)
+			return true
+		}
 		if len(e.blocks.ids) > 0 {
 			e.copyBlocks(e.BlockSelection(), write)
 			return true
@@ -399,6 +413,10 @@ func (e *Editor) command(command string, read func() string, write func(string))
 		return true
 	}
 	if command == "copyPlain" {
+		if child := e.noteSectionCopyChild(); child != nil {
+			child.copyPlainSelection(write)
+			return true
+		}
 		if len(e.blocks.ids) > 0 {
 			e.copyBlocksPlain(e.BlockSelection(), write)
 			return true

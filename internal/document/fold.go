@@ -29,7 +29,7 @@ func isFoldableCode(b *Block) bool {
 }
 
 func canHoldFold(b *Block) bool {
-	return b != nil && (b.Kind == "heading" || isListKind(b.Kind) || b.Kind == "toggle" || isFoldableCode(b))
+	return b != nil && (b.Kind == "heading" || isListKind(b.Kind) || b.Kind == "toggle" || b.Kind == "quote" || (b.Kind == "image" && strings.Contains(b.URL, "#")) || isFoldableCode(b))
 }
 
 // foldReach is how many blocks after blocks[i] it hides when folded.
@@ -51,6 +51,10 @@ func foldReach(blocks []*Block, i int) int {
 			}
 		case b.Kind == "toggle":
 			if next.Indent <= b.Indent {
+				return n
+			}
+		case b.Kind == "quote":
+			if next.Kind != "quote" {
 				return n
 			}
 		default:
@@ -88,10 +92,12 @@ func (d *Document) CanFold(id string) bool {
 				continue
 			}
 			switch {
-			case b.Kind == "heading" || b.Kind == "toggle" || isFoldableCode(b):
+			case b.Kind == "heading" || b.Kind == "toggle" || isFoldableCode(b) || b.Kind == "image" && strings.Contains(b.URL, "#"):
 				return true
 			case isListKind(b.Kind):
 				return b.Folded || i+1 < len(list) && list[i+1].Kind != "heading" && list[i+1].Indent > b.Indent
+			case b.Kind == "quote":
+				return b.Folded || i+1 < len(list) && list[i+1].Kind == "quote"
 			}
 			return false
 		}
@@ -105,7 +111,7 @@ func (d *Document) FoldableBlocks() map[string]bool {
 	out := make(map[string]bool)
 	for _, list := range siblingLists(d) {
 		for i, b := range list {
-			if b.Kind == "heading" || b.Kind == "toggle" || isFoldableCode(b) || isListKind(b.Kind) && (b.Folded || i+1 < len(list) && list[i+1].Kind != "heading" && list[i+1].Indent > b.Indent) {
+			if b.Kind == "heading" || b.Kind == "toggle" || isFoldableCode(b) || b.Kind == "image" && strings.Contains(b.URL, "#") || b.Kind == "quote" && (b.Folded || i+1 < len(list) && list[i+1].Kind == "quote") || isListKind(b.Kind) && (b.Folded || i+1 < len(list) && list[i+1].Kind != "heading" && list[i+1].Indent > b.Indent) {
 				out[b.ID] = true
 			}
 		}

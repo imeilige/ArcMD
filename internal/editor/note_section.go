@@ -57,6 +57,7 @@ type noteSectionCache struct {
 	card     *CardEmbedMeta
 	editor   *Editor
 	options  Options
+	folded   bool
 }
 
 const (
@@ -90,6 +91,9 @@ func (e *Editor) noteSectionsStale() bool {
 		message := e.noteSectionState(cached.ref, &section, err)
 		if cached.revision != section.Revision || cached.key != section.Key || cached.err != message {
 			return true
+		}
+		if cached.folded {
+			continue
 		}
 		if child := cached.editor; child != nil {
 			for _, resource := range child.images {
@@ -150,8 +154,13 @@ func (e *Editor) layoutNoteSection(r *row, options Options, gap float32) float32
 		}
 		e.noteSections[cacheKey] = cached
 	}
+	cached.folded = r.leaf.Block.Folded
 	r.noteSection = cached
 	r.noteSectionKey = cacheKey
+	if cached.folded {
+		r.rect.H = 36 + gap
+		return r.rect.H
+	}
 	height := float32(88)
 	if child := cached.editor; child != nil {
 		childOptions := section.Options
@@ -244,7 +253,7 @@ func (e *Editor) paintNoteSection(painter *ui.Painter, bounds ui.Rect, r row, th
 		if r.noteSection.err != "" {
 			message := textlayout.ShapeText(r.noteSection.err, s.Of(s.Font("system-ui"), s.FontSize(13)), max(20, box.W-28))
 			message.Draw(painter, box.X+14, box.Y+46, theme.TextMuted)
-		} else if child := r.noteSection.editor; child != nil {
+		} else if child := r.noteSection.editor; child != nil && !r.noteSection.folded {
 			contentTop := r.rect.Y + deltaY + 36
 			child.Scroll.SetY(min(child.contentEnd, max(0, e.Scroll.Y()-contentTop)))
 			child.viewport = max(0, min(child.contentEnd, e.Scroll.Y()+e.viewport-contentTop)-child.Scroll.Y())
@@ -302,12 +311,28 @@ func (e *Editor) noteSectionControls(options *Options, layout *ui.Signal[uint64]
 			e.cardEmbedControls(item.id, ref, box, item.card)
 			return
 		}
+		folded := false
+		if idx, ok := e.rowIDs[item.id]; ok {
+			folded = e.indexedRow(idx).leaf.Block.Folded
+		}
+		foldLabel := i18n.T("折叠嵌入章节")
+		if folded {
+			foldLabel = i18n.T("展开嵌入章节")
+		}
+		fold := ui.ButtonBase().Key("note-fold:"+item.id).Style(s.Position(s.Absolute), s.Left(box.X+8), s.Top(box.Y+7), s.Width(22), s.Height(22), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Label(foldLabel).Tooltip(foldLabel)
+		fold.Style(s.Hover(s.Background(e.page.Hover)))
+		foldIcon := iconChevron
+		if folded {
+			foldIcon = iconChevronRight
+		}
+		fold.Children(func() { ui.Icon(foldIcon).Style(s.FontSize(12), s.TextColor(e.page.Caption)) })
+		fold.OnClick(func() { e.toggleNoteSectionFold(item.id) })
 		const revealW = float32(104)
 		width := box.W
 		if item.reveal {
 			width = max(0, box.W-revealW-10)
 		}
-		button := ui.ButtonBase().Key("note-source:"+item.id).Style(s.Position(s.Absolute), s.Left(box.X), s.Top(box.Y), s.Cursor(s.CursorPointer)).Style(s.Width(width), s.Height(36)).
+		button := ui.ButtonBase().Key("note-source:"+item.id).Style(s.Position(s.Absolute), s.Left(box.X+38), s.Top(box.Y), s.Cursor(s.CursorPointer)).Style(s.Width(max(0, width-38)), s.Height(36)).
 			Label(i18n.T("打开引用章节") + " " + ref).Tooltip(i18n.T("打开源文档并定位章节"))
 		button.OnClick(func() {
 			e.openNoteSection(ref)
@@ -324,6 +349,43 @@ func (e *Editor) noteSectionControls(options *Options, layout *ui.Signal[uint64]
 			})
 		}
 	})
+}
+
+func (e *Editor) toggleNoteSectionFold(id string) {
+	if !e.Engine.Doc.CanFold(id) {
+		return
+	}
+	e.Engine.ToggleFold(id)
+	e.sync()
+	e.ready = false
+}
+
+func (e *Editor) noteSectionCopyChild() *Editor {
+	for _, cached := range e.noteSections {
+		if cached.editor == nil {
+			continue
+		}
+		if sel := cached.editor.Selection().Range; sel.Start != sel.End {
+			return cached.editor
+		}
+	}
+	return nil
+}
+
+func (e *Editor) noteSectionAt(x, y float32) (*Editor, float32, float32) {
+	for _, index := range e.noteSectionRows {
+		r := e.indexedRow(index)
+		if r.noteSection == nil || r.noteSection.folded || r.noteSection.editor == nil {
+			continue
+		}
+		child := r.noteSection.editor
+		dx, dy := e.visualOffset(*r)
+		x0, y0 := r.rect.X+dx, r.rect.Y+dy+36
+		if x >= x0 && x <= x0+r.rect.W && y >= y0 && y <= y0+child.contentEnd {
+			return child, x0, y0
+		}
+	}
+	return nil, 0, 0
 }
 
 // noteSectionIdle is how long typing must pause before a reference closed by

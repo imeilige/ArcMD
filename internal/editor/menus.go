@@ -1151,6 +1151,11 @@ func (e *Editor) blockMenu(surface ui.Element) {
 							}
 						}
 						glassMenuSeparator(pal)
+						if b.Kind == "quote" || isNoteSectionEmbed(b) {
+							hover(e.glassMenuRow("bm-copy-quote", iconQuote, mygostyle.Color{}, i18n.T("复制引用内容"), "", glassRowOpts{}, pal), "").OnClick(func() {
+								act(func() { e.copyQuoteContent(id, e.services.WriteClipboard) })()
+							})
+						}
 						for _, row := range []struct {
 							key, label string
 							icon       *ui.SVG
@@ -1318,6 +1323,30 @@ func (e *Editor) copyBlockContent(id string) {
 	e.copySelection(e.services.WriteClipboard)
 	e.SetSelection(anchor, caret)
 	e.Explicit = explicit
+}
+
+// copyQuoteContent copies selected text from an embedded reference when one is
+// selected; otherwise it copies the referenced block as plain Markdown.
+func (e *Editor) copyQuoteContent(id string, write func(string)) {
+	if write == nil {
+		return
+	}
+	for _, cached := range e.noteSections {
+		if cached.editor == nil {
+			continue
+		}
+		if sel := cached.editor.Selection().Range; sel.Start != sel.End {
+			cached.editor.copyPlainSelection(write)
+			return
+		}
+	}
+	if b := e.blockByID(id); b != nil {
+		if b.Kind == "quote" {
+			e.copyBlocksPlain([]string{id}, write)
+			return
+		}
+		e.copyBlockContent(id)
+	}
 }
 
 func (e *Editor) selMenuOpen() bool { return e.selTurnOpen || e.selAlignOpen }

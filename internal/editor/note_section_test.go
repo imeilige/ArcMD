@@ -148,6 +148,35 @@ func TestNoteSectionControlsLeaveOrdinaryRowsUntouched(t *testing.T) {
 	}
 }
 
+func TestNoteSectionFoldCollapsesContentAndPersists(t *testing.T) {
+	ed := New("![[Source#Details]]")
+	tester := ui.NewTester(func() {
+		context := ui.Current()
+		View(ed, Options{Width: 800, Theme: context.Theme(), LoadNoteSection: func(ref string) (NoteSection, error) {
+			return NoteSection{Document: ImportMarkdown("## Details\n\nA long paragraph."), Key: ref, Revision: 1}, nil
+		}})
+	}, 800, 700)
+	tester.Frame()
+	if len(ed.rows) != 1 {
+		t.Fatalf("expected one embedded row, got %d", len(ed.rows))
+	}
+	id := ed.Doc.Blocks[0].ID
+	expanded := ed.rows[0].rect.H
+	ed.toggleNoteSectionFold(id)
+	tester.Frame()
+	if !ed.Doc.Blocks[0].Folded || ed.rows[0].rect.H >= expanded {
+		t.Fatalf("fold did not collapse: folded=%v height=%v expanded=%v", ed.Doc.Blocks[0].Folded, ed.rows[0].rect.H, expanded)
+	}
+	encoded, err := ed.Doc.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := document.Decode(encoded)
+	if err != nil || !decoded.Blocks[0].Folded {
+		t.Fatalf("fold state did not round trip: err=%v", err)
+	}
+}
+
 func TestNoteSectionTypingAndComposition(t *testing.T) {
 	for _, mode := range []string{"typing", "composition"} {
 		t.Run(mode, func(t *testing.T) {
