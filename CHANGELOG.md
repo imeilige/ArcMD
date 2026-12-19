@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.4
+
+个人分支版本，基于上游 0.9.4，新增本地功能并保持个人化约定：
+
+- 永久移除小海狸桌宠、App 在线更新与插件自动更新；内部更新页只保留只读 CHANGELOG。
+- 本地功能：今日笔记设置、侧边栏「全部折叠」、`Cmd+X` 剪切整行、查找/替换历史、可配置窗口最小宽度、网页剪藏隐藏 tooltip/glossary 清理。
+- 本地功能：嵌入引用章节折叠与复制引用内容、搜索「仅索引文件名」规则、附件单目标引用扫描与 `internal/diag` 慢操作日志、可选内存 profile（`ARCMD_MEM_PROFILE_DIR`）。
+- 本地功能：每空间文档标签页、标签批量关闭、Space Home 标签与拖拽排序。
+
 ## 0.9.4
 <!-- arcmd-release: icon=✨ cover=gradient:sea -->
 
