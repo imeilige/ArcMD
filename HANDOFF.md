@@ -25,14 +25,27 @@
 | `Cmd+X` 剪切整行 | `836e38e` | 已移植 `770b942` | `go test ./internal/editor -run TestCmdXCuts` 通过 |
 | 今日笔记设置（目录/命名/标题/模板） | `0b08a86` | 已移植 `028e4e9` | `go test ./internal/templates ./internal/app -run 'Daily|Template|Settings'` 通过；尚未做真实界面目检 |
 | 侧边栏「全部折叠」 | `0b08a86` | 已移植 `028e4e9` | 构建通过；尚未做真实界面目检 |
-| 每空间文档标签页 | `06bd816` | 待移植 | — |
-| 标签批量关闭命令 | `b2b6ea3` | 待移植 | — |
-| Space Home 标签与标签拖拽排序 | `af83966` | 待移植 | — |
-| 嵌入引用章节折叠 / 复制引用内容 | `f36dee3` | 待移植 | — |
-| 搜索索引「仅索引文件名」规则 | `f36dee3` | 待移植 | — |
-| 附件单目标引用扫描 | `29644e7` | 待移植 | — |
-| `internal/diag` 慢操作日志 | `29644e7` | 待移植 | — |
-| 可选内存 profile | `f36dee3` | 待移植 | — |
+| 每空间文档标签页 | `06bd816` | 已移植 `efc63c5` | 全量 `go test ./...` 通过；Snapshot `tab-strip.png` 目检 |
+| 标签批量关闭命令 | `b2b6ea3` | 已移植 `3e6db90` | 同上；Snapshot `tab-batch-menu-640.png` 目检 |
+| Space Home 标签与标签拖拽排序 | `af83966` | 已移植 `8e3b350` + `939d498` | 同上；拖拽顺序与落盘顺序有 Tester 测试 |
+| 嵌入引用章节折叠 / 复制引用内容 | `f36dee3` | 已移植 `7533914` | `go test ./internal/editor ./internal/document` 通过 |
+| 搜索索引「仅索引文件名」规则 | `f36dee3` | 已移植 `1bcda14` | `go test ./internal/search ./internal/prefs` 通过 |
+| 附件单目标引用扫描 | `29644e7` | 已移植 `305ce93` | `go test ./internal/app -run 'Image|Attachment'` 通过 |
+| `internal/diag` 慢操作日志 | `29644e7` | 已移植 `305ce93` | `go test ./internal/diag` 通过；`ARCMD_DIAG` 显式启用 |
+| 可选内存 profile | `f36dee3` | 已移植 `d09ea6c` | `ARCMD_MEM_PROFILE_DIR` 显式启用；`-race` 通过 |
+
+## 版本与收尾
+
+- 版本按个人分支约定取 `1.9.4`（上游 0.9.4 的 `0.x.y` → `1.x.y`），已同步 `mygo.json`、`internal/app.Version`、`internal/agentmcp/mcp.go`、`README.md` / `README.en.md` 徽章与页脚、`docs/building.md`、`CHANGELOG.md`（`e3a5a43`）。
+- `tools/ci` 不再收集更新清单/增量包（本分支没有在线更新），`TestUpdateFiles` 按此改写（`1606ca9`）。
+- 标签条与窗口红绿灯对齐（分屏内标签条 36 高，与首行同中心线，`e41d50f`）；窄窗标签条限制在工具栏槽位内（`5ac71a8`）。
+
+## 验证结果（2026-12-20）
+
+- 已测试：`gofmt -l .` 无输出、`go vet ./...` 通过、`go test ./...` 49 个包全绿、`GOOS=linux/windows CGO_ENABLED=0 go build ./...` 通过。
+- 已打包：`dist/darwin-arm64/ArcMD.app`、`dist/darwin-arm64/arcmd-1.9.4-arm64.dmg`（23.1 MB），`codesign --verify --deep --strict` 通过，Info.plist 版本 1.9.4，DMG 内含 `ArcMD.app` 与指向 `/Applications` 的快捷方式。
+- 未测试：真实 macOS 窗口内逐项点击（标签拖拽手感、Space Home 标签、引用折叠、搜索规则设置页、今日笔记设置、查找/替换历史）；未做真机多屏/全屏切换目检。
+- 签名说明：本机只有 `Apple Development` 身份，没有 `Developer ID Application`，因此 DMG 用开发证书签名、`-skip-notarize` 跳过公证；正式分发前需用 Developer ID 重签并公证。
 | 移除 App 在线更新与插件自动更新 | 本分支移植 | 已完成 `a5064f7` | `gofmt -l .`、`go build ./...`；`go test ./internal/app ./internal/update ./internal/plugin ./internal/prefs -count=1` 通过 |
 
 ## 放弃清单（上游已实现/已被取代）
