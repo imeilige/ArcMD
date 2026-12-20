@@ -44,11 +44,12 @@
 
 - 标签条从工具栏地址槽位移到工具栏之上的独立一行（`e75e42e`），地址/路径行恢复：普通模式自上而下为「标签行 46 → 路径行 46 → 文档卡片」，分屏时标签行立在面板上方。
 - 标签样式按旧版：等宽（96–196）、选中项为白纸卡片（圆角 7、1px 描边、贴住轨道下缘）、未选中仅文字与分隔细线、固定标签显示图钉、末端「＋」新建主页标签。轨道色 `tabTrackColor`（纸面混 14% 空间外壳色）。
-- 已知未修：`TestSourceSplitTableAndCodeClickExactAlignment` 在文档尾部超出 8 DIP 容差（45 DIP）。原因是标签行让预览视口矮 46，源码/预览的滚动锚点映射（`buildSourceScrollAnchors` 的按比例插值）在文档末尾逼近 `MaxY()` 时不再严格对齐，属于既有启发式映射的边界，非本次布局错误。另两个用例 `TestSourceSplitDividerDragAfterWheelKeepsAlignment` 已通过。
+- 对齐修复（`6b631fe`）：此前 `TestSourceSplitTableAndCodeClickExactAlignment` 在末尾超出 8 DIP 容差（45 DIP）。实测根因不是标签行高度，而是源码点击后的两次偏移叠加：① 定位用的是点击处理时的滚动值，源码栏随后为露出光标自己又滚了 18.7 DIP；② 源码栏滚动触发的跟随逻辑用 `buildSourceScrollAnchors` 的按比例插值覆盖了刚做的精确对齐（−26.6 DIP）。现在点击驱动精确对齐时记下待定标记，等源码栏滚动落定后按落定滚动值重跑精确对齐（`realignClickedSourceLine`），不再退回插值。已实测源码与预览均落在 514.9 DIP，误差 0。
+- 窄窗标签条与红绿灯重叠已修（`dfbc995`）：侧边栏折叠时标签行按 `bar.Left + 4 + 30 + 2` 让出窗口按钮与工具栏展开按钮，640 宽截图目检通过。
 
 ## 验证结果（2026-12-20）
 
-- 已测试：`gofmt -l .` 无输出、`go vet ./...` 通过、`go test ./...` 49 个包全绿、`GOOS=linux/windows CGO_ENABLED=0 go build ./...` 通过。
+- 已测试：`gofmt -l .` 无输出、`go vet ./...` 通过、`go test ./...` 49 个包全绿、`GOOS=linux/windows CGO_ENABLED=0 go build ./...` 通过（`6b631fe` / `dfbc995` 之后重跑）。
 - 已打包：`dist/darwin-arm64/ArcMD.app`、`dist/darwin-arm64/arcmd-1.9.4-arm64.dmg`（23.1 MB），`codesign --verify --deep --strict` 通过，Info.plist 版本 1.9.4，DMG 内含 `ArcMD.app` 与指向 `/Applications` 的快捷方式。
 - 未测试：真实 macOS 窗口内逐项点击（标签拖拽手感、Space Home 标签、引用折叠、搜索规则设置页、今日笔记设置、查找/替换历史）；未做真机多屏/全屏切换目检。
 - 签名说明：本机只有 `Apple Development` 身份，没有 `Developer ID Application`，因此 DMG 用开发证书签名、`-skip-notarize` 跳过公证；正式分发前需用 Developer ID 重签并公证。
