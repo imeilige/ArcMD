@@ -1308,9 +1308,6 @@ func TestSpaceHomeShortcutsDoNotSwallowTyping(t *testing.T) {
 		sp.Theme.TimeGradient = false
 		sp.Theme.Noise = 0
 	}
-	if a.prefs != nil {
-		a.prefs.PetHidden = true
-	}
 	a.pluginsUI.sync = true
 	t.Cleanup(a.closePlugins)
 

@@ -194,11 +194,6 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	})
 	a.mainWindowButtons()
 	a.modalView(func() bool { return a.folded() && !a.library.open && !a.focus && a.sidebarAutoPeekEnabled() }, a.peekSidebar)
-	ui.DynamicOn(func() bool { a.watchModel(); return a.petEnabled() && !a.tour.open }, func(on bool) {
-		if on {
-			a.petView()
-		}
-	})
 	type commentPopKey struct {
 		open, composing bool
 		doc             *document

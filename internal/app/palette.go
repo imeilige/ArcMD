@@ -461,17 +461,6 @@ func (a *App) actions() []action {
 		backlinksCmd = i18n.T("显示底部反向链接")
 	}
 	cmd(backlinksCmd, "", a.toggleBacklinks)
-	petCmd := i18n.T("隐藏小海狸伙伴")
-	if a.prefs.PetHidden {
-		petCmd = i18n.T("显示小海狸伙伴")
-	}
-	cmd(petCmd, "", a.togglePet)
-	if a.petEnabled() {
-		cmd(i18n.T("摸摸小海狸"), "", a.petPokeNow)
-		if a.prefs != nil && a.prefs.PetCustomPos {
-			cmd(i18n.T("重置小海狸位置"), "", a.resetPetPosition)
-		}
-	}
 	space := i18n.T("开启中英文自动加空格")
 	if a.prefs.AutoSpace {
 		space = i18n.T("关闭中英文自动加空格")

@@ -1231,9 +1231,6 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page, metrics *ui.Signal[s
 					userInput()
 					alignRefinePending = false
 					d.sourceActiveSide = sourceSideCode
-					if !d.ed.ReadOnly && ev.Text != "" {
-						a.petOnActivity(editor.ActivityType)
-					}
 				case ui.InputKeyDown:
 					userInput()
 					if ev.Key == ui.KeyPageUp || ev.Key == ui.KeyPageDown {
@@ -1241,14 +1238,6 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page, metrics *ui.Signal[s
 					}
 					alignRefinePending = false
 					d.sourceActiveSide = sourceSideCode
-					if !d.ed.ReadOnly {
-						switch ev.Key {
-						case ui.KeyEnter:
-							a.petOnActivity(editor.ActivityEnter)
-						case ui.KeyBackspace, ui.KeyDelete:
-							a.petOnActivity(editor.ActivityDelete)
-						}
-					}
 				case ui.InputCommand:
 					userInput()
 					alignRefinePending = false

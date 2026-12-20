@@ -598,7 +598,6 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		LineHeight:         a.prefs.ReadingLine(),
 		Zoom:               a.pageZoomFor(d),
 		OnZoom:             func(z float32) { a.setPageZoomFor(d, z) },
-		OnActivity:         a.petOnActivity,
 		FontFamily:         a.prefs.BodyFamily(),
 		CodeFontFamily:     a.prefs.CodeFamily(),
 		FontRevision:       a.fonts.revision,

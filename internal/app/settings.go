@@ -752,9 +752,6 @@ func (a *App) settingsGeneral(pal settingsLook) {
 	settingsDivider(pal)
 	settingsToggleRow(pal, "draw-annotations", i18n.T("打开文档时画出手绘标注"), i18n.T("页面上的标注依次画出来；减弱动态效果时直接显示。"), &a.prefs.DrawAnnotations, a.savePrefs)
 	settingsDivider(pal)
-	petOn := !a.prefs.PetHidden
-	settingsToggleRow(pal, "beaver-pet", i18n.T("显示小海狸伙伴"), i18n.T("在窗口角落陪伴写作，随打字、AI 问答与点击做出互动；可自由拖动位置。"), &petOn, a.togglePet)
-	settingsDivider(pal)
 	dim := !a.prefs.NoDim
 	settingsToggleRow(pal, "dim", i18n.T("专注模式淡化其他段落"), i18n.T("专注模式（")+a.keyLabel("focus")+i18n.T("）下只突出光标所在的段落。"), &dim, a.toggleDim)
 	settingsDivider(pal)

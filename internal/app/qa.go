@@ -878,11 +878,6 @@ func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error
 		t.stopped = true
 	case err != nil:
 		t.err = err
-		a.petOnAIError()
-	default:
-		if !t.stopped {
-			a.petOnAIDone()
-		}
 	}
 	ts := a.now
 	if ts.IsZero() {

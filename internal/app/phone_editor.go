@@ -77,7 +77,6 @@ func (p *phoneUI) page(d *document) {
 					opts.Outline, opts.Minimap, opts.SetOutline = false, false, nil
 					opts.Footer, opts.OnAskAssistant, opts.OnCustomizeToolbar = nil, nil, nil
 					opts.RevealImage, opts.OpenImageExternal, opts.CanTrashImage = nil, nil, nil
-					opts.OnActivity = nil
 					return opts
 				}
 				editor.View(d.ed, ui.Untrack(config))

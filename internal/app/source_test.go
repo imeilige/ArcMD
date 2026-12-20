@@ -1384,9 +1384,6 @@ func TestSourceModeRemembersSplitAndSwapAcrossRestart(t *testing.T) {
 			sp.Theme.TimeGradient = false
 			sp.Theme.Noise = 0
 		}
-		if a.prefs != nil {
-			a.prefs.PetHidden = true
-		}
 		t.Cleanup(a.closePlugins)
 		tt := ui.NewTester(a.View, 1240, 820)
 		tt.SetLocale("zh-Hans")
