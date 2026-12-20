@@ -219,6 +219,7 @@ func (a *App) toggleSourceSplit(d *document) {
 		d.sourceActiveSide = sourceSideCode
 		d.sourceClickPending = false
 		d.previewClickPending = false
+		d.sourceAlignAfterScroll = false
 	}
 }
 
@@ -607,6 +608,7 @@ func (a *App) syncCodeToPreview(d *document, created bool) {
 			} else if anchor.BlockID != "" {
 				if hasTargetY {
 					d.sourcePreviewEd.LocateAnchorAt(anchor, frac, targetViewportY, clicked)
+					d.sourceAlignAfterScroll = clicked
 				} else {
 					d.sourcePreviewEd.LocateBlock(anchor.BlockID, frac, clicked)
 				}
@@ -621,6 +623,42 @@ func (a *App) syncCodeToPreview(d *document, created bool) {
 func (d *document) beginPreviewScroll() {
 	d.splitReturn = nil
 	d.sourceScrollLeader = sourceScrollPreview
+}
+
+// realignClickedSourceLine re-runs the exact eye-line alignment for the caret
+// line after the source pane finished its own click-induced scroll. Aligning
+// when the click was handled used the scroll position from before that reveal,
+// which is off by the reveal distance; the anchor interpolation used for
+// ordinary scrolling is proportional and drifts too far at deep offsets.
+func (a *App) realignClickedSourceLine(d *document, srcY float32) bool {
+	if d.sourcePreviewEd == nil || d.sourceLines.Count() == 0 || d.sourcePreviewMap == nil {
+		return false
+	}
+	vpH := a.sourceViewportHeightFor(d)
+	if vpH <= 96 {
+		return false
+	}
+	curLine, column := lineColAtRune(d.preview, d.sourceCaret)
+	if curLine < 1 {
+		return false
+	}
+	rowTop, _ := sourceCaretRow(d.sourceLines, curLine, column)
+	srcScreenY := sourcePadTop + rowTop - srcY
+	if srcScreenY < -8 || srcScreenY > vpH-16 {
+		return false
+	}
+	targetViewportY := min(max(srcScreenY, 12), vpH-32)
+	anchor, first, frac := d.sourcePreviewMap.AnchorAtRuneOffset(d.sourcePreviewEd.Doc, d.sourceCaret)
+	if first && d.sourcePreviewEd.Doc.Frontmatter != "" {
+		d.sourcePreviewEd.LocateFrontmatter(false)
+		return true
+	}
+	if anchor.BlockID == "" {
+		return false
+	}
+	d.sourcePreviewEd.LocateAnchorAt(anchor, frac, targetViewportY, false)
+	d.sourcePreviewLine = curLine
+	return true
 }
 
 func (a *App) sourcePreviewOptions(d *document, width float32) editor.Options {
@@ -751,6 +789,12 @@ func (a *App) sourceWorkspace(d *document, pg editor.Page, width func() float32)
 				}
 				if d.restorePreviewPosition() {
 					return
+				}
+				if d.sourceAlignAfterScroll {
+					d.sourceAlignAfterScroll = false
+					if a.realignClickedSourceLine(d, srcY) {
+						return
+					}
 				}
 				if targetPrevY, ok := a.mapSourceScrollToPreview(d, srcY); ok {
 					if abs32Doc(d.sourcePreviewEd.Scroll.Y()-targetPrevY) > 0.5 {

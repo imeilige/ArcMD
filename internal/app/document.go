@@ -182,6 +182,14 @@ type document struct {
 	sourceFlash                sourceFlashState
 	modeSwitchPending          bool
 	modeAt                     time.Time
+
+	// sourceAlignAfterScroll is set when a source-pane click aligned the
+	// preview to the clicked line but the source pane then scrolled on its own
+	// (caret reveal), invalidating the eye-line that alignment used. The next
+	// source scroll re-aligns exactly instead of following the approximate
+	// anchor interpolation.
+	sourceAlignAfterScroll bool
+
 	// conflict is set when the file changed elsewhere while the document
 	// has unsaved edits, diskNow holding what the file says; missing when
 	// the file went. Saving waits for the user either way (conflictBar).
@@ -2160,6 +2168,7 @@ func (d *document) releaseSourcePreview() {
 	d.sourceActiveSide = sourceSideCode
 	d.sourceClickPending = false
 	d.previewClickPending = false
+	d.sourceAlignAfterScroll = false
 	d.sourceInRichStreak = false
 	d.sourceRichReplacePending = false
 	d.sourceRichReplaceText = ""
