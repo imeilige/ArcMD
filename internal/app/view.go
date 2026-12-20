@@ -825,8 +825,14 @@ func (a *App) tabBar() bool {
 		if a.rightPanelShown > 0.5 {
 			right = 0
 		}
+		// A folded sidebar leaves the window buttons over the left edge, so the
+		// tabs start after them and after the toolbar's expand button.
+		left := float32(0)
+		if a.folded() {
+			left = bar.Left + 4 + 30 + 2
+		}
 		row := ui.Row().Key("document-tabs-row").Style(
-			style.Height(tabBarHeight), style.PaddingEnd(right),
+			style.PaddingStart(left), style.Height(tabBarHeight), style.PaddingEnd(right),
 			style.MinWidth(0), style.Background(track), style.Overflow(style.Clip),
 		).Draw(func(paint *ui.Painter, r ui.Rect) {
 			paint.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, style.Palette.Border.Alpha(0.35), 0)
