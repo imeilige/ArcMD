@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.6
+
+个人分支版本，继续清理上游带入的永久排除项：
+
+- 彻底移除小海狸桌宠：`internal/app/pet*.go`、`internal/app/assets/beaver-pet.png`、窗口角落的伙伴控件、设置项「显示小海狸伙伴」、命令栏的显示/隐藏/摸摸/重置位置命令、主题里的桌宠配色，以及 `prefs` 的 `petHidden` / `petCustomPos` / `petPosX` / `petPosY` 字段与对应 i18n 文案。
+- 移除编辑器专为桌宠加的输入活动钩子（`editor.Options.OnActivity`、`InputActivity` 与打字/回车/删除上报），正文、分屏源码栏、AI 问答都不再回调桌宠。
+- 空间主页、评论空状态与手机端首页的手绘小海狸插画（`internal/app/assets/beaver.png`）保留，它是品牌插画，不是桌宠。
+
 ## 1.9.5
 
 个人分支版本，在 1.9.4 之上整理标签行、空间主页与菜单：

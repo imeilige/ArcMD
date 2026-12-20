@@ -13,7 +13,7 @@ CGO_ENABLED=0 go run "github.com/egoist/mygo/cmd/mygo@${mygo_version}" build
 ```
 
 On Apple Silicon Macs, this writes `ArcMD.app` and
-`arcmd-1.9.5-arm64.dmg` into `dist/darwin-arm64/`. `mygo.json` configures
+`arcmd-1.9.6-arm64.dmg` into `dist/darwin-arm64/`. `mygo.json` configures
 Developer ID signing and Apple notarization (`arcmd-notary`); for local
 unsigned testing without the Developer ID certificate, pass
 `-sign - -skip-notarize`. Add `-platform darwin/universal` for a package
@@ -121,8 +121,8 @@ in ArcMD's read-only update log. Commit the prepared source,
 then push the matching tag:
 
 ```sh
-git tag v1.9.5
-git push origin v1.9.5
+git tag v1.9.6
+git push origin v1.9.6
 ```
 
 The workflow rejects mismatched tag/package/app versions. After every
@@ -157,7 +157,7 @@ gh secret set HOMEBREW_TAP_TOKEN --repo Ciao1019/ArcMD
 To regenerate the tap files locally from a release `SHA256SUMS.txt`:
 
 ```sh
-go run ./tools/ci homebrew 1.9.5 /path/to/SHA256SUMS.txt /path/to/homebrew-tap
+go run ./tools/ci homebrew 1.9.6 /path/to/SHA256SUMS.txt /path/to/homebrew-tap
 ```
 
 To reproduce a CI build locally (Go required):
