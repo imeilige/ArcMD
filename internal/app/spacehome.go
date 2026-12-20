@@ -135,19 +135,6 @@ type spaceHomeDocEntry struct {
 	links    int
 }
 
-type spaceHomeFolder struct {
-	rel          string
-	name         string
-	hueIdx       int
-	docCount     int
-	totalWords   int
-	lastModified time.Time
-	bars14       [14]int
-	recentTitles []string
-	items        []spaceHomeCard
-	subfolders   []string
-}
-
 const homeCalWeeks = 53
 
 type spaceHomeData struct {
@@ -161,7 +148,6 @@ type spaceHomeData struct {
 
 	allDocs    []spaceHomeDocEntry
 	cards      []spaceHomeCard
-	folders    []spaceHomeFolder
 	days7      [7]int
 	dates7     [7]time.Time
 	days30     [30]int
@@ -175,39 +161,23 @@ type spaceHomeData struct {
 }
 
 type spaceHomeState struct {
-	scroll           uistate.ScrollPosition
-	activeSpaceID    string
-	rangeMode        string // "today", "week", "month"
-	selectedDay      time.Time
-	footprintOpen    bool
-	footprintShown   bool
-	footprintHeight  float32
-	openFolder       string
-	openSubfolder    string
-	folderFilter     string
-	rowShown         [4]string
-	rowWasVisible    [4]bool
-	rowAnimating     [4]bool
-	rowMeasuredH     [4]float32
-	drawerAnimating  bool
-	lastOpenRowPlus1 int
-	revealActive     bool
-	revealPending    bool
-	revealStart      time.Time
-	revealAt         time.Time
-	revealLastY      float32
-	revealOverflow   float32
-	revealHeadroom   float32
-	morphView        homeMorphView
-	morphGrowing     bool
-	morphAction      homeMorphAction
-	morphMenuIdx     int
-	morphFocus       bool
-	submitPending    bool
-	successText      string
-	successAt        time.Time
-	beaverNodAt      time.Time
-	justCaptured     string
+	scroll          uistate.ScrollPosition
+	activeSpaceID   string
+	rangeMode       string // "today", "week", "month"
+	selectedDay     time.Time
+	footprintOpen   bool
+	footprintShown  bool
+	footprintHeight float32
+	morphView       homeMorphView
+	morphGrowing    bool
+	morphAction     homeMorphAction
+	morphMenuIdx    int
+	morphFocus      bool
+	submitPending   bool
+	successText     string
+	successAt       time.Time
+	beaverNodAt     time.Time
+	justCaptured    string
 
 	unlinkedOpen bool
 	hoverBarIdx  int
@@ -218,6 +188,18 @@ type spaceHomeState struct {
 	wanted     spaceHomeCacheKey
 	cacheKey   spaceHomeCacheKey
 	cache      spaceHomeData
+}
+
+func (a *App) footprintOpen() bool {
+	return a.prefs == nil || !a.prefs.FootprintClosed
+}
+
+func (a *App) setFootprintOpen(open bool) {
+	a.home.footprintOpen = open
+	if a.prefs != nil {
+		a.prefs.FootprintClosed = !open
+		a.savePrefs()
+	}
 }
 
 func (s *spaceHomeState) morphOpen() bool {
@@ -232,20 +214,9 @@ func (s *spaceHomeState) closeOverlays() {
 	s.submitPending = false
 	s.unlinkedOpen = false
 	s.submitPending = false
-	s.footprintOpen = false
 	s.footprintShown = false
 	s.footprintHeight = 0
 	s.selectedDay = time.Time{}
-	s.openSubfolder = ""
-	s.openFolder = ""
-	s.folderFilter = ""
-	s.rowShown = [4]string{}
-	s.rowWasVisible = [4]bool{}
-	s.rowMeasuredH = [4]float32{}
-	s.drawerAnimating = false
-	s.lastOpenRowPlus1 = 0
-	s.revealActive = false
-	s.revealPending = false
 }
 
 // isSpaceDeskActive reports whether the main content card is currently showing
@@ -585,19 +556,9 @@ func (a *App) spaceHomeView(sp *space.Space, cardWidth float32) {
 	h := &a.home
 	if h.activeSpaceID != sp.ID {
 		h.activeSpaceID = sp.ID
-		h.openFolder = ""
-		h.openSubfolder = ""
-		h.folderFilter = ""
-		h.footprintOpen = false
+		h.footprintOpen = a.footprintOpen()
 		h.footprintShown = false
 		h.footprintHeight = 0
-		h.rowShown = [4]string{}
-		h.rowWasVisible = [4]bool{}
-		h.rowMeasuredH = [4]float32{}
-		h.drawerAnimating = false
-		h.lastOpenRowPlus1 = 0
-		h.revealActive = false
-		h.revealPending = false
 		h.submitPending = false
 		h.selectedDay = time.Time{}
 	}
@@ -652,23 +613,10 @@ func (a *App) spaceHomeView(sp *space.Space, cardWidth float32) {
 		})
 	}
 	ui.Show(func() bool {
-		return canTakeDeskShortcuts() && (h.openFolder != "" || h.footprintOpen)
+		return canTakeDeskShortcuts() && h.footprintOpen
 	}, func() {
 		shortcut(ui.KeyEscape, func() {
-			if h.openFolder != "" {
-				if h.openSubfolder != "" {
-					h.openSubfolder = ""
-					h.folderFilter = ""
-				} else {
-					h.openFolder = ""
-					h.folderFilter = ""
-					h.lastOpenRowPlus1 = 0
-					h.revealActive = false
-					h.revealPending = false
-				}
-			} else {
-				h.footprintOpen = false
-			}
+			a.setFootprintOpen(false)
 		})
 	})
 	ui.Show(canTakeDeskShortcuts, func() {
@@ -678,11 +626,6 @@ func (a *App) spaceHomeView(sp *space.Space, cardWidth float32) {
 	pal := spaceDeskColors(a.look.Dark, a.look)
 	root := ui.ScrollView().Key("space-desk-scroll").Style(style.Grow(1), style.MinHeight(0), style.Background(pal.deskBg)).TrackScroll(h.scroll.Track())
 	size := root.Size()
-	ui.Watch(h.scroll.Y, func(y, _ float32) {
-		if h.revealActive && !h.revealPending && math.Abs(float64(y-h.revealLastY)) > 1.5 {
-			h.revealActive = false
-		}
-	})
 	type deskData struct {
 		width   float32
 		cache   spaceHomeCacheKey
@@ -710,8 +653,6 @@ func (a *App) spaceHomeView(sp *space.Space, cardWidth float32) {
 			innerMaxW := float32(1080)
 			contentW := min(innerMaxW, max(280, cardWidth-2*padX))
 
-			rootBounds := root.Bounds()
-
 			ui.Column().Key("space-desk-outer").Style(style.Width(style.Percent(100)), style.MinHeight(style.Percent(100)), style.Align(style.Center), style.Padding(padTop, padX, 24, padX)).Children(func() {
 				desk := ui.Column().Key("space-desk").Style(style.Width(contentW), style.Grow(1))
 				desk.Children(func() {
@@ -732,69 +673,8 @@ func (a *App) spaceHomeView(sp *space.Space, cardWidth float32) {
 						a.renderHomeRecentDocs(sp, data, pal, contentW, compact, now)
 					}
 
-					if len(data.folders) > 0 {
-						ui.Box().Style(style.Height(secGap))
-						a.renderHomeFolders(sp, data, pal, contentW, rootBounds, compact, now)
-					}
 				})
 			})
-		})
-		ui.Effect(func() {
-			a.watchModel()
-			if !h.revealActive {
-				return
-			}
-			uiNow := c.Now()
-			if h.openFolder == "" {
-				h.revealActive = false
-				h.revealPending = false
-				return
-			}
-			if !h.revealPending && math.Abs(float64(h.scroll.Y()-h.revealLastY)) > 1.5 {
-				h.revealActive = false
-				return
-			}
-			wantY := h.scroll.Y()
-			if h.revealOverflow > 0 && h.revealHeadroom > 0 {
-				wantY = min(h.scroll.MaxY(), h.scroll.Y()+min(h.revealOverflow, h.revealHeadroom))
-			}
-			if a.reduceMotion {
-				if h.revealPending {
-					h.revealPending = false
-					a.wakeModelAfter(time.Second / 60)
-				} else {
-					h.scroll.SetY(wantY)
-					h.revealLastY = h.scroll.Y()
-					h.revealActive = false
-				}
-				return
-			}
-			if h.drawerAnimating {
-				h.revealPending = false
-			}
-			dt := uiNow.Sub(h.revealAt).Seconds()
-			if dt < 0 {
-				dt = 0
-			} else if dt > 0.25 {
-				dt = 0.25
-			}
-			h.revealAt = uiNow
-			if dt > 0 && wantY > h.scroll.Y()+0.5 {
-				alpha := 1 - float32(math.Exp(-dt/0.075))
-				h.scroll.SetY(h.scroll.Y() + (wantY-h.scroll.Y())*alpha)
-			}
-			h.revealLastY = h.scroll.Y()
-			if uiNow.Sub(h.revealStart) > 950*time.Millisecond {
-				h.scroll.SetY(wantY)
-				h.revealLastY = h.scroll.Y()
-				h.revealActive = false
-			} else if h.revealPending || h.drawerAnimating || wantY > h.scroll.Y()+0.5 {
-				a.wakeModelAfter(time.Second / 60)
-			} else {
-				h.scroll.SetY(wantY)
-				h.revealLastY = h.scroll.Y()
-				h.revealActive = false
-			}
 		})
 	})
 }
@@ -900,7 +780,7 @@ func (a *App) renderDeskHeader(sp *space.Space, data spaceHomeData, pal spaceDes
 						}).Style(style.FontSize(11.5), style.TextColor(toggleInk), style.NoShrink(true))
 					})
 					toggle.OnClick(func() {
-						h.footprintOpen = !h.footprintOpen
+						a.setFootprintOpen(!h.footprintOpen)
 						a.modelChanged()
 					})
 				}
@@ -1671,7 +1551,7 @@ func (a *App) renderHomeHeatmapCard(sp *space.Space, data spaceHomeData, pal spa
 					ui.Icon(iconX).Style(style.FontSize(12), style.TextColor(pal.muted))
 				})
 				closeBtn.OnClick(func() {
-					h.footprintOpen = false
+					a.setFootprintOpen(false)
 					a.modelChanged()
 				})
 			})
@@ -1685,618 +1565,7 @@ var (
 	homeDrawerOpenAnim   = ui.Animation{Duration: 360 * time.Millisecond, Ease: ui.CubicBezier(0.32, 0.72, 0, 1)}
 	homeDrawerCloseAnim  = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.CubicBezier(0.32, 0.72, 0, 1)}
 	homeDrawerResizeAnim = ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.CubicBezier(0.32, 0.72, 0, 1)}
-	homeFolderLiftAnim   = ui.Animation{Duration: 340 * time.Millisecond, Ease: ui.CubicBezier(0.34, 1.3, 0.5, 1)}
 )
-
-func (a *App) renderHomeFolders(sp *space.Space, data spaceHomeData, pal spaceDeskPalette, contentW float32, rootBounds ui.Rect, compact bool, now time.Time) {
-	h := &a.home
-	h.rowAnimating = [4]bool{}
-	h.drawerAnimating = false
-	h.revealOverflow = 0
-	h.revealHeadroom = 0
-	rangeStart, rangeEnd := homeRangeBounds(h.rangeMode, h.selectedDay, now)
-	highlightDays := 7
-	if !h.selectedDay.IsZero() || h.rangeMode == "today" {
-		highlightDays = 1
-	} else if h.rangeMode == "month" {
-		highlightDays = 14
-	}
-
-	ui.Column().Key("home-folders").Style(style.Width(style.Percent(100)), style.Gap(10)).Children(func() {
-		ui.Row().Key("folders-head").Style(style.Width(style.Percent(100)), style.Align(style.Baseline), style.Justify(style.SpaceBetween)).Children(func() {
-			ui.Text(i18n.T("文件夹近况")).Style(style.FontSize(16.5), style.FontWeight(650), style.TextColor(pal.ink))
-			allBtn := ui.Box().Key("folders-all").Style(style.Padding(2, 6), style.Margin(0, -6, 0, 0), style.Radius(6), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("全部文档"))
-			allBtn.Style(style.Hover(style.Background(pal.subtleBg)))
-			allBtn.Children(func() {
-				ui.Text(i18n.T("全部文档")).Style(style.FontSize(12.5), style.FontWeight(550), style.TextColor(pal.accent), style.NoWrap(true))
-			})
-			allBtn.OnClick(func() {
-				a.openPalette()
-			})
-		})
-
-		cols := 4
-		if contentW < 480 {
-			cols = 1
-		} else if contentW < 860 {
-			cols = 2
-		}
-		const gap = float32(16)
-		colW := (contentW - gap*float32(max(0, cols-1))) / float32(max(1, cols))
-
-		for start := 0; start < len(data.folders); start += cols {
-			rowIdx := start / cols
-			end := min(len(data.folders), start+cols)
-			rowFolders := data.folders[start:end]
-
-			rowGroup := ui.Column().Key(fmt.Sprintf("folder-row-group-%d", start)).Style(style.Width(style.Percent(100)))
-
-			rowGroup.Children(func() {
-				ui.Box().Key(fmt.Sprintf("folder-row-%d", start)).Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(gap), style.Width(style.Percent(100))).Children(func() {
-					for _, f := range rowFolders {
-						a.renderFolderCard(f, rowIdx, pal, highlightDays, rangeStart, rangeEnd, now)
-					}
-				})
-
-				slot := ui.Column().Key(fmt.Sprintf("folder-drawer-slot-%d", start)).Style(style.Width(style.Percent(100)), style.NoShrink(true))
-				selected := func() string {
-					a.watchModel()
-					for _, f := range rowFolders {
-						if f.rel == h.openFolder {
-							return f.rel
-						}
-					}
-					return ""
-				}
-				slot.Children(func() {
-					homeDrawer(selected, func(key string) ui.Element {
-						col := slices.IndexFunc(rowFolders, func(f spaceHomeFolder) bool { return f.rel == key })
-						arrow := colW*(float32(col)+.5) + float32(col)*gap
-						drawer := ui.Column().Style(style.Width(style.Fill), style.NoShrink(true))
-						drawer.Children(func() {
-							type filter struct{ folder, kind string }
-							ui.DynamicOn(func() filter { a.watchModel(); return filter{h.openSubfolder, h.folderFilter} }, func(filter) {
-								a.renderExpandedFolderDrawer(sp, rowFolders[col], arrow, contentW, pal, compact, now, 1, true)
-							})
-						})
-						return drawer
-					}, func(key string, height float32, moving bool) {
-						visible := key != ""
-						if rowIdx < len(h.rowShown) {
-							h.rowWasVisible[rowIdx] = visible
-							h.rowMeasuredH[rowIdx] = height
-							h.rowShown[rowIdx] = key
-							h.rowAnimating[rowIdx] = moving
-							h.drawerAnimating = slices.Contains(h.rowAnimating[:], true)
-						}
-						if visible && h.revealActive && h.revealPending {
-							rowGroup.ScrollIntoView(ui.ScrollIntoViewOptions{})
-							h.revealPending = false
-						}
-					})
-				})
-			})
-		}
-	})
-}
-
-func homeFolderStatus(f spaceHomeFolder, now time.Time) (string, bool) {
-	if f.docCount == 0 || f.lastModified.IsZero() {
-		return i18n.T("还没有文档"), false
-	}
-	if sameCalendarDay(f.lastModified, now) {
-		return i18n.T("今天更新"), true
-	}
-	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	modDay := time.Date(f.lastModified.Local().Year(), f.lastModified.Local().Month(), f.lastModified.Local().Day(), 0, 0, 0, 0, now.Location())
-	days := int(todayStart.Sub(modDay) / (24 * time.Hour))
-	if days <= 6 {
-		return i18n.T("本周更新"), true
-	}
-	return fmt.Sprintf(i18n.T("%d 天前"), days), true
-}
-
-func (a *App) renderFolderCard(f spaceHomeFolder, rowIdx int, pal spaceDeskPalette, highlightDays int, rangeStart, rangeEnd, now time.Time) {
-	c := ui.Current()
-	h := &a.home
-	fc := homeFolderPalette(f.hueIdx, pal.dark)
-	expanded := func() bool { a.watchModel(); return h.openFolder == f.rel }
-
-	card := ui.Column().Key("folder:"+f.rel).Style(style.Padding(14, 0, 0, 0), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(f.name)
-	over := hoverState(card)
-	lift := ui.AnimateTo(func() float32 { a.watchModel(); return b2f(over.Get() || h.openFolder == f.rel) }, homeFolderLiftAnim)
-	ui.Effect(func() { lift.Get(); card.Repaint() })
-	card.Draw(func(p *ui.Painter, r ui.Rect) {
-		// Top-left folder tab
-		p.Fill(ui.Rect{X: r.X + 14, Y: r.Y, W: 64, H: 20}, fc.tab, 8)
-		// Top-right peeking paper sheets
-		liftY := -3.5 * lift.Peek()
-		sheet1 := ui.Rect{X: max(r.X+88, r.X+r.W-72), Y: r.Y + 4 + liftY, W: 34, H: 20}
-		sheet2 := ui.Rect{X: max(r.X+98, r.X+r.W-52), Y: r.Y + 2 + liftY*1.2, W: 34, H: 22}
-		p.Fill(sheet1, fc.paper, 5)
-		p.Border(sheet1, fc.paperRule, 1, 5)
-		p.Fill(sheet2, fc.paper, 5)
-		p.Border(sheet2, fc.paperRule, 1, 5)
-	})
-
-	card.Children(func() {
-		body := ui.Column().Key("folder-body").Style(style.Width(style.Percent(100)), style.Radius(16), style.Padding(16), style.Gap(10), style.Background(style.Transparent), style.BorderWidth(func() float32 {
-			if expanded() {
-				return 1.5
-			}
-			return 1
-		}), style.BorderColor(func() style.Color {
-			if !expanded() && over.Get() {
-				return fc.edgeActive.Alpha(.55)
-			}
-			if expanded() {
-				return fc.edgeActive
-			}
-			return fc.edge
-		}), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: pal.sheetShadow})).
-			Draw(func(p *ui.Painter, r ui.Rect) {
-				p.FillGradient(r, ui.LinearGradient{
-					Angle: 170,
-					Stops: []ui.GradientStop{
-						{Color: fc.plateTop, At: 0},
-						{Color: fc.plateBot, At: 1},
-					},
-				}, 16)
-			})
-		body.Children(func() {
-			statusText, activeStatus := homeFolderStatus(f, now)
-			dotColor := pal.faint
-			if activeStatus {
-				dotColor = fc.statusDot
-			}
-			ui.Row().Style(style.Width(style.Percent(100)), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(8)).Children(func() {
-				ui.Text(f.name).Style(style.FontSize(15), style.FontWeight(650), style.TextColor(pal.ink), style.SingleLine(true), style.MinWidth(0))
-				ui.Row().Style(style.Align(style.Center), style.Gap(5), style.NoShrink(true)).Children(func() {
-					ui.Box().Style(style.Width(6), style.Height(6)).Style(style.Radius(3), style.Background(dotColor))
-					ui.Text(statusText).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(dotColor), style.NoWrap(true))
-				})
-			})
-
-			meta := fmt.Sprintf(i18n.T("%d 篇文稿 · %s"), f.docCount, formatTotalWords(f.totalWords))
-			ui.Text(meta).Style(style.FontSize(12), style.TextColor(pal.muted), style.SingleLine(true))
-
-			// 14-day activity sparkbars
-			ui.Box().Key("folder-bars").Style(style.Width(style.Percent(100)), style.Height(28)).Draw(func(p *ui.Painter, r ui.Rect) {
-				maxBar := 1
-				for _, v := range f.bars14 {
-					if v > maxBar {
-						maxBar = v
-					}
-				}
-				const barGap = float32(3)
-				bw := max(3, (r.W-13*barGap)/14)
-				for i, v := range f.bars14 {
-					bh := float32(3)
-					if v > 0 {
-						bh = max(5, (float32(v)/float32(maxBar))*r.H)
-					}
-					col := fc.bar
-					if v == 0 {
-						col = fc.bar.Alpha(0.32)
-					} else if i < 14-highlightDays {
-						col = fc.bar.Alpha(0.48)
-					}
-					bx := r.X + float32(i)*(bw+barGap)
-					by := r.Y + r.H - bh
-					p.Fill(ui.Rect{X: bx, Y: by, W: bw, H: bh}, col, 2)
-				}
-			})
-
-			growth := 0
-			for _, it := range f.items {
-				if dateWithinRange(it.modified, rangeStart, rangeEnd) {
-					growth++
-				}
-			}
-			chipText := i18n.T("这段时间没动")
-			if growth > 0 {
-				chipText = fmt.Sprintf(i18n.T("+%d 篇更新"), growth)
-			}
-			ui.Row().Children(func() {
-				ui.Box().Style(style.Padding(2, 8), style.Radius(6), style.Background(pal.subtleBg)).Children(func() {
-					ui.Text(chipText).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(pal.muted), style.NoWrap(true))
-				})
-			})
-
-			recentText := i18n.T("还没有文档，点进去新建一篇吧")
-			if len(f.recentTitles) > 0 {
-				recentText = fmt.Sprintf(i18n.T("最近：%s"), strings.Join(f.recentTitles, "、"))
-			}
-			ui.Text(recentText).Style(style.FontSize(11.5), style.TextColor(pal.faint), style.SingleLine(true))
-		})
-	})
-
-	card.OnClick(func() {
-		if expanded() {
-			h.openFolder = ""
-			h.lastOpenRowPlus1 = 0
-			h.revealActive = false
-			h.revealPending = false
-		} else {
-			h.openFolder = f.rel
-			if h.lastOpenRowPlus1 != rowIdx+1 {
-				h.lastOpenRowPlus1 = rowIdx + 1
-				h.revealActive = true
-				h.revealPending = true
-				h.revealStart = c.Now()
-				h.revealAt = c.Now()
-				h.revealLastY = h.scroll.Y()
-				a.wakeModelAfter(time.Second / 60)
-			}
-		}
-		h.openSubfolder = ""
-		h.folderFilter = ""
-		a.modelChanged()
-	})
-}
-
-func homeParentDir(rel string) string {
-	if i := strings.LastIndexByte(rel, '/'); i >= 0 {
-		return rel[:i]
-	}
-	return "."
-}
-
-func (a *App) renderExpandedFolderDrawer(sp *space.Space, f spaceHomeFolder, arrowX, contentW float32, pal spaceDeskPalette, compact bool, now time.Time, openProg float32, wantOpen bool) ui.Element {
-	h := &a.home
-	activeDir := f.rel
-	if h.openSubfolder != "" && within(h.openSubfolder, f.rel) {
-		activeDir = h.openSubfolder
-	} else {
-		h.openSubfolder = ""
-	}
-	createDir := activeDir
-	if createDir == "." {
-		createDir = ""
-	}
-
-	// Collect immediate child subfolders of activeDir (root "." only lists its direct files to keep folder cards distinct)
-	var childDirs []string
-	if activeDir != "." {
-		seenSub := make(map[string]bool)
-		for _, sub := range f.subfolders {
-			if homeParentDir(sub) == activeDir && !seenSub[sub] {
-				seenSub[sub] = true
-				childDirs = append(childDirs, sub)
-			}
-		}
-	}
-
-	var dirDocs []spaceHomeCard
-	kindCounts := map[string]int{}
-	for _, it := range f.items {
-		if homeParentDir(it.rel) == activeDir {
-			dirDocs = append(dirDocs, it)
-			kindCounts[it.kind]++
-		}
-	}
-	kindTypes := 0
-	for _, k := range []string{"md", "board", "db", "pdf", "book", "mdz"} {
-		if kindCounts[k] > 0 {
-			kindTypes++
-		}
-	}
-	otherCount := kindCounts["pdf"] + kindCounts["book"] + kindCounts["mdz"]
-
-	var shownDocs []spaceHomeCard
-	for _, it := range dirDocs {
-		switch h.folderFilter {
-		case "md":
-			if it.kind != "md" {
-				continue
-			}
-		case "board":
-			if it.kind != "board" {
-				continue
-			}
-		case "db":
-			if it.kind != "db" {
-				continue
-			}
-		case "other":
-			if it.kind != "pdf" && it.kind != "book" && it.kind != "mdz" {
-				continue
-			}
-		}
-		shownDocs = append(shownDocs, it)
-	}
-
-	fc := homeFolderPalette(f.hueIdx, pal.dark)
-
-	wrap := ui.Column().Key("folder-drawer-inner").Style(style.Width(style.Percent(100)), style.NoShrink(true), style.Padding(18, 0, 0, 0)).Draw(func(p *ui.Painter, r ui.Rect) {
-		// Diamond caret pointing up to the active folder card
-		tipX := min(max(r.X+24, r.X+arrowX), r.X+r.W-24)
-		tipY := r.Y + 10
-		var caret ui.Path
-		caret.MoveTo(tipX-8, r.Y+18)
-		caret.LineTo(tipX, tipY)
-		caret.LineTo(tipX+8, r.Y+18)
-		caret.Close()
-		p.FillPath(&caret, pal.sheetGlassTop)
-		p.StrokePath(&caret, 1, pal.sheetBorder)
-	})
-	if !wantOpen {
-		wrap.IgnoreInput(true)
-	}
-	if !a.reduceMotion && openProg < 0.999 {
-		fade := min(1, max(0, openProg*1.45))
-		slideY := (1 - openProg) * -10
-		scale := 0.975 + 0.025*openProg
-		originX := float32(0.5)
-		if contentW > 0 {
-			originX = min(1, max(0, arrowX/contentW))
-		}
-		wrap.Style(style.Origin(originX, 0)).Style(ui.LiveOpacity(fade)).Style(style.Translate(0, slideY)).Style(style.Scale(scale))
-	}
-	wrap.Children(func() {
-		drawer := ui.Column().Key("folder-drawer").Style(style.Width(style.Percent(100)), style.Radius(20), style.Padding(18, 20), style.Gap(14), style.Background(style.Transparent), style.BorderWidth(1), style.BorderColor(pal.sheetBorder), style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: pal.cardShadow})).
-			Draw(func(p *ui.Painter, r ui.Rect) {
-				paintSpaceDeskSheet(p, r, 20, pal, false)
-			})
-		drawer.Children(func() {
-			// Header bar: breadcrumb/title + count on left, actions + close on right
-			ui.Row().Key("drawer-head").Style(style.Width(style.Percent(100)), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(12), style.Wrap(true)).Children(func() {
-				ui.Row().Style(style.Align(style.Center), style.Gap(8), style.MinWidth(0)).Children(func() {
-					ui.Icon(iconFolderOpen).Style(style.FontSize(17), style.TextColor(fc.bar), style.NoShrink(true))
-					if activeDir != f.rel {
-						back := ui.Box().Key("drawer-back").Style(style.Padding(2, 6), style.Radius(6), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("返回上一级"))
-						back.Style(style.Hover(style.Background(pal.subtleBg)))
-						back.Children(func() {
-							ui.Text(f.name).Style(style.FontSize(14.5), style.FontWeight(600), style.TextColor(pal.muted), style.SingleLine(true))
-						})
-						back.OnClick(func() {
-							parent := homeParentDir(activeDir)
-							if parent == "." || parent == f.rel {
-								h.openSubfolder = ""
-							} else {
-								h.openSubfolder = parent
-							}
-							h.folderFilter = ""
-						})
-						ui.Text("/").Style(style.FontSize(14), style.TextColor(pal.faint))
-						ui.Text(path.Base(activeDir)).Style(style.FontSize(15), style.FontWeight(650), style.TextColor(pal.ink), style.SingleLine(true))
-					} else {
-						ui.Text(f.name).Style(style.FontSize(15.5), style.FontWeight(650), style.TextColor(pal.ink), style.SingleLine(true))
-					}
-					ui.Textf(i18n.T("%d 篇文稿"), len(dirDocs)).Style(style.FontSize(12), style.TextColor(pal.faint), style.NoWrap(true))
-				})
-
-				ui.Row().Key("drawer-actions").Style(style.Align(style.Center), style.Gap(8), style.NoShrink(true)).Children(func() {
-					newDirBtn := ui.Row().Key("drawer-new-folder").Style(style.Height(30), style.Padding(0, 11), style.Radius(15), style.Gap(5), style.Align(style.Center), style.Background(pal.subtleBg), style.BorderWidth(1), style.BorderColor(pal.subtleBorder), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("新建文件夹"))
-					newDirBtn.Style(style.Hover(style.Background(pal.sheetBg), style.BorderWidth(1), style.BorderColor(pal.sheetBorderHover)))
-					newDirBtn.Children(func() {
-						ui.Icon(iconFolderPlus).Style(style.FontSize(13.5), style.TextColor(pal.ink))
-						ui.Text(i18n.T("新建文件夹")).Style(style.FontSize(12), style.FontWeight(550), style.TextColor(pal.ink), style.NoWrap(true))
-					})
-					newDirBtn.OnClick(func() {
-						a.newFolder(createDir)
-					})
-
-					newDocBtn := ui.Row().Key("drawer-new-doc").Style(style.Height(30), style.Padding(0, 12), style.Radius(15), style.Gap(5), style.Align(style.Center), style.Background(pal.accentSoft), style.BorderWidth(1), style.BorderColor(pal.accent.Alpha(0.35)), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("新建文稿"))
-					newDocInk := hoverValue(hoverState(newDocBtn), pal.accent, pal.successInk)
-					newDocBtn.Style(style.Hover(style.Background(pal.accent)))
-					newDocBtn.Children(func() {
-						ui.Icon(iconFilePlus).Style(style.FontSize(13.5), style.TextColor(newDocInk))
-						ui.Text(i18n.T("新建文稿")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(newDocInk), style.NoWrap(true))
-					})
-					newDocBtn.OnClick(func() {
-						a.newDoc(createDir)
-					})
-
-					closeBtn := ui.Box().Key("drawer-close").Style(style.Width(30), style.Height(30)).Style(style.Radius(15), style.Align(style.Center), style.Justify(style.Center), style.Background(pal.subtleBg), style.BorderWidth(1), style.BorderColor(pal.subtleBorder), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("关闭展开面板"))
-					closeBtn.Style(style.Hover(style.Background(pal.sheetBg), style.BorderWidth(1), style.BorderColor(pal.sheetBorderHover)))
-					closeBtn.Children(func() {
-						ui.Icon(iconX).Style(style.FontSize(14), style.TextColor(pal.muted))
-					})
-					closeBtn.OnClick(func() {
-						h.openFolder = ""
-						h.openSubfolder = ""
-						h.folderFilter = ""
-						h.lastOpenRowPlus1 = 0
-						h.revealActive = false
-						h.revealPending = false
-					})
-				})
-			})
-
-			// Type filter pills (shown only when >1 type exists in this folder)
-			if kindTypes > 1 {
-				ui.Row().Key("drawer-filters").Style(style.Wrap(true), style.Gap(6)).Children(func() {
-					type filterOpt struct {
-						id, label string
-						count     int
-					}
-					opts := []filterOpt{{"", i18n.T("全部"), len(dirDocs)}}
-					if kindCounts["md"] > 0 {
-						opts = append(opts, filterOpt{"md", i18n.T("文档"), kindCounts["md"]})
-					}
-					if kindCounts["board"] > 0 {
-						opts = append(opts, filterOpt{"board", i18n.T("白板"), kindCounts["board"]})
-					}
-					if kindCounts["db"] > 0 {
-						opts = append(opts, filterOpt{"db", i18n.T("数据库"), kindCounts["db"]})
-					}
-					if otherCount > 0 {
-						opts = append(opts, filterOpt{"other", i18n.T("阅读"), otherCount})
-					}
-					for _, opt := range opts {
-						oid := opt.id
-						active := h.folderFilter == oid
-						chip := ui.Row().Key("dfilter:"+oid).Style(style.Height(26), style.Padding(0, 10), style.Radius(13), style.Gap(5), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(opt.label)
-						if active {
-							chip.Style(style.Background(pal.accentSoft)).Style(style.BorderWidth(1), style.BorderColor(pal.accent.Alpha(0.45)))
-						} else {
-							chip.Style(style.Background(pal.subtleBg)).Style(style.BorderWidth(1), style.BorderColor(pal.subtleBorder))
-							chip.Style(style.Hover(style.Background(pal.sheetBg)))
-						}
-						ink := pal.muted
-						if active {
-							ink = pal.accent
-						}
-						chip.Children(func() {
-							ui.Text(opt.label).Style(style.FontSize(12), style.FontWeight(550), style.TextColor(ink), style.NoWrap(true))
-							ui.Textf("%d", opt.count).Style(style.FontSize(11), style.TextColor(ink.Alpha(0.8)), style.NoWrap(true))
-						})
-						chip.OnClick(func() {
-							h.folderFilter = oid
-						})
-					}
-				})
-			}
-
-			if len(childDirs) == 0 && len(shownDocs) == 0 {
-				ui.Column().Key("drawer-empty").Style(style.Width(style.Percent(100)), style.Padding(24, 16), style.Gap(10), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-					ui.Text(i18n.T("这个文件夹里还没有文稿")).Style(style.FontSize(13.5), style.TextColor(pal.muted))
-					btn := ui.Row().Key("drawer-empty-new").Style(style.Height(32), style.Padding(0, 14), style.Radius(16), style.Gap(6), style.Align(style.Center), style.Background(pal.accentSoft), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("新建第一篇文稿"))
-					ink := hoverValue(hoverState(btn), pal.accent, pal.successInk)
-					btn.Style(style.Hover(style.Background(pal.accent)))
-					btn.Children(func() {
-						ui.Icon(iconFilePlus).Style(style.FontSize(13.5), style.TextColor(ink))
-						ui.Text(i18n.T("新建第一篇文稿")).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(ink), style.NoWrap(true))
-					})
-					btn.OnClick(func() {
-						a.newDoc(createDir)
-					})
-				})
-				return
-			}
-
-			tileCols := max(2, min(6, int((contentW-40+14)/148)))
-			if contentW < 420 {
-				tileCols = 2
-			}
-			ui.Box().Key("drawer-grid").Style(style.Columns(style.Repeat(tileCols, style.Fr(1))), style.Gap(14), style.Width(style.Percent(100))).Children(func() {
-				for _, sub := range childDirs {
-					subCount := 0
-					for _, it := range f.items {
-						if within(it.rel, sub) {
-							subCount++
-						}
-					}
-					a.renderFolderSubTile(sub, subCount, f.hueIdx, pal)
-				}
-				for _, item := range shownDocs {
-					a.renderFolderFileTile(sp, item, pal, compact, now)
-				}
-			})
-		})
-	})
-	return wrap
-}
-
-func (a *App) renderFolderSubTile(subRel string, itemCount, hueIdx int, pal spaceDeskPalette) {
-	h := &a.home
-	fc := homeFolderPalette(hueIdx, pal.dark)
-	name := path.Base(subRel)
-	tile := ui.Column().Key("dsub:"+subRel).Style(style.Gap(7), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(name)
-	over := hoverState(tile)
-	lift := ui.AnimateTo(func() float32 { return b2f(over.Get()) }, homeFolderLiftAnim)
-	tile.Children(func() {
-		sheet := ui.Box().Key("sub-art").Style(style.Width(style.Percent(100)), style.Height(138), style.Padding(12, 0, 0, 0)).Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X + 8, Y: r.Y, W: 44, H: 14}, fc.tab, 6)
-			liftY := -3.5 * lift.Peek()
-			p.Fill(ui.Rect{X: r.X + 14, Y: r.Y + 6 + liftY, W: max(20, r.W-28), H: 38}, fc.paper, 5)
-			body := ui.Rect{X: r.X, Y: r.Y + 12, W: r.W, H: max(40, r.H-12)}
-			p.FillGradient(body, ui.LinearGradient{
-				Angle: 170,
-				Stops: []ui.GradientStop{
-					{Color: fc.plateTop, At: 0},
-					{Color: fc.plateBot, At: 1},
-				},
-			}, 12)
-			border := fc.edge
-			if over.Peek() {
-				border = fc.edgeActive
-			}
-			p.Border(body, border, 1, 12)
-		})
-		ui.Effect(func() { lift.Get(); over.Get(); sheet.Repaint() })
-		sheet.Children(func() {
-			ui.Column().Style(style.Grow(1), style.Padding(18, 12, 10, 12), style.Justify(style.End)).Children(func() {
-				ui.Textf(i18n.T("%d 项"), itemCount).Style(style.FontSize(11.5), style.FontWeight(550), style.TextColor(pal.muted))
-			})
-		})
-		ui.Column().Style(style.Gap(1)).Children(func() {
-			ui.Text(name).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(pal.ink), style.SingleLine(true))
-			ui.Text(i18n.T("文件夹")).Style(style.FontSize(11), style.TextColor(pal.faint), style.SingleLine(true))
-		})
-	})
-	tile.OnClick(func() {
-		h.openSubfolder = subRel
-		h.folderFilter = ""
-	})
-}
-
-func (a *App) renderFolderFileTile(sp *space.Space, item spaceHomeCard, pal spaceDeskPalette, compact bool, now time.Time) {
-	tileBg, tileBorder, badgeBg, badgeInk := homeFileTileColors(item.kind, pal.dark)
-	badgeLabel := item.kindBadge
-	if badgeLabel == "" {
-		switch item.kind {
-		case "board":
-			badgeLabel = i18n.T("白板")
-		case "db":
-			badgeLabel = "DB"
-		default:
-			badgeLabel = "MD"
-		}
-	}
-	detail := item.kindDetail
-	if detail == "" {
-		detail = fmt.Sprintf("%s %s", formatCommaInt(item.words), i18n.T("字"))
-	}
-	tip := item.rel + " · " + item.modified.Local().Format("2006-01-02 15:04") + " · " + detail
-	wrap := ui.Column().Key("dfile:"+item.rel).Style(style.Gap(7), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(item.title).Tooltip(tip)
-	over := hoverState(wrap)
-	hoverT := ui.AnimateTo(func() float32 { return b2f(over.Get()) }, ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut})
-	dt := documentTheme(pal.dark)
-	pg := pageStyle(pal.dark)
-
-	wrap.Children(func() {
-		sheet := ui.Column().Key("tile-sheet").Style(style.Width(style.Percent(100)), style.Height(138), style.Radius(12), style.Padding(11, 11, 9, 11), style.Overflow(style.Clip), style.Background(tileBg), style.BorderWidth(1), style.BorderColor(tileBorder), style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 7, Spread: 0, Color: pal.sheetShadow}))
-		sheet.Style(style.Y(func() float32 { return -2.5 * hoverT.Get() }), style.BorderColor(hoverValue(over, tileBorder, pal.sheetBorderHover)), style.Shadow(hoverValue(over, style.BoxShadow{Y: 2, Blur: 7, Color: pal.sheetShadow}, style.BoxShadow{Y: 6, Blur: 16, Spread: -2, Color: pal.sheetShadowHover})))
-		sheet.Children(func() {
-			ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
-				switch item.kind {
-				case "board", "db":
-					a.renderPaperSheetPreview(item, pal, dt, pg, true)
-				default:
-					ui.Box().Style(style.Width(style.Percent(44)), style.Height(5), style.Radius(2.5), style.Background(pal.lineStrong), style.Margin(0, 0, 7, 0))
-					ex := strings.TrimSpace(item.excerpt)
-					if ex == "" {
-						ex = item.title
-					}
-					ui.Text(ex).Style(style.FontSize(11.5), style.LineHeight(1.48), style.TextColor(pal.muted), style.MaxLines(4))
-				}
-			})
-			ui.Row().Style(style.Width(style.Percent(100)), style.Justify(style.End), style.Margin(4, 0, 0, 0)).Children(func() {
-				ui.Box().Style(style.Padding(1, 6), style.Radius(4), style.Background(badgeBg)).Children(func() {
-					ui.Text(badgeLabel).Style(style.FontSize(10.5), style.FontWeight(700), style.TextColor(badgeInk), style.NoWrap(true))
-				})
-			})
-		})
-
-		ui.Column().Style(style.Gap(1)).Children(func() {
-			ui.Row().Style(style.Align(style.Center), style.Gap(5)).Children(func() {
-				fileIcon(item.rel, a.iconTitle(sp.ID, item.rel), 13.5)
-				ui.Text(item.title).Style(style.FontSize(13), style.FontWeight(550), style.TextColor(pal.ink), style.SingleLine(true), style.MinWidth(0))
-			})
-			sub := homeTimeAgo(item.modified, now)
-			if item.words > 0 {
-				sub += " · " + detail
-			}
-			ui.Text(sub).Style(style.FontSize(11), style.TextColor(pal.faint), style.SingleLine(true))
-		})
-	})
-
-	wrap.OnClick(func() {
-		a.open(item.rel)
-	})
-}
 
 func (a *App) renderPaperSheetPreview(item spaceHomeCard, pal spaceDeskPalette, dt *ui.Theme, pg editor.Page, compact bool) {
 	switch item.kind {
@@ -2957,8 +2226,6 @@ func buildSpaceHomeData(sp *space.Space, ix *search.Index, now time.Time, captur
 		}
 	}
 
-	out.folders = buildSpaceHomeFolders(sp, ix, stats, docWords, isManagedDBRow, now)
-
 	// 7-day & 30-day arrays ending at today
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	for i := range 7 {
@@ -3046,190 +2313,6 @@ func homeDocKind(rel string) string {
 	default:
 		return "md"
 	}
-}
-
-func firstPathSegment(rel string) string {
-	if i := strings.IndexByte(rel, '/'); i >= 0 {
-		return rel[:i]
-	}
-	return "."
-}
-
-func homeFolderHueIndex(rel string) int {
-	h := uint32(0)
-	for i := 0; i < len(rel); i++ {
-		h = h*31 + uint32(rel[i])
-	}
-	return int(h % 4)
-}
-
-func buildSpaceHomeFolders(sp *space.Space, ix *search.Index, stats []vault.DocStat, docWords []int, isManagedDBRow func(string) bool, now time.Time) []spaceHomeFolder {
-	type bucket struct {
-		rel          string
-		name         string
-		dirModified  time.Time
-		modified     time.Time
-		docCount     int
-		totalWords   int
-		bars14       [14]int
-		recentTitles []string
-		items        []spaceHomeCard
-		subfolders   []string
-	}
-	buckets := make(map[string]*bucket)
-	getBucket := func(rel, name string) *bucket {
-		b := buckets[rel]
-		if b == nil {
-			b = &bucket{rel: rel, name: name}
-			buckets[rel] = b
-		}
-		return b
-	}
-
-	isHiddenTopDir := func(p string) bool {
-		if sp.AttachmentsDir != "" && sp.AttachmentsDir != "." && within(p, sp.AttachmentsDir) {
-			return true
-		}
-		if sp.AssetsDirName != "" && slices.Contains(strings.Split(p, "/"), sp.AssetsDirName) {
-			return true
-		}
-		for _, st := range stats {
-			if vault.IsDatabase(st.Path) {
-				if mdir := strings.TrimSuffix(st.Path, vault.ExtDatabase); mdir != "" && !sp.IsPinned(mdir) && (p == mdir || within(p, mdir)) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-
-	var collectSubfolders func(node *vault.Node, out *[]string)
-	collectSubfolders = func(node *vault.Node, out *[]string) {
-		for _, child := range node.Children {
-			if child.Dir && !isHiddenTopDir(child.Path) {
-				*out = append(*out, child.Path)
-				collectSubfolders(child, out)
-			}
-		}
-	}
-
-	var realTopDirs []string
-	if nodes, err := vault.Tree(sp.Root); err == nil {
-		for _, n := range nodes {
-			if !n.Dir || isHiddenTopDir(n.Path) {
-				continue
-			}
-			realTopDirs = append(realTopDirs, n.Path)
-			b := getBucket(n.Path, n.Name)
-			b.dirModified = n.Modified
-			collectSubfolders(n, &b.subfolders)
-		}
-	}
-
-	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	for i, st := range stats {
-		if isManagedDBRow(st.Path) {
-			continue
-		}
-		top := firstPathSegment(st.Path)
-		name := top
-		if top == "." {
-			if len(realTopDirs) == 0 && strings.TrimSpace(sp.Name) != "" {
-				name = sp.Name
-			} else {
-				name = i18n.T("根目录")
-			}
-		}
-		b := getBucket(top, name)
-		b.docCount++
-		b.totalWords += docWords[i]
-		if st.Modified.After(b.modified) {
-			b.modified = st.Modified
-		}
-		dayStart := time.Date(st.Modified.Local().Year(), st.Modified.Local().Month(), st.Modified.Local().Day(), 0, 0, 0, 0, todayStart.Location())
-		diffDays := int(todayStart.Sub(dayStart) / (24 * time.Hour))
-		if diffDays >= 0 && diffDays < 14 {
-			b.bars14[13-diffDays]++
-		}
-		if len(b.recentTitles) < 3 {
-			b.recentTitles = append(b.recentTitles, st.Title())
-		}
-		if len(b.items) < 24 {
-			b.items = append(b.items, buildSpaceHomeCard(sp, ix, st, docWords[i]))
-		} else {
-			folder := st.Dir()
-			if folder == "" {
-				folder = i18n.T("根目录")
-			}
-			b.items = append(b.items, spaceHomeCard{
-				rel:      st.Path,
-				title:    st.Title(),
-				folder:   folder,
-				modified: st.Modified,
-				words:    docWords[i],
-				kind:     homeDocKind(st.Path),
-			})
-		}
-	}
-
-	var dirs []*bucket
-	var rootBucket *bucket
-	for rel, b := range buckets {
-		if b.docCount == 0 && b.modified.IsZero() {
-			b.modified = b.dirModified
-		}
-		if rel == "." {
-			rootBucket = b
-			continue
-		}
-		dirs = append(dirs, b)
-	}
-	slices.SortStableFunc(dirs, func(x, y *bucket) int {
-		if !x.modified.Equal(y.modified) {
-			if x.modified.After(y.modified) {
-				return -1
-			}
-			return 1
-		}
-		if x.docCount != y.docCount {
-			return y.docCount - x.docCount
-		}
-		return strings.Compare(strings.ToLower(x.name), strings.ToLower(y.name))
-	})
-
-	if len(dirs) > 4 {
-		dirs = dirs[:4]
-	}
-	if len(dirs) < 4 && rootBucket != nil && (rootBucket.docCount > 0 || len(dirs) == 0) {
-		dirs = append(dirs, rootBucket)
-	}
-
-	out := make([]spaceHomeFolder, 0, len(dirs))
-	var usedHues [4]bool
-	for _, b := range dirs {
-		hue := homeFolderHueIndex(b.rel)
-		for step := 0; step < 4; step++ {
-			cand := (hue + step) % 4
-			if !usedHues[cand] {
-				hue = cand
-				usedHues[cand] = true
-				break
-			}
-		}
-		out = append(out, spaceHomeFolder{
-			rel:          b.rel,
-			name:         b.name,
-			hueIdx:       hue,
-			docCount:     b.docCount,
-			totalWords:   b.totalWords,
-			lastModified: b.modified,
-			bars14:       b.bars14,
-			recentTitles: b.recentTitles,
-			items:        b.items,
-			subfolders:   b.subfolders,
-		})
-	}
-	return out
 }
 
 func buildSpaceHomeCard(sp *space.Space, ix *search.Index, st vault.DocStat, words int) spaceHomeCard {

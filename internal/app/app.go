@@ -108,6 +108,9 @@ type spaceSession struct {
 	split         *splitGroup
 	splitShown    bool
 	splitDeferred bool
+	// tabScroll keeps where the tab strip is scrolled to sideways, for when
+	// the space has more tabs than the strip shows.
+	tabScroll *ui.ScrollState
 }
 
 // App is ArcMD's state.
@@ -375,11 +378,10 @@ type App struct {
 	unsaved                                 unsavedPrompt
 	// versions is the history window (versions.go); bin keeps what was
 	// deleted recently, which the library lists (trash.go).
-	versions     versionsState
-	gitChanges   gitChangesState
-	mergeUI      threeWayMergeState
-	cleanupModal attachmentCleanupModal
-	bin          trashbin.Bin
+	versions   versionsState
+	gitChanges gitChangesState
+	mergeUI    threeWayMergeState
+	bin        trashbin.Bin
 	// printFile, when set, takes the PDF to print in place of the system's
 	// viewer: tests answer it.
 	services            *ui.Context
@@ -1050,9 +1052,25 @@ func (a *App) fileMenu() *mygo.MenuItem {
 		// Cmd+W closes the tab, as in the window itself; closing the window
 		// takes Shift+Cmd+W. MyGo's RoleClose would otherwise take Cmd+W in
 		// NSMenu and only hide the window, leaving the tab open.
-		{Label: i18n.T("关闭标签"), Accelerator: "CmdOrCtrl+W", Click: func(*mygo.MenuItem, *mygo.Window) {
+		{Label: i18n.T("关闭标签"), Accelerator: "CmdOrCtrl+W", Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+			if w != nil && w != a.win {
+				// A detached document's own window closes as a window.
+				w.Close()
+				return
+			}
 			a.showMainWindow()
-			a.win.Update(func() { a.closeActiveTab() })
+			a.win.Update(func() {
+				sp := a.state.ActiveSpace()
+				var s *spaceSession
+				if sp != nil {
+					s = a.sessions[sp.ID]
+				}
+				if s != nil && s.activeTab != nil {
+					a.closeActiveTab()
+					return
+				}
+				a.win.Close()
+			})
 		}},
 		{Label: i18n.T("关闭窗口"), Accelerator: "CmdOrCtrl+Shift+W", Click: func(_ *mygo.MenuItem, w *mygo.Window) {
 			w.Close()

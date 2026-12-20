@@ -202,6 +202,9 @@ type Prefs struct {
 	// SidebarClosed folds the file sidebar away across launches; false keeps
 	// the sidebar open by default.
 	SidebarClosed bool `json:"sidebarClosed,omitempty"`
+	// FootprintClosed collapses the Space Desk writing-footprint heatmap; it is
+	// expanded by default.
+	FootprintClosed bool `json:"footprintClosed,omitempty"`
 	// NoSidebarAutoPeek disables the floating sidebar peek when hovering the
 	// window's left edge while the sidebar is folded; the sidebar then opens
 	// only when explicitly toggled.

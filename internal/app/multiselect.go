@@ -337,7 +337,7 @@ func (a *App) modalBlocksLibraryEsc() bool {
 
 func (a *App) modalOwnsKeyboard() bool {
 	return a.palette.open || a.cardModal.open || a.cardPicker.open || a.newModal.open || a.webClipModal.open || a.settingsOpen || a.toolbarModal.open || a.replace.open || a.tagRename.open ||
-		a.versions.open || a.cleanupModal.open || a.assetsNameModal.open || a.updates.communityOpen || a.updates.sponsorOpen ||
+		a.versions.open || a.assetsNameModal.open || a.updates.communityOpen || a.updates.sponsorOpen ||
 		a.pdfExport != nil || a.imgExport != nil || a.docxExport != nil || a.pluginModalOpen() ||
 		a.gitChanges.open || a.mergeUI.open || a.unsaved.open || a.qa.historyDeleteID != "" ||
 		a.spaceForm.open || a.renaming != "" || a.tour.open || a.recording != "" ||

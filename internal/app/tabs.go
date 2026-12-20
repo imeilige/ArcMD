@@ -44,6 +44,45 @@ func (s *spaceSession) tabIndex(p place) int {
 	return -1
 }
 
+// activeTabIndex is the position of the tab on screen, or -1.
+func (s *spaceSession) activeTabIndex() int {
+	if s.activeTab == nil {
+		return -1
+	}
+	return s.tabIndex(*s.activeTab)
+}
+
+// tabScrollState is where the space's tab strip is scrolled to sideways: the
+// space keeps it for as long as the window is open, so coming back shows the
+// tabs where they were left.
+func (s *spaceSession) tabScrollState() *ui.ScrollState {
+	if s.tabScroll == nil {
+		s.tabScroll = ui.NewScrollState()
+	}
+	return s.tabScroll
+}
+
+// revealTab scrolls the strip just enough to show tab i whole: to the tab's
+// left edge when the view starts after it, and to its right edge when the
+// view ends before it. A scroll that already shows it is left where it is.
+func (s *spaceSession) revealTab(l tabStrip, i int) {
+	sc := s.tabScrollState()
+	if l.tabs <= 0 || i < 0 || i >= l.tabs {
+		sc.ScrollTo(0, 0)
+		return
+	}
+	left, w := float32(i)*l.tabW, l.tabW
+	x := sc.X()
+	switch {
+	case left < x:
+		x = left
+	case left+w > x+l.width:
+		x = left + w - l.width
+	}
+	end := max(0, w*float32(l.tabs)-l.width)
+	sc.ScrollTo(min(max(x, 0), end), 0)
+}
+
 // homeTabIndex finds the first Space Desk tab, or -1.
 func (s *spaceSession) homeTabIndex() int {
 	for i := range s.tabs {

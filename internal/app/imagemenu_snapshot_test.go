@@ -123,10 +123,4 @@ func TestImageContextSuiteSnapshot(t *testing.T) {
 		saveShot(t, tt, "crop-overwrite-dialog.png")
 	})
 
-	t.Run("unused-attachments-modal", func(t *testing.T) {
-		a, tt := setup(t)
-		a.openAttachmentCleanup(a.state.ActiveSpace())
-		settle(tt)
-		saveShot(t, tt, "unused-attachments-modal.png")
-	})
 }

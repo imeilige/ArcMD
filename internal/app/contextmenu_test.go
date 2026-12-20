@@ -653,6 +653,10 @@ func TestGlassMoreMenuSlidingHighlightPill(t *testing.T) {
 	tt.Resize(1200, 760)
 	tt.SetDark(true)
 	a.doc = nil // Reproduce Issue #105: empty space with disabled rows between enabled items.
+	// The capsule probe below reads through the panel's glass: collapse the
+	// Space Desk footprint so a flat card sits behind it instead of the
+	// heatmap, whose tones would count as pill pixels.
+	a.setFootprintOpen(false)
 	settle(tt)
 
 	if err := tt.Click("更多"); err != nil {

@@ -735,30 +735,7 @@ func TestBesideDocSubdirAssetsLifecycle(t *testing.T) {
 		t.Fatalf("moved Archive/assets/Roadmap/diagram.png missing: %v", err)
 	}
 
-	// 6. Cleanup unused attachment inside Archive/assets/Roadmap/ removes file and empty subdirs.
-	orphanFull := filepath.Join(sp.Root, "Archive", "assets", "Roadmap", "orphan.png")
-	if err := os.WriteFile(orphanFull, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// Also test an isolated empty-after-cleanup subdir for another doc.
-	emptyOrphanDir := filepath.Join(sp.Root, "Archive", "assets", "EmptyDoc", "unused.png")
-	_ = os.MkdirAll(filepath.Dir(emptyOrphanDir), 0o755)
-	_ = os.WriteFile(emptyOrphanDir, data, 0o644)
-	a.trashFile = os.RemoveAll
-	a.openAttachmentCleanup(sp)
-	tt.Frame()
-	if !a.cleanupModal.open || !tt.HasText("Archive/assets/Roadmap/orphan.png") || !tt.HasText("Archive/assets/EmptyDoc/unused.png") {
-		t.Fatalf("cleanup modal missed subdir orphans: %v", tt.Texts())
-	}
-	if err := tt.Click("移至废纸篓 (2)"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if _, err := os.Stat(filepath.Join(sp.Root, "Archive", "assets", "EmptyDoc")); !os.IsNotExist(err) {
-		t.Fatalf("empty subdir Archive/assets/EmptyDoc was not pruned: %v", err)
-	}
-
-	// 7. Trash and restore Archive/Roadmap.md when name is taken -> Archive/Roadmap 2 + Archive/assets/Roadmap 2.
+	// 6. Trash and restore Archive/Roadmap.md when name is taken -> Archive/Roadmap 2 + Archive/assets/Roadmap 2.
 	var trashedPaths []string
 	a.trashFile = func(p string) error {
 		trashedPaths = append(trashedPaths, p)
@@ -863,20 +840,6 @@ func TestSpaceFolderDocSubdirAndConflictResolution(t *testing.T) {
 		t.Fatalf("renamed doc URL not updated: %q, %v", md, err)
 	}
 
-	// Orphan cleanup finds files under media/a-notes/orphan.png.
-	orphan := filepath.Join(sp.Root, "media", "a-notes", "orphan.png")
-	_ = os.WriteFile(orphan, []byte("png"), 0o644)
-	unused := a.scanUnusedAttachments(sp)
-	found := false
-	for _, it := range unused {
-		if it.rel == "media/a-notes/orphan.png" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("orphan under media/a-notes/ not detected: %+v", unused)
-	}
 }
 
 func TestCustomAssetsDirNameModalAndTreeHiding(t *testing.T) {
@@ -943,13 +906,6 @@ func TestCustomAssetsDirNameModalAndTreeHiding(t *testing.T) {
 		t.Fatalf("expected images/Drop/pic2.png: %v", err)
 	}
 
-	// Orphan cleanup covers custom images/ and images/<doc>/ directories.
-	orphan := filepath.Join(sp.Root, "images", "Drop", "unused.png")
-	_ = os.WriteFile(orphan, []byte("unused"), 0o644)
-	unused := a.scanUnusedAttachments(sp)
-	if len(unused) != 1 || unused[0].rel != "images/Drop/unused.png" {
-		t.Fatalf("scanUnusedAttachments under custom dir = %+v", unused)
-	}
 }
 
 func TestAgentCtlSpaceUpdateDocSubdirAndAssetsName(t *testing.T) {

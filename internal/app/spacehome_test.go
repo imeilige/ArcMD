@@ -42,13 +42,16 @@ func TestSpaceHomeNavigationAndBack(t *testing.T) {
 	if a.doc != nil {
 		t.Fatalf("expected a.doc == nil on Space Desk, got %+v", a.doc)
 	}
-	for _, want := range []string{"最近编辑", "文件夹近况", "记一笔"} {
+	for _, want := range []string{"最近编辑", "记一笔"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q on Space Desk: %v", want, tt.Texts())
 		}
 	}
-	if tt.HasText("文档更新日历") {
-		t.Fatalf("footprint calendar should be collapsed by default: %v", tt.Texts())
+	if !tt.HasText("文档更新日历") {
+		t.Fatalf("footprint calendar should be expanded by default: %v", tt.Texts())
+	}
+	if tt.HasText("文件夹近况") {
+		t.Fatalf("folder overview should be removed from the Space Desk: %v", tt.Texts())
 	}
 
 	// Clicking the document's tab returns to Welcome.md.
@@ -463,14 +466,27 @@ func TestSpaceHomeRhythmUnlinkedAndEnglish(t *testing.T) {
 	a.openSpaceHome()
 	tt.Frame()
 
-	// Footprint heatmap is collapsed by default; expand via the header pulse toggle.
-	if a.home.footprintOpen {
-		t.Fatal("expected footprint collapsed by default")
+	// Footprint heatmap is expanded by default; the header pulse toggle still hides it.
+	if !a.home.footprintOpen || !tt.HasText("文档更新日历") {
+		t.Fatalf("expected footprint expanded by default, open=%v texts=%v", a.home.footprintOpen, tt.Texts())
 	}
 	if err := tt.Click("写作足迹"); err != nil {
 		t.Fatalf("click footprint toggle: %v", err)
 	}
 	settle(tt)
+	if a.home.footprintOpen || a.home.footprintShown {
+		t.Fatalf("expected toggle to collapse footprint, open=%v shown=%v", a.home.footprintOpen, a.home.footprintShown)
+	}
+	if a.prefs == nil || !a.prefs.FootprintClosed {
+		t.Fatal("expected collapsed footprint to be remembered in preferences")
+	}
+	if err := tt.Click("写作足迹"); err != nil {
+		t.Fatalf("reopen footprint toggle: %v", err)
+	}
+	settle(tt)
+	if a.prefs == nil || a.prefs.FootprintClosed {
+		t.Fatal("expected reopened footprint to clear the remembered preference")
+	}
 	if !a.home.footprintOpen || !tt.HasText("少") || !tt.HasText("多") {
 		t.Fatalf("expected expanded footprint heatmap calendar legend, open=%v texts=%v", a.home.footprintOpen, tt.Texts())
 	}
@@ -526,10 +542,13 @@ func TestSpaceHomeRhythmUnlinkedAndEnglish(t *testing.T) {
 	tt.SetLocale("en")
 	tt.Frame()
 
-	for _, want := range []string{"Recent Documents", "Recent Folders", "Capture"} {
+	for _, want := range []string{"Recent Documents", "Capture"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing English label %q in %v", want, tt.Texts())
 		}
+	}
+	if tt.HasText("Recent Folders") {
+		t.Fatalf("folder overview should be removed from the Space Desk: %v", tt.Texts())
 	}
 	if err := tt.Click("Writing Footprint"); err != nil {
 		t.Fatalf("click English footprint toggle: %v", err)
@@ -544,186 +563,6 @@ func TestSpaceHomeRhythmUnlinkedAndEnglish(t *testing.T) {
 				t.Fatalf("untranslated Chinese text visible in English mode: %q", s)
 			}
 		}
-	}
-}
-
-func TestSpaceHomeFolderExpandAndOpenDoc(t *testing.T) {
-	a, tt := newTestApp(t)
-	tt.Resize(1360, 880)
-	seedRichSpaceDesk(t, a)
-	a.search.writeSeq++
-	a.refreshTree()
-	a.refreshSearch()
-	a.openSpaceHome()
-	tt.Frame()
-
-	for _, folder := range []string{"思考", "架构", "书单", "日记"} {
-		if !tt.HasText(folder) {
-			t.Fatalf("expected folder card %q in %v", folder, tt.Texts())
-		}
-	}
-
-	heading, ok := tt.Find("文件夹近况")
-	if !ok {
-		t.Fatal("missing 文件夹近况 heading")
-	}
-	clickFolderCard := func(name string) {
-		t.Helper()
-		for _, node := range tt.AccessAll() {
-			if node.Role == ui.RoleButton && node.Name == name && node.Bounds.Y > heading.Y {
-				tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
-				settle(tt)
-				return
-			}
-		}
-		t.Fatalf("missing folder card %q below 文件夹近况", name)
-	}
-	clickFolderCard("思考")
-	if a.home.openFolder != "思考" {
-		t.Fatalf("expected openFolder=思考, got %q", a.home.openFolder)
-	}
-	if !tt.HasText("原生界面的安静感") {
-		t.Fatalf("expected doc tile 原生界面的安静感 inside drawer: %v", tt.Texts())
-	}
-
-	// Click the document tile inside the drawer to open it directly in editor.
-	heading, _ = tt.Find("文件夹近况")
-	var docRect ui.Rect
-	for _, node := range tt.AccessAll() {
-		if node.Role == ui.RoleButton && node.Name == "原生界面的安静感" && node.Bounds.Y > heading.Y {
-			docRect = node.Bounds
-			break
-		}
-	}
-	if docRect.W <= 0 {
-		t.Fatalf("missing 原生界面的安静感 tile inside expanded drawer (scrollY=%v maxY=%v revealActive=%v heading=%+v)", a.home.scroll.Y(), a.home.scroll.MaxY(), a.home.revealActive, heading)
-	}
-	tt.ClickAt(ui.Point{X: docRect.X + docRect.W/2, Y: docRect.Y + docRect.H/2})
-	tt.Frame()
-	if a.doc == nil || a.doc.rel != "思考/原生界面的安静感.md" {
-		t.Fatalf("expected 思考/原生界面的安静感.md opened, got %+v", a.doc)
-	}
-
-	// Return home, drawer remembers open folder or reopen it and test New Document inside drawer.
-	a.openSpaceHome()
-	tt.Frame()
-	if a.home.openFolder != "思考" {
-		clickFolderCard("思考")
-	}
-	if err := tt.Click("新建文稿"); err != nil {
-		t.Fatalf("click 新建文稿 in drawer: %v", err)
-	}
-	tt.Frame()
-	if a.doc == nil || !strings.HasPrefix(a.doc.rel, "思考/") {
-		t.Fatalf("expected new doc created inside 思考/, got %+v", a.doc)
-	}
-
-	a.openSpaceHome()
-	tt.Frame()
-	tt.Key(0, ui.KeyEscape)
-	settle(tt)
-	if a.home.openFolder != "" {
-		t.Fatalf("expected Escape to close folder drawer, got %q", a.home.openFolder)
-	}
-}
-
-func TestSpaceHomeFolderDrawerSmoothExpandSwitchAndCollapse(t *testing.T) {
-	a, tt := newTestApp(t)
-	tt.Resize(1360, 880)
-	seedRichSpaceDesk(t, a)
-	a.search.writeSeq++
-	a.refreshTree()
-	a.refreshSearch()
-	a.openSpaceHome()
-	tt.Frame()
-
-	heading, ok := tt.Find("文件夹近况")
-	if !ok {
-		t.Fatal("missing 文件夹近况 heading")
-	}
-	findFolderCenter := func(name string) (float32, float32) {
-		t.Helper()
-		for _, node := range tt.AccessAll() {
-			if node.Role == ui.RoleButton && node.Name == name && node.Bounds.Y > heading.Y {
-				return node.Bounds.X + node.Bounds.W/2, node.Bounds.Y + node.Bounds.H/2
-			}
-		}
-		t.Fatalf("missing folder card %q below 文件夹近况", name)
-		return 0, 0
-	}
-
-	// 1. Click first folder card: drawer enters smoothly before settling.
-	x1, y1 := findFolderCenter("思考")
-	tt.ClickAt(ui.Point{X: x1, Y: y1})
-	tt.Advance(80 * time.Millisecond)
-	tt.Frame()
-	if a.home.openFolder != "思考" {
-		t.Fatalf("expected openFolder=思考, got %q", a.home.openFolder)
-	}
-	if !a.home.drawerAnimating || a.home.rowShown[0] != "思考" {
-		t.Fatalf("expected drawer animating open at 80ms (animating=%v rowShown=%q)", a.home.drawerAnimating, a.home.rowShown[0])
-	}
-	settle(tt)
-	if a.home.drawerAnimating {
-		t.Fatal("expected drawer to settle after expand")
-	}
-	if !tt.HasText("原生界面的安静感") {
-		t.Fatalf("expected drawer content visible after settle: %v", tt.Texts())
-	}
-
-	// 2. Manual scroll cancels active reveal glide immediately.
-	a.home.revealActive = true
-	a.home.revealPending = false
-	a.home.revealLastY = a.home.scroll.Y()
-	if a.home.scroll.Y() >= 12 {
-		a.home.scroll.SetY(a.home.scroll.Y() - 12)
-	} else {
-		a.home.scroll.SetY(min(a.home.scroll.MaxY(), a.home.scroll.Y()+12))
-	}
-	tt.Frame()
-	if a.home.revealActive {
-		t.Fatal("expected manual scroll to cancel revealActive")
-	}
-
-	// 3. Switch to another folder in the same row: no extra reveal scroll triggered.
-	if hNow, ok := tt.Find("文件夹近况"); ok {
-		heading = hNow
-	}
-	x2, y2 := findFolderCenter("架构")
-	a.home.revealActive = false
-	tt.ClickAt(ui.Point{X: x2, Y: y2})
-	tt.Frame()
-	if a.home.openFolder != "架构" {
-		t.Fatalf("expected openFolder=架构, got %q", a.home.openFolder)
-	}
-	if a.home.revealActive {
-		t.Fatal("switching folders in the same row should not trigger reveal scroll")
-	}
-	settle(tt)
-	if !tt.HasText("空间书桌交互流") {
-		t.Fatalf("expected 架构 doc tile visible: %v", tt.Texts())
-	}
-
-	// 4. Click active folder again to collapse: rowShown persists while collapsing, then clears cleanly.
-	if hNow, ok := tt.Find("文件夹近况"); ok {
-		heading = hNow
-	}
-	x2, y2 = findFolderCenter("架构")
-	tt.ClickAt(ui.Point{X: x2, Y: y2})
-	tt.Advance(80 * time.Millisecond)
-	tt.Frame()
-	if a.home.openFolder != "" {
-		t.Fatalf("expected openFolder empty immediately on collapse click, got %q", a.home.openFolder)
-	}
-	if !a.home.drawerAnimating || a.home.rowShown[0] != "架构" {
-		t.Fatalf("expected smooth collapse in progress at 80ms (animating=%v rowShown=%q)", a.home.drawerAnimating, a.home.rowShown[0])
-	}
-	settle(tt)
-	if a.home.drawerAnimating || a.home.rowShown[0] != "" {
-		t.Fatalf("expected collapse settled cleanly (animating=%v rowShown=%q)", a.home.drawerAnimating, a.home.rowShown[0])
-	}
-	if _, ok := tt.Find("关闭展开面板"); ok {
-		t.Fatalf("expected collapsed drawer closed after settle: %v", tt.Texts())
 	}
 }
 
@@ -873,8 +712,6 @@ func TestSpaceHomeSnapshot(t *testing.T) {
 		"desk-morph-composer",
 		"desk-morph-success",
 		"desk-dark-composer",
-		"desk-folder-open",
-		"desk-dark-folder-open",
 		"desk-compact",
 		"desk-narrow",
 		"desk-empty",
@@ -950,33 +787,6 @@ func TestSpaceHomeSnapshot(t *testing.T) {
 				tt.Frame()
 				tt.Type("深色飞书纸面上的弹簧变形速记面板。")
 				tt.Frame()
-
-			case "desk-folder-open":
-				if heading, ok := tt.Find("文件夹近况"); ok {
-					for _, node := range tt.AccessAll() {
-						if node.Role == ui.RoleButton && node.Name == "思考" && node.Bounds.Y > heading.Y {
-							tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
-							settle(tt)
-							break
-						}
-					}
-				}
-
-			case "desk-dark-folder-open":
-				if sp := a.state.ActiveSpace(); sp != nil {
-					sp.Theme = &space.Theme{Colors: []string{"#5B6478", "#3D4454"}, Intensity: 0.75, Appearance: space.AppearanceDark}
-				}
-				tt.SetDark(true)
-				tt.Frame()
-				if heading, ok := tt.Find("文件夹近况"); ok {
-					for _, node := range tt.AccessAll() {
-						if node.Role == ui.RoleButton && node.Name == "思考" && node.Bounds.Y > heading.Y {
-							tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
-							settle(tt)
-							break
-						}
-					}
-				}
 
 			case "desk-compact":
 				tt.Resize(1120, 760)
@@ -1486,39 +1296,6 @@ func TestSpaceHomeHeatPaletteAdaptsToSpaceTheme(t *testing.T) {
 	}
 }
 
-func TestSpaceHomeSingleFolderKeepsGridColumnWidth(t *testing.T) {
-	a, tt := newTestApp(t)
-	tt.Resize(1360, 880)
-	// Remove Welcome.md so Journal is the only folder and there are no root docs creating extra noise.
-	_ = os.Remove(filepath.Join(root(a), "Welcome.md"))
-	a.search.writeSeq++
-	a.syncTree()
-	a.refreshSearch()
-	a.openSpaceHome()
-	tt.Frame()
-
-	heading, ok := tt.Find("文件夹近况")
-	if !ok {
-		t.Fatal("missing 文件夹近况 heading")
-	}
-	var cardRect ui.Rect
-	for _, node := range tt.AccessAll() {
-		if node.Role == ui.RoleButton && node.Name == "Journal" && node.Bounds.Y > heading.Y {
-			cardRect = node.Bounds
-			break
-		}
-	}
-	if cardRect.W <= 150 || cardRect.W >= 320 {
-		t.Fatalf("expected single folder card to keep 4-column width (150 < W < 320), got %+v", cardRect)
-	}
-
-	tt.ClickAt(ui.Point{X: cardRect.X + cardRect.W/2, Y: cardRect.Y + cardRect.H/2})
-	settle(tt)
-	if a.home.openFolder != "Journal" || !tt.HasText("Ideas") {
-		t.Fatalf("expected Journal drawer opened cleanly, openFolder=%q texts=%v", a.home.openFolder, tt.Texts())
-	}
-}
-
 func TestSpaceHomeShortcutsDoNotSwallowTyping(t *testing.T) {
 	dir := t.TempDir()
 	a, err := New(Config{ConfigDir: filepath.Join(dir, "config"), DocumentsDir: filepath.Join(dir, "docs")})
@@ -1662,9 +1439,10 @@ func TestSpaceHomeShortcutsDoNotSwallowTyping(t *testing.T) {
 			a.home.morphView, beforeN, passed[ui.KeyN])
 	}
 
-	// 6. Space Home Esc does not shadow global Esc when no folder/footprint is open,
-	// yet still dismisses footprint when open.
+	// 6. Space Home Esc does not shadow global Esc when the footprint is closed,
+	// yet still dismisses the footprint when open.
 	a.setMorphView(homeMorphFAB, homeActNote)
+	a.setFootprintOpen(false)
 	a.picks = map[string]bool{"Welcome.md": true}
 	a.picksSpace = a.state.ActiveSpace().ID
 	a.modelChanged()
@@ -1672,7 +1450,7 @@ func TestSpaceHomeShortcutsDoNotSwallowTyping(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if len(a.picks) != 0 {
-		t.Fatalf("Space Home shadowed global Escape when no drawer/footprint was open: picks=%v", a.picks)
+		t.Fatalf("Space Home shadowed global Escape when no footprint was open: picks=%v", a.picks)
 	}
 	a.home.footprintOpen = true
 	a.modelChanged()

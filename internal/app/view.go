@@ -248,7 +248,6 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.modalView(func() bool { return a.replace.open }, a.replaceView)
 	a.modalView(func() bool { return a.tagRename.open }, a.tagRenameView)
 	a.modalView(func() bool { return a.versions.open }, a.versionsView)
-	a.modalView(func() bool { return a.cleanupModal.open }, a.attachmentCleanupView)
 	a.modalView(func() bool { return a.assetsNameModal.open }, a.assetsDirNameView)
 	a.modalView(func() bool { return a.updates.communityOpen }, a.communityGroupView)
 	a.modalView(func() bool { return a.updates.sponsorOpen }, a.sponsorView)
@@ -802,6 +801,66 @@ func (a *App) mainWithDock(dock func() float32) {
 // tab cards' center line.
 const tabBarHeight = 46
 
+// Tab widths: a tab narrows to a name still readable and stops widening once
+// three would no longer fit, as Arc's do.
+const (
+	tabMinWidth float32 = 96
+	tabMaxWidth float32 = 196
+	// tabNewWidth is the strip's "+" button, tabGap the small space before it,
+	// and tabTail the window drag room after it, which the tabs never take.
+	tabNewWidth float32 = 30
+	tabGap      float32 = 6
+	tabTail     float32 = 60
+)
+
+// tabStrip is how wide a strip of n tabs is in avail DIPs: each tab takes an
+// equal share of it, kept between tabMinWidth and tabMaxWidth, and the strip
+// is their total — or avail, scrolling the tabs under it, when even
+// tabMinWidth does not fit them all.
+type tabStrip struct {
+	tabs  int
+	tabW  float32
+	avail float32
+	width float32
+}
+
+func tabStripOf(avail float32, n int) tabStrip {
+	l := tabStrip{tabs: n, avail: max(0, avail)}
+	if n <= 0 {
+		return l
+	}
+	l.tabW = min(max(l.avail/float32(n), tabMinWidth), tabMaxWidth)
+	l.width = min(l.tabW*float32(n), l.avail)
+	return l
+}
+
+// contentWidth is the width of the column holding the tab row, the toolbar
+// and the document card: the window less the sidebar's dock and the right
+// panel, and the 8 DIP insets that column keeps while the sidebar floats
+// beside it and while the panel is closed (mainWithDock). An element made
+// this frame has no size to tell yet, so the row's width is read from these.
+func (a *App) contentWidth(c *ui.Context) float32 {
+	dock := float32(0)
+	if a.dockWidth != nil {
+		dock = a.dockWidth.Get()
+	}
+	w := c.Size().Get().Width - dock - a.rightPanelShown
+	if dock <= 0.5 {
+		w -= 8
+	}
+	if a.rightPanelShown <= 0.5 {
+		w -= 8
+	}
+	return max(0, w)
+}
+
+// tabReveal is the strip as a space shows it: how wide its tabs are, and
+// which of them is the open one.
+type tabReveal struct {
+	strip  tabStrip
+	active int
+}
+
 // tabBar draws the space's open documents as Arc's tabs: a track strip of
 // paper cards with pins on the fixed ones, and a slot that opens a home tab.
 // It is a row of its own above the toolbar, so the document path keeps the
@@ -836,10 +895,29 @@ func (a *App) tabBar() bool {
 			paint.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, style.Palette.Border.Alpha(0.35), 0)
 		})
 		row.Children(func() {
+			// The strip's share of the row: all of it but the "+" button, the
+			// small gap before it and the tail a drag of the window needs.
+			avail := func() float32 {
+				return max(0, a.contentWidth(c)-left-right-tabNewWidth-tabGap-tabTail)
+			}
+			// The strip as the space's tabs are now: it follows the tabs it
+			// holds, which the model tells of, and the width it was given.
+			stripLayout := func() tabStrip {
+				a.watchModel()
+				return tabStripOf(avail(), len(s.tabs))
+			}
 			var items []ui.Element
-			strip := ui.Row().Key("document-tabs").Role(ui.RoleTabList).Label(i18n.T("文档标签")).Style(
-				style.Height(tabBarHeight), style.Grow(1), style.Basis(0), style.MinWidth(0),
-				style.Overflow(style.Clip), style.Align(style.Center))
+			// The strip is as wide as its tabs, and scrolls them sideways when
+			// they do not fit: MyGo's own scrolling takes the wheel and the
+			// trackpad, and the tab boxes follow it, so dragging along the
+			// strip needs no offset of its own.
+			strip := ui.Row().Key("document-tabs").Role(ui.RoleTabList).Label(i18n.T("文档标签")).
+				TrackScroll(s.tabScrollState()).Style(
+				style.Height(tabBarHeight), style.Width(func() float32 { return stripLayout().width }),
+				style.NoShrink(true), style.Overflow(style.ScrollX), style.Align(style.Center))
+			// The bar is thin and flush with the strip's ends, so that the tab
+			// cards keep their height when it shows under the pointer.
+			strip.ScrollbarStyle(ui.ScrollbarStyle{ThumbWidth: 4, Flush: true, MinLength: 24})
 			// A tab dragged along the strip takes the slot under the pointer.
 			// OnDragMove reports the pointer in window coordinates, as the tab
 			// boxes are, so no travel has to be accumulated.
@@ -867,7 +945,7 @@ func (a *App) tabBar() bool {
 						nextActive = s.tabs[index+1].place == *s.activeTab
 					}
 					item := ui.Row().Key("document-tab:"+id).Role(ui.RoleTab).Label(name).Focusable().Style(
-						style.Height(tabBarHeight), style.Grow(1), style.Basis(0), style.MinWidth(96), style.MaxWidth(196),
+						style.Height(tabBarHeight), style.Width(func() float32 { return stripLayout().tabW }), style.NoShrink(true),
 						style.PaddingStart(11), style.PaddingEnd(6), style.Gap(4), style.Align(style.Center),
 						style.Cursor(style.CursorPointer)).AccessSelected(active)
 					item.Draw(func(paint *ui.Painter, r ui.Rect) {
@@ -918,7 +996,15 @@ func (a *App) tabBar() bool {
 				})
 				a.tabElems = items
 			})
-			iconButtonWithTheme(t, "document-tab-new", iconPlus, i18n.T("新建标签"), a.withKey(i18n.T("新建文档、数据库或白板"), "new-doc"), false).OnClick(func() {
+			// The open tab shows whole whenever it changes, a tab is added or
+			// the window narrows below what the tabs need; a scroll of the
+			// user's own is left where it is, as the strip is what it moves.
+			ui.Watch(func() tabReveal {
+				return tabReveal{strip: stripLayout(), active: s.activeTabIndex()}
+			}, func(r tabReveal, _ tabReveal) {
+				s.revealTab(r.strip, r.active)
+			})
+			iconButtonWithTheme(t, "document-tab-new", iconPlus, i18n.T("新建标签"), a.withKey(i18n.T("新建文档、数据库或白板"), "new-doc"), false).Style(style.MarginStart(tabGap)).OnClick(func() {
 				a.openNewModal(a.currentDir())
 			})
 			ui.Box().Key("tab-drag-area").Style(style.Grow(1), style.Height(tabBarHeight)).DragWindow()

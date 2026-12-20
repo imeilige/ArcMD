@@ -333,7 +333,6 @@ func (a *App) actions() []action {
 			cmd(i18n.T("使用文档同名的 .assets 附件目录"), "", func() { a.setPerDocAssets(active, true) })
 			cmd(i18n.T("恢复默认附件目录"), "", func() { a.setAttachmentsFolder(active, "") })
 			cmd(i18n.T("自定义默认附件目录名…"), "", func() { a.openAssetsDirNameModal(active) })
-			cmd(i18n.T("清理未引用附件…"), "", func() { a.openAttachmentCleanup(active) })
 		}
 	}
 	cmd(i18n.T("切换侧边栏"), a.keyLabel("sidebar"), a.toggleSidebar)

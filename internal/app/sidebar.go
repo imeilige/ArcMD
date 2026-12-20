@@ -2829,9 +2829,6 @@ func (a *App) spaceEditMenu(m *editor.PopupMenu, sp *space.Space) {
 	})
 	histMenu.Subtitle(histSub)
 	histMenu.Disabled(sp.IsExternal())
-	menuItem(m, iconBroom, i18n.T("清理未引用附件…")).Disabled(sp.IsExternal()).OnClick(func() {
-		a.openAttachmentCleanup(sp)
-	})
 }
 
 // spaceBar is the foot of the sidebar, as Arc's: the library at the left,

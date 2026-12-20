@@ -133,7 +133,7 @@ func TestAttachmentLinkRevealsInFolder(t *testing.T) {
 }
 
 // Deleting an attachment link leaves the copied file in assets, matching how
-// deleted pictures keep their files until 「清理未引用附件」 runs.
+// deleting a picture keeps its file.
 func TestDeletingAttachmentLinkKeepsFile(t *testing.T) {
 	a, tt := dropApp(t)
 	a.insertImages([]string{zipFile(t, "archive.zip")}, -1)
