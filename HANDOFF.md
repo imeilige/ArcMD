@@ -36,7 +36,7 @@
 
 ## 版本与收尾
 
-- 版本按个人分支约定取 `1.9.4`（上游 0.9.4 的 `0.x.y` → `1.x.y`），已同步 `mygo.json`、`internal/app.Version`、`internal/agentmcp/mcp.go`、`README.md` / `README.en.md` 徽章与页脚、`docs/building.md`、`CHANGELOG.md`（`e3a5a43`）。
+- 版本按个人分支约定取 `1.9.5`（上游 0.9.5 的 `0.x.y` → `1.x.y`，首位恒为 1），已同步 `mygo.json`、`internal/app.Version`、`internal/agentmcp/mcp.go`、`README.md` / `README.en.md` 徽章与页脚、`docs/building.md`、`CHANGELOG.md`（`528ea27`）。
 - `tools/ci` 不再收集更新清单/增量包（本分支没有在线更新），`TestUpdateFiles` 按此改写（`1606ca9`）。
 - 标签条与窗口红绿灯对齐（分屏内标签条 36 高，与首行同中心线，`e41d50f`）；窄窗标签条限制在工具栏槽位内（`5ac71a8`）。
 
@@ -47,10 +47,20 @@
 - 对齐修复（`6b631fe`）：此前 `TestSourceSplitTableAndCodeClickExactAlignment` 在末尾超出 8 DIP 容差（45 DIP）。实测根因不是标签行高度，而是源码点击后的两次偏移叠加：① 定位用的是点击处理时的滚动值，源码栏随后为露出光标自己又滚了 18.7 DIP；② 源码栏滚动触发的跟随逻辑用 `buildSourceScrollAnchors` 的按比例插值覆盖了刚做的精确对齐（−26.6 DIP）。现在点击驱动精确对齐时记下待定标记，等源码栏滚动落定后按落定滚动值重跑精确对齐（`realignClickedSourceLine`），不再退回插值。已实测源码与预览均落在 514.9 DIP，误差 0。
 - 窄窗标签条与红绿灯重叠已修（`dfbc995`）：侧边栏折叠时标签行按 `bar.Left + 4 + 30 + 2` 让出窗口按钮与工具栏展开按钮，640 宽截图目检通过。
 
+## 1.9.5 交互整理（2026-12-20）
+
+- 标签条按用户给的屏幕占比重做（`777f44c`）：每个标签宽度 `clamp(可用宽度/n, 96, 196)`，标签条只占自己需要的宽度（不再撑满整行），连 96 都放不下时标签条横向滚动，打开的标签自动滚到可见处，滚动位置按空间记忆（`spaceSession.tabScroll`）；`internal/app/tabstrip_test.go` 覆盖宽度分配、滚动与自动露出。
+- 「＋」恢复旧 `codex/personal` 的新建菜单（新建文档 / 白板 / 数据库），不再新建第二个「主页」标签（`4cba5cd`）。
+- 删除前进/后退：工具栏与分屏面板的按钮、快捷键、命令栏条目与历史导航代码全部移除；`Cmd+W` 改为关闭当前标签（没有标签时关窗口），关窗口改为 `Shift+Cmd+W`。
+- 空间主页「足迹」默认展开，用户收起后记住选择（`prefs.FootprintClosed`、`a.footprintOpen()`）；整块「文件夹近况」删除，含卡片、统计、抽屉与配色代码（`777f44c`）。
+- 「清理未引用附件」整条链路删除（715 行 `attachments_cleanup.go` 移除，仍在用的引用扫描移到 `internal/app/attachmentrefs.go`，菜单/命令/弹窗/多选入口一并清理）。
+- 设置侧栏「日记」补日历图标；截图 `/tmp/deskshots/settings-daily.png` 已目检。
+- 侧边栏折叠时标签行与红绿灯不再重叠，工具栏不再重复预留窗口按钮空位（`dfbc995`）。
+
 ## 验证结果（2026-12-20）
 
-- 已测试：`gofmt -l .` 无输出、`go vet ./...` 通过、`go test ./...` 49 个包全绿、`GOOS=linux/windows CGO_ENABLED=0 go build ./...` 通过（`6b631fe` / `dfbc995` 之后重跑）。
-- 已打包：`dist/darwin-arm64/ArcMD.app`、`dist/darwin-arm64/arcmd-1.9.4-arm64.dmg`（23.1 MB），`codesign --verify --deep --strict` 通过，Info.plist 版本 1.9.4，DMG 内含 `ArcMD.app` 与指向 `/Applications` 的快捷方式。
+- 已测试（`777f44c` + `528ea27` 之后重跑）：`gofmt -l .` 无输出、`go vet ./...` 通过、`go test ./... -count=1` 全绿、`GOOS=linux/windows CGO_ENABLED=0 go build ./...` 通过。
+- 已打包：`dist/darwin-arm64/ArcMD.app`、`dist/darwin-arm64/arcmd-1.9.5-arm64.dmg`，`codesign --verify --deep --strict` 通过，Info.plist 版本 1.9.5，`dist/darwin-arm64/SHA256SUMS` 记录 `17729eb5628eb312defafeb92f888511745b95de96b0c6a73ea9c99cccde5098`；已替换 `/Applications/ArcMD.app`（旧包移到 `/tmp/ArcMD-prev-*.app`）并重启，实机截图 `/tmp/arcmd-live.png` 确认足迹展开、文件夹近况消失、9 个标签全部可见且收窄到最小宽度、末端「＋」在位。
 - 未测试：真实 macOS 窗口内逐项点击（标签拖拽手感、Space Home 标签、引用折叠、搜索规则设置页、今日笔记设置、查找/替换历史）；未做真机多屏/全屏切换目检。
 - 签名说明：本机只有 `Apple Development` 身份，没有 `Developer ID Application`，因此 DMG 用开发证书签名、`-skip-notarize` 跳过公证；正式分发前需用 Developer ID 重签并公证。
 | 移除 App 在线更新与插件自动更新 | 本分支移植 | 已完成 `a5064f7` | `gofmt -l .`、`go build ./...`；`go test ./internal/app ./internal/update ./internal/plugin ./internal/prefs -count=1` 通过 |
@@ -67,7 +77,7 @@
 
 - 桌宠：`internal/app/pet*.go`、`internal/app/assets/beaver-pet.png`、`internal/app/assets/beaver.png`，以及相关设置、命令、i18n、编辑器输入钩子。
 - App 在线更新：`internal/update/install.go`、`internal/update/install_test.go`、`mygo.Updater`、更新清单与签名密钥、「检查更新 / 自动更新」设置项与命令入口。
-- 插件自动更新：后台自动检查/更新逻辑与设置项删除；手动检查/CLI 更新是否保留待实现时确认。
+- 插件自动更新：后台自动检查/更新逻辑与设置项删除（用户已确认不保留），只留手动检查/CLI 更新入口。
 
 ## 移植顺序（剩余）
 
