@@ -59,10 +59,11 @@
 
 ## 验证结果（2026-12-20）
 
-- 已测试（`777f44c` + `528ea27` 之后重跑）：`gofmt -l .` 无输出、`go vet ./...` 通过、`go test ./... -count=1` 全绿、`GOOS=linux/windows CGO_ENABLED=0 go build ./...` 通过。
-- 已打包：`dist/darwin-arm64/ArcMD.app`、`dist/darwin-arm64/arcmd-1.9.5-arm64.dmg`，`codesign --verify --deep --strict` 通过，Info.plist 版本 1.9.5，`dist/darwin-arm64/SHA256SUMS` 记录 `17729eb5628eb312defafeb92f888511745b95de96b0c6a73ea9c99cccde5098`；已替换 `/Applications/ArcMD.app`（旧包移到 `/tmp/ArcMD-prev-*.app`）并重启，实机截图 `/tmp/arcmd-live.png` 确认足迹展开、文件夹近况消失、9 个标签全部可见且收窄到最小宽度、末端「＋」在位。
+- 已测试（`f2f2408` 之后重跑）：`gofmt -l .` 无输出、`go vet ./...` 通过、`go test ./... -count=1` 全绿、`GOOS=linux/windows CGO_ENABLED=0 go build ./...` 通过。
+- 已打包：`dist/darwin-arm64/ArcMD.app`、`dist/darwin-arm64/arcmd-1.9.6-arm64.dmg`，`codesign --verify --deep --strict` 通过，Info.plist 版本 1.9.6，`dist/darwin-arm64/SHA256SUMS` 记录 `934aeb86d2468b12814f00d1f04aca5416d0db02182255c0b4247f63565c7dbd`；已替换 `/Applications/ArcMD.app`（旧包移到 `/tmp/ArcMD-prev-*.app`）并重启，实机截图 `/tmp/arcmd-live-196.png` 确认足迹默认展开、文件夹近况消失、标签收窄到最小宽度且末端「＋」在位、桌宠不再出现。
 - 未测试：真实 macOS 窗口内逐项点击（标签拖拽手感、Space Home 标签、引用折叠、搜索规则设置页、今日笔记设置、查找/替换历史）；未做真机多屏/全屏切换目检。
 - 签名说明：本机只有 `Apple Development` 身份，没有 `Developer ID Application`，因此 DMG 用开发证书签名、`-skip-notarize` 跳过公证；正式分发前需用 Developer ID 重签并公证。
+- 本机可用的签名身份现在是 `Apple Development: m@zhangguoli.cn (7R7W6ZS8SW)`；文档里早先记录的 `guoli.vip@gmail.com` 已不存在，用旧串会报 `no identity found`。
 | 移除 App 在线更新与插件自动更新 | 本分支移植 | 已完成 `a5064f7` | `gofmt -l .`、`go build ./...`；`go test ./internal/app ./internal/update ./internal/plugin ./internal/prefs -count=1` 通过 |
 
 ## 放弃清单（上游已实现/已被取代）
@@ -75,7 +76,8 @@
 
 ## 永久排除项（移植与后续同步时都要保持）
 
-- 桌宠：`internal/app/pet*.go`、`internal/app/assets/beaver-pet.png`、`internal/app/assets/beaver.png`，以及相关设置、命令、i18n、编辑器输入钩子。
+- 桌宠：`internal/app/pet*.go`、`internal/app/assets/beaver-pet.png`，以及相关设置、命令、i18n、编辑器输入钩子——已在 1.9.6（`dd5b57f`）移除。**注意：1.9.5 及更早的 `personal/next` 构建其实还带着上游桌宠**，是 1.9.6 才清掉的。
+- `internal/app/assets/beaver.png` 仍保留：它只用于空间主页、评论空状态与手机端首页的手绘小海狸插画（品牌图），不是桌宠；`codex/personal` 当年也只删了 `beaver-pet.png`。
 - App 在线更新：`internal/update/install.go`、`internal/update/install_test.go`、`mygo.Updater`、更新清单与签名密钥、「检查更新 / 自动更新」设置项与命令入口。
 - 插件自动更新：后台自动检查/更新逻辑与设置项删除（用户已确认不保留），只留手动检查/CLI 更新入口。
 
