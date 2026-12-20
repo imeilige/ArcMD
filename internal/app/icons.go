@@ -143,4 +143,5 @@ var settingsIcons = map[string]*ui.SVG{
 	"type":     lucide(`<path d="M12 4v16"/><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><path d="M9 20h6"/>`),
 	"ask":      iconAsk,
 	"info":     lucide(`<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>`),
+	"calendar": iconCalendar,
 }

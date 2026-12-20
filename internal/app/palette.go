@@ -594,12 +594,6 @@ func (a *App) actions() []action {
 	cmd(i18n.T("新手教程"), "", a.startTour)
 	cmd(i18n.T("查看更新日志"), "", func() { a.openWhatsNew(Version) })
 	cmd(i18n.T("刷新文档列表"), "", a.refreshTree)
-	if a.canGo(-1) {
-		cmd(i18n.T("后退"), "⌘[", func() { a.goHistory(-1) })
-	}
-	if a.canGo(1) {
-		cmd(i18n.T("前进"), "⌘]", func() { a.goHistory(1) })
-	}
 	if a.doc != nil {
 		rel := a.doc.rel
 		sp := a.doc.space

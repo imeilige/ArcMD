@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -243,24 +242,4 @@ func TestAsyncPaletteRefreshAndHistoryMicroGlide(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-
-	// History Back/Forward triggers directional 90ms micro-glide and settles cleanly.
-	a.open("Journal/Ideas.md")
-	tt.Frame()
-	a.open("Welcome.md")
-	tt.Frame()
-	a.goHistory(-1)
-	tt.Frame()
-	if a.navDir != -1 {
-		t.Fatalf("expected back navigation micro-glide dir=-1, got %d", a.navDir)
-	}
-	tt.Advance(36 * time.Millisecond)
-	if a.navDir != -1 {
-		t.Fatal("history micro-glide ended prematurely")
-	}
-	tt.Advance(100 * time.Millisecond)
-	tt.Frame()
-	if a.navDir != 0 {
-		t.Fatalf("history micro-glide did not settle: navDir=%d", a.navDir)
-	}
 }

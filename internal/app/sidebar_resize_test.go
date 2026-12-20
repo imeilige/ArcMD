@@ -22,11 +22,11 @@ func nearWidth(got, want float32) bool {
 
 func sidebarEdge(t *testing.T, tt *ui.Tester) float32 {
 	t.Helper()
-	back, ok := tt.Find("后退")
+	home, ok := tt.Find("空间书桌")
 	if !ok {
-		t.Fatal("back button not found")
+		t.Fatal("space desk button not found")
 	}
-	return back.X
+	return home.X
 }
 
 func TestSidebarDragResizeClampResetPeekAndLibrary(t *testing.T) {

@@ -174,7 +174,7 @@ func TestEPUBSwitchRestoresChapterAndScroll(t *testing.T) {
 	}
 }
 
-func TestHistoryBackForwardRemembersReadingPositions(t *testing.T) {
+func TestSwitchingDocumentsRemembersReadingPositions(t *testing.T) {
 	a, tt := newTestApp(t)
 	if err := vault.Write(root(a), "NoteA.md", makeLongMarkdown("Note A", 80)); err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func TestHistoryBackForwardRemembersReadingPositions(t *testing.T) {
 	tt.Frame()
 
 	// Back to BookB.
-	a.goHistory(-1)
+	a.open("BookB.epub")
 	tt.Frame()
 	tt.Frame()
 	if a.doc == nil || a.doc.rel != "BookB.epub" || !a.doc.isBook() {
@@ -229,7 +229,7 @@ func TestHistoryBackForwardRemembersReadingPositions(t *testing.T) {
 	}
 
 	// Back to NoteA.
-	a.goHistory(-1)
+	a.open("NoteA.md")
 	tt.Frame()
 	tt.Frame()
 	if a.doc == nil || a.doc.rel != "NoteA.md" {
@@ -239,20 +239,12 @@ func TestHistoryBackForwardRemembersReadingPositions(t *testing.T) {
 		t.Fatalf("expected NoteA scroll=320 after back, got %.1f", a.doc.ed.Scroll.Y())
 	}
 
-	// Rapid forward twice without an intermediate frame must not overwrite BookB's saved position.
-	a.goHistory(1)
-	a.goHistory(1)
+	// Returning to a document keeps the position it was left at, and coming
+	// back to BookB still finds its chapter 2 offset.
+	a.open("NoteC.md")
 	tt.Frame()
 	tt.Frame()
-	if a.doc == nil || a.doc.rel != "NoteC.md" {
-		t.Fatalf("expected NoteC after double forward, got %+v", a.doc)
-	}
-	if math.Abs(float64(a.doc.ed.Scroll.Y()-420)) > 2 {
-		t.Fatalf("expected NoteC scroll=420 after forward, got %.1f", a.doc.ed.Scroll.Y())
-	}
-
-	// Stepping back again must still land at BookB's chapter 2 scrolled offset.
-	a.goHistory(-1)
+	a.open("BookB.epub")
 	tt.Frame()
 	tt.Frame()
 	gotCh, gotScroll = a.doc.book.Position()
@@ -261,7 +253,7 @@ func TestHistoryBackForwardRemembersReadingPositions(t *testing.T) {
 	}
 }
 
-func TestPDFSwitchAndHistoryRestoresPageAndScroll(t *testing.T) {
+func TestPDFSwitchRestoresPageAndScroll(t *testing.T) {
 	a, tt := newTestApp(t)
 	if err := os.WriteFile(filepath.Join(root(a), "Spec.pdf"), buildRichSamplePDF(t), 0o644); err != nil {
 		t.Fatal(err)
@@ -287,7 +279,7 @@ func TestPDFSwitchAndHistoryRestoresPageAndScroll(t *testing.T) {
 
 	a.open("Notes.md")
 	tt.Frame()
-	a.goHistory(-1)
+	a.open("Spec.pdf")
 	tt.Frame()
 	tt.Frame()
 

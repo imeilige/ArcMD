@@ -405,8 +405,6 @@ type App struct {
 
 	runAsync             func(func())
 	remoteImages         remoteImageState
-	navDir               int
-	navAt                time.Time
 	keyGen               uint64
 	modelRevision        *ui.Signal[uint64]
 	modelFrames          map[*ui.FrameLoop]bool
@@ -1049,7 +1047,16 @@ func (a *App) fileMenu() *mygo.MenuItem {
 			a.win.Update(a.pickAndImportFolder)
 		}},
 		mygo.Separator(),
-		{Role: mygo.RoleClose},
+		// Cmd+W closes the tab, as in the window itself; closing the window
+		// takes Shift+Cmd+W. MyGo's RoleClose would otherwise take Cmd+W in
+		// NSMenu and only hide the window, leaving the tab open.
+		{Label: i18n.T("关闭标签"), Accelerator: "CmdOrCtrl+W", Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.showMainWindow()
+			a.win.Update(func() { a.closeActiveTab() })
+		}},
+		{Label: i18n.T("关闭窗口"), Accelerator: "CmdOrCtrl+Shift+W", Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+			w.Close()
+		}},
 	}
 	if runtime.GOOS != "darwin" {
 		items = append(items, &mygo.MenuItem{Role: mygo.RoleQuit})
@@ -1680,59 +1687,6 @@ func (a *App) reveal(rel string) {
 	}
 	if changed {
 		a.saveState()
-	}
-}
-
-// canGo reports whether the history has a document step steps away.
-func (a *App) canGo(step int) bool {
-	if step < 0 && a.updates.whatsNewOpen {
-		return true
-	}
-	i := a.at + step
-	return i >= 0 && i < len(a.history)
-}
-
-// goHistory goes back (-1) or forward (+1) in the history, switching space
-// where the document is in another.
-func (a *App) goHistory(step int) {
-	if step < 0 && a.updates.whatsNewOpen {
-		a.closeWhatsNew()
-		return
-	}
-	if a.split != nil {
-		a.paneNavigation = true
-		defer func() { a.paneNavigation = false; a.syncSplit() }()
-	}
-	if !a.confirmLeaveDocs(a.leavingCurrentDoc(), func() { a.goHistory(step) }) {
-		return
-	}
-	for a.canGo(step) {
-		a.at += step
-		p := a.history[a.at]
-		if a.state.Get(p.space) == nil {
-			continue
-		}
-		sp := a.state.Get(p.space)
-		if a.state.IsFavorite(p.space, p.rel) {
-			// A favorite opens where the window is, as from its tile.
-			if a.showIn(sp, p.rel) {
-				a.navDir, a.navAt = step, time.Time{}
-				return
-			}
-			continue
-		}
-		if a.split != nil {
-			if a.showIn(sp, p.rel) {
-				a.navDir, a.navAt = step, time.Time{}
-				return
-			}
-			continue
-		}
-		a.switchSpaceOnly(p.space)
-		if a.show(p.rel) {
-			a.navDir, a.navAt = step, time.Time{}
-			return
-		}
 	}
 }
 

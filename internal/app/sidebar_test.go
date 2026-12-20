@@ -112,9 +112,9 @@ func TestSidebarRenameTextContrastOnSelectedRow(t *testing.T) {
 
 func TestSidebarWidthAndPinning(t *testing.T) {
 	a, tt := newTestApp(t)
-	back, ok := tt.Find("后退")
-	if !ok || back.X != 230 || a.sidebarHidden {
-		t.Fatalf("default sidebar: back %+v, hidden %v", back, a.sidebarHidden)
+	home, ok := tt.Find("空间书桌")
+	if !ok || home.X != 230 || a.sidebarHidden {
+		t.Fatalf("default sidebar: home %+v, hidden %v", home, a.sidebarHidden)
 	}
 	tt.Click("收起侧边栏")
 	tt.Advance(time.Second)

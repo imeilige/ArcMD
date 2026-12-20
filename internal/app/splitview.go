@@ -161,7 +161,6 @@ func (a *App) splitPaneView(s *splitGroup, pane *splitPane, index int, width fun
 		type barState struct {
 			wide, icon, format       bool
 			rel                      string
-			at, history              int
 			dirty, saveErr, conflict bool
 			missing                  bool
 			options                  uint64
@@ -175,7 +174,7 @@ func (a *App) splitPaneView(s *splitGroup, pane *splitPane, index int, width fun
 			rawW := width()
 			w := rawW - caption
 			k := barState{
-				wide: w >= 260, icon: w >= 325, format: w >= 480, at: pane.at, history: len(pane.history),
+				wide: w >= 260, icon: w >= 325, format: w >= 480,
 				options: a.optionsRevision, width: int(rawW), dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5), paperDark: a.paperDark,
 			}
 			if d != nil {
@@ -227,14 +226,6 @@ func (a *App) paneToolbar(s *splitGroup, pane *splitPane, index int, width, capt
 	over := hoverState(bar)
 	full := func() bool { a.watchModel(); return s.active == index || over.Get() }
 	bar.Children(func() {
-		if d != nil && width >= 260 {
-			iconButton("back", iconBack, fmt.Sprintf(i18n.T("分屏 %d 后退"), index+1), i18n.T("后退"), pane.at <= 0).Style(style.Width(26), style.Height(26)).OnClick(func() {
-				run(func() { a.goHistory(-1) })
-			})
-			iconButton("forward", iconForward, fmt.Sprintf(i18n.T("分屏 %d 前进"), index+1), i18n.T("前进"), pane.at+1 >= len(pane.history)).Style(style.Width(26), style.Height(26)).OnClick(func() {
-				run(func() { a.goHistory(1) })
-			})
-		}
 		address := ui.Row().Key("pane-address").Style(style.Grow(1), style.MinWidth(0), style.Height(28), style.Padding(0, 6, 0, 6), style.Gap(6), style.Radius(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(fmt.Sprintf(i18n.T("分屏 %d 文档路径"), index+1))
 		address.Style(style.Hover(style.Background(style.Palette.Text.Alpha(0.05))))
 		address.Children(func() {

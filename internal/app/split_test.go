@@ -218,7 +218,7 @@ func TestSplitInactiveRenameAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.filesChanged(left.space.ID, []mygo.FileEvent{{Op: mygo.FileRename, OldPath: left.rel, Path: "Renamed.arcmd"}})
-	if left.rel != "Renamed.arcmd" || a.split.panes[0].history[a.split.panes[0].at].rel != "Renamed.arcmd" {
+	if left.rel != "Renamed.arcmd" {
 		t.Fatal("rename did not follow inactive pane")
 	}
 	if err := os.Remove(filepath.Join(root(a), left.rel)); err != nil {
@@ -432,7 +432,7 @@ func TestSplitFourPanesAndSeparation(t *testing.T) {
 	}
 }
 
-func TestSplitLinkAndHistoryStayInPane(t *testing.T) {
+func TestSplitLinkNavigationStaysInPane(t *testing.T) {
 	a, tt := splitTestApp(t)
 	s := a.split
 	left := s.panes[0].doc
@@ -440,11 +440,6 @@ func TestSplitLinkAndHistoryStayInPane(t *testing.T) {
 	settle(tt)
 	if a.split != s || a.doc.rel != "Third.arcmd" || s.panes[0].doc != left {
 		t.Fatal("link navigation left split")
-	}
-	a.goHistory(-1)
-	tt.Frame()
-	if a.split != s || a.doc.rel != "Right.arcmd" {
-		t.Fatal("back left split")
 	}
 	a.navigateInPane(a.doc, func() { a.openAnywhere(left.space.ID, left.rel) })
 	tt.Frame()

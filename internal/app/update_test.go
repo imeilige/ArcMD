@@ -75,11 +75,11 @@ func TestWhatsNewFromSettingsAndFallback(t *testing.T) {
 	if len(opened) != 1 || opened[0] != update.ReleaseURL("9.9.9-test") {
 		t.Fatalf("opened %q", opened)
 	}
-	if err := tt.Click("后退"); err != nil {
-		t.Fatalf("click 后退: %v", err)
+	if err := tt.Click("关闭更新日志"); err != nil {
+		t.Fatalf("click 关闭更新日志: %v", err)
 	}
 	tt.Frame()
 	if a.updates.whatsNewOpen {
-		t.Fatal("后退 should close built-in changelog")
+		t.Fatal("closing should dismiss the built-in changelog")
 	}
 }

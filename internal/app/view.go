@@ -496,8 +496,6 @@ func (a *App) shortcuts() {
 		a.commandShortcut("sidebar", func() { a.toggleSidebar() })
 		modeShortcut("focus", a.toggleFocus)
 		a.commandShortcut("source", func() { a.toggleSource() })
-		a.commandShortcut("back", func() { a.goHistory(-1) })
-		a.commandShortcut("forward", func() { a.goHistory(1) })
 		a.commandShortcut("prev-space", func() { a.stepSpace(-1) })
 		a.commandShortcut("next-space", func() { a.stepSpace(1) })
 		a.commandShortcut("reload", func() { a.reload() })
@@ -920,8 +918,8 @@ func (a *App) tabBar() bool {
 				})
 				a.tabElems = items
 			})
-			iconButtonWithTheme(t, "document-tab-new", iconPlus, i18n.T("新建标签"), a.withKey(i18n.T("新建主页标签"), "tab-new"), false).OnClick(func() {
-				a.openHomeTab(true)
+			iconButtonWithTheme(t, "document-tab-new", iconPlus, i18n.T("新建标签"), a.withKey(i18n.T("新建文档、数据库或白板"), "new-doc"), false).OnClick(func() {
+				a.openNewModal(a.currentDir())
 			})
 			ui.Box().Key("tab-drag-area").Style(style.Grow(1), style.Height(tabBarHeight)).DragWindow()
 		})
@@ -1064,16 +1062,7 @@ func (a *App) documentContent(d *document, cardWidth float32) {
 	// editor's place in the tree, and with it its scroll and focus.
 	page := ui.Column().Key("page").Style(style.Grow(1), style.MinHeight(0))
 	applyModeFade(page)
-	if d == a.doc && a.navDir != 0 && !a.reduceMotion {
-		page.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 90 * time.Millisecond, Ease: ui.EaseOut}, Opacity: true, Pose: true}), style.Enter(style.Opacity(.86), style.X(float32(a.navDir)*6)))
-		a.navAt = c.Now()
-		started := a.navAt
-		c.After(90*time.Millisecond, func() {
-			if a.navAt == started {
-				a.navDir = 0
-			}
-		})
-	} else if d == a.doc && !a.fileDrop.landAt.IsZero() {
+	if d == a.doc && !a.fileDrop.landAt.IsZero() {
 		if !a.reduceMotion {
 			page.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: fileDropLandDur, Ease: ui.EaseOut}, Opacity: true, Pose: true}), style.Enter(style.Opacity(.72), style.Y(10), style.Scale(.975)))
 		}
@@ -1133,17 +1122,10 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 			return
 		}
 		if a.folded() {
-			ui.Box().Style(style.Width(bar.Left + 4))
 			iconButtonWithTheme(t, "show-sidebar", iconSidebar, i18n.T("展开侧边栏"), a.withKey(i18n.T("展开侧边栏"), "sidebar"), false).OnClick(func() {
 				a.toggleSidebar()
 			})
 		}
-		iconButtonWithTheme(t, "back", iconBack, i18n.T("后退"), a.withKey(i18n.T("后退"), "back"), !a.canGo(-1)).OnClick(func() {
-			a.goHistory(-1)
-		})
-		iconButtonWithTheme(t, "forward", iconForward, i18n.T("前进"), a.withKey(i18n.T("前进"), "forward"), !a.canGo(1)).OnClick(func() {
-			a.goHistory(1)
-		})
 		if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
 			homeBtn := iconButtonWithTheme(t, "space-home", iconHome, i18n.T("空间书桌"), a.withKey(i18n.T("空间书桌"), "space-home"), false)
 			if !a.updates.whatsNewOpen && a.doc == nil && a.split == nil && !(a.spaceForm.open && a.spaceForm.id == "") {
@@ -1163,9 +1145,6 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 		// When the toolbar has enough net width, cap long paths at 80% of the
 		// slot so even very long filenames leave an easy-to-grab drag strip.
 		usable := cardWidth - right
-		if a.folded() {
-			usable -= bar.Left + 4
-		}
 		slot := ui.Row().Key("address-slot").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Align(style.Center), style.Height(style.Fill))
 		if customMenu {
 			a.contextMenu(slot, a.customToolbarContextMenu)

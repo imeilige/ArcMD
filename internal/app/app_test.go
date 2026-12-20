@@ -187,19 +187,6 @@ func TestFoldersRenameAndMove(t *testing.T) {
 	}
 }
 
-func TestHistory(t *testing.T) {
-	a, tt := newTestApp(t)
-	a.open("Journal/Ideas.md")
-	tt.Key(ui.Cmd, ui.KeyBracketLeft)
-	if a.doc.rel != "Welcome.md" {
-		t.Fatalf("back = %q", a.doc.rel)
-	}
-	tt.Key(ui.Cmd, ui.KeyBracketRight)
-	if a.doc.rel != "Journal/Ideas.md" {
-		t.Fatalf("forward = %q", a.doc.rel)
-	}
-}
-
 func TestSidebarFolds(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Key(ui.Cmd, ui.KeyBackslash)
@@ -247,9 +234,9 @@ func TestSpacesSwitchAndRemember(t *testing.T) {
 	if a.state.ActiveSpace() != first || a.doc == nil || a.doc.rel != "Welcome.md" {
 		t.Fatalf("Cmd+1 did not go back to Personal's last document: %+v", a.doc)
 	}
-	tt.Key(ui.Cmd, ui.KeyBracketLeft)
+	tt.Key(ui.Cmd, ui.Key2)
 	if a.state.ActiveSpace() != work {
-		t.Error("back did not cross into the other space")
+		t.Error("Cmd+2 did not return to the other space")
 	}
 }
 

@@ -51,13 +51,13 @@ func TestSpaceHomeNavigationAndBack(t *testing.T) {
 		t.Fatalf("footprint calendar should be collapsed by default: %v", tt.Texts())
 	}
 
-	// Clicking Back returns to Welcome.md.
-	if err := tt.Click("后退"); err != nil {
-		t.Fatalf("click Back: %v", err)
+	// Clicking the document's tab returns to Welcome.md.
+	if err := tt.Click("Welcome.md"); err != nil {
+		t.Fatalf("click Welcome.md tab: %v", err)
 	}
 	tt.Frame()
 	if a.doc == nil || a.doc.rel != "Welcome.md" {
-		t.Fatalf("expected Back to restore Welcome.md, got %+v", a.doc)
+		t.Fatalf("expected the tab to restore Welcome.md, got %+v", a.doc)
 	}
 
 	// Shortcut returns to Space Desk.

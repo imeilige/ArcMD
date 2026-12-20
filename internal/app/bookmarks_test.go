@@ -127,11 +127,6 @@ func TestBookmarkListOpensOtherDocument(t *testing.T) {
 	if a.doc.rel != "Far.arcmd" || a.doc.ed.Engine.LeafAt(a.doc.ed.Caret).Owner != ids[2] {
 		t.Fatalf("opened %s at %d", a.doc.rel, a.doc.ed.CaretBlock())
 	}
-	// Back goes to where the jump left.
-	a.goHistory(-1)
-	if a.doc.rel != "Near.arcmd" {
-		t.Fatalf("back went to %s", a.doc.rel)
-	}
 }
 
 func TestBookmarkLostAndUndo(t *testing.T) {
