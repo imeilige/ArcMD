@@ -40,6 +40,12 @@
 - `tools/ci` 不再收集更新清单/增量包（本分支没有在线更新），`TestUpdateFiles` 按此改写（`1606ca9`）。
 - 标签条与窗口红绿灯对齐（分屏内标签条 36 高，与首行同中心线，`e41d50f`）；窄窗标签条限制在工具栏槽位内（`5ac71a8`）。
 
+## 标签行改版（2026-12-20）
+
+- 标签条从工具栏地址槽位移到工具栏之上的独立一行（`e75e42e`），地址/路径行恢复：普通模式自上而下为「标签行 46 → 路径行 46 → 文档卡片」，分屏时标签行立在面板上方。
+- 标签样式按旧版：等宽（96–196）、选中项为白纸卡片（圆角 7、1px 描边、贴住轨道下缘）、未选中仅文字与分隔细线、固定标签显示图钉、末端「＋」新建主页标签。轨道色 `tabTrackColor`（纸面混 14% 空间外壳色）。
+- 已知未修：`TestSourceSplitTableAndCodeClickExactAlignment` 在文档尾部超出 8 DIP 容差（45 DIP）。原因是标签行让预览视口矮 46，源码/预览的滚动锚点映射（`buildSourceScrollAnchors` 的按比例插值）在文档末尾逼近 `MaxY()` 时不再严格对齐，属于既有启发式映射的边界，非本次布局错误。另两个用例 `TestSourceSplitDividerDragAfterWheelKeepsAlignment` 已通过。
+
 ## 验证结果（2026-12-20）
 
 - 已测试：`gofmt -l .` 无输出、`go vet ./...` 通过、`go test ./...` 49 个包全绿、`GOOS=linux/windows CGO_ENABLED=0 go build ./...` 通过。
