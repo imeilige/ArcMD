@@ -457,6 +457,13 @@ func mixThemes(x, y *ui.Theme, f float32) ui.Theme {
 	return out
 }
 
+// tabTrackColor is the strip behind the document tabs: the paper tinted a
+// little towards the space's own shell, so open tabs read as rising out of
+// the window rather than floating on the document.
+func tabTrackColor(paper *ui.Theme, look spaceLook) style.Color {
+	return paper.Surface.Mix(look.opaqueTop(), 0.14)
+}
+
 // darknessOf is how dark a theme is, from its background: 0 for a light
 // one, 1 for a dark one, and between while two spaces' looks are mixed.
 func darknessOf(t *ui.Theme) float32 {

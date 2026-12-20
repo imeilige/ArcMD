@@ -799,107 +799,154 @@ func (a *App) mainWithDock(dock func() float32) {
 	})
 }
 
-// tabStrip draws the space's document tabs in the toolbar's address row, so
-// tabs never add height to the layout. It reports whether it drew any.
-func (a *App) tabStrip(t *ui.Theme) bool {
+// tabBarHeight is the tab row: 46 DIP matches the toolbar below, so the
+// window buttons, which MyGo draws at a fixed offset from the top, sit on the
+// tab cards' center line.
+const tabBarHeight = 46
+
+// tabBar draws the space's open documents as Arc's tabs: a track strip of
+// paper cards with pins on the fixed ones, and a slot that opens a home tab.
+// It is a row of its own above the toolbar, so the document path keeps the
+// row it had before tabs existed.
+func (a *App) tabBar() bool {
+	c := ui.Current()
 	sp := a.state.ActiveSpace()
 	if sp == nil {
 		return false
 	}
 	s := a.session(sp.ID)
-	// A single tab would only repeat the address pill; the strip appears once
-	// the space actually holds a choice of documents.
 	visible := false
 	ui.Show(func() bool { a.watchModel(); visible = a.tabsVisible(); return visible }, func() {
-		var items []ui.Element
-		strip := ui.Row().Key("document-tabs").Role(ui.RoleTabList).Label(i18n.T("文档标签")).Style(style.Height(30), style.Grow(1), style.Basis(0), style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.Overflow(style.Clip), style.Gap(1), style.Align(style.Center))
-		// A tab dragged along the strip takes the slot under the pointer.
-		// OnDragMove reports the pointer in window coordinates, as the tab
-		// boxes are, so no travel has to be accumulated.
-		strip.OnDragMove[tabDrag](func(d tabDrag, at ui.Point) { a.dragTab(s, a.tabDragRects, d, at) })
-		// OnDrop is what makes the strip take the value at all: a move-only
-		// target is not hit-tested. Releasing settles the last slot.
-		strip.OnDrop[tabDrag](func(d tabDrag, at ui.Point) {
-			a.dragTab(s, a.tabDragRects, d, at)
-			a.endTabDrag()
+		t := spaceTheme(a.baseTheme(c), a.look)
+		paper := a.documentTheme(a.paperDark)
+		track := tabTrackColor(paper, a.look)
+		bar := c.TitleBar().Get()
+		right := bar.Right
+		if a.rightPanelShown > 0.5 {
+			right = 0
+		}
+		row := ui.Row().Key("document-tabs-row").Style(
+			style.Height(tabBarHeight), style.PaddingEnd(right),
+			style.MinWidth(0), style.Background(track), style.Overflow(style.Clip),
+		).Draw(func(paint *ui.Painter, r ui.Rect) {
+			paint.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, style.Palette.Border.Alpha(0.35), 0)
 		})
-		strip.Children(func() {
-			ui.For(func() []tabEntry { a.watchModel(); return s.tabs }, func(tab tabEntry) string {
-				return tabKey(tab.place)
-			}, func(tab tabEntry) {
-				p := tab.place
-				active := func() bool { return s.activeTab != nil && *s.activeTab == p }
-				name := i18n.T("主页")
-				if !p.isHome() {
-					name = path.Base(p.rel)
-				}
-				id := tabKey(p)
-				ink := func() style.Color {
-					if active() {
-						return t.Text
-					}
-					return t.TextMuted
-				}
-				item := ui.Row().Key("document-tab:"+id).Role(ui.RoleTab).Label(name).Focusable().Style(style.Height(26), style.MinWidth(72), style.MaxWidth(196), style.Padding(0, 5, 0, 9), style.Gap(3), style.Align(style.Center), style.Cursor(style.CursorPointer)).AccessSelected(active)
-				item.Style(style.When(active, style.Background(t.Background), style.Radius(6)))
-				item.Style(style.Hover(style.Background(hoverFill(t))))
-				item.Drag(tabDrag{space: p.space, rel: p.rel}).OnDragging(func(in bool) {
-					if !in {
-						a.endTabDrag()
-						return
-					}
-					a.tabDragRects = a.tabRectsOf(items)
-				})
-				a.contextMenu(item, func(m *editor.PopupMenu) {
-					label := i18n.T("固定标签")
-					if tab.fixed {
-						label = i18n.T("取消固定标签")
-					}
-					menuItem(m, iconPin, label).OnClick(func() { s.setTabFixed(p, !tab.fixed); a.captureTabs(); a.saveState(); a.modelChanged() })
-					menuItem(m, iconX, i18n.T("关闭标签")).OnClick(func() { a.closeTab(p) })
-					if index := s.tabIndex(p); index >= 0 {
-						a.tabBatchMenu(m, s, index)
-					}
-				})
-				item.Children(func() {
-					ui.Text(name).Style(style.FontSize(12.5), style.TextColor(ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
-					close := ui.Box().Key("tab-close:"+id).Role(ui.RoleButton).Label(i18n.T("关闭标签")).Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable()
-					close.Children(func() { ui.Icon(iconX).Style(style.FontSize(12), style.TextColor(ink)) })
-					close.OnClick(func() { a.closeTab(p) })
-				})
-				item.OnClick(func() { a.activateTab(p) })
-				items = append(items, item)
+		row.Children(func() {
+			var items []ui.Element
+			strip := ui.Row().Key("document-tabs").Role(ui.RoleTabList).Label(i18n.T("文档标签")).Style(
+				style.Height(tabBarHeight), style.Grow(1), style.Basis(0), style.MinWidth(0),
+				style.Overflow(style.Clip), style.Align(style.Center))
+			// A tab dragged along the strip takes the slot under the pointer.
+			// OnDragMove reports the pointer in window coordinates, as the tab
+			// boxes are, so no travel has to be accumulated.
+			strip.OnDragMove[tabDrag](func(d tabDrag, at ui.Point) { a.dragTab(s, a.tabDragRects, d, at) })
+			// OnDrop is what makes the strip take the value at all: a move-only
+			// target is not hit-tested. Releasing settles the last slot.
+			strip.OnDrop[tabDrag](func(d tabDrag, at ui.Point) {
+				a.dragTab(s, a.tabDragRects, d, at)
+				a.endTabDrag()
 			})
-			a.tabElems = items
-			ui.DynamicOn(func() string {
-				a.watchModel()
-				if a.doc == nil {
-					return ""
-				}
-				if a.doc.saveErr != nil {
-					return i18n.T("保存失败")
-				}
-				if a.doc.hasUnsavedChanges() {
-					return i18n.T("已修改")
-				}
-				return ""
-			}, func(status string) {
-				if status == "" {
-					return
-				}
-				d := a.doc
-				if d == nil {
-					return
-				}
-				color := t.TextMuted
-				if d.saveErr != nil {
-					color = style.Palette.Danger
-				}
-				ui.Text(status).Style(style.FontSize(12), style.TextColor(color), style.NoWrap(true), style.NoShrink(true)).Tooltip(errText(d.saveErr))
+			strip.Children(func() {
+				ui.For(func() []tabEntry { a.watchModel(); return s.tabs }, func(tab tabEntry) string {
+					return tabKey(tab.place)
+				}, func(tab tabEntry) {
+					p := tab.place
+					active := func() bool { return s.activeTab != nil && *s.activeTab == p }
+					name := i18n.T("主页")
+					if !p.isHome() {
+						name = path.Base(p.rel)
+					}
+					id := tabKey(p)
+					index := s.tabIndex(p)
+					nextActive := false
+					if index >= 0 && index+1 < len(s.tabs) && s.activeTab != nil {
+						nextActive = s.tabs[index+1].place == *s.activeTab
+					}
+					item := ui.Row().Key("document-tab:"+id).Role(ui.RoleTab).Label(name).Focusable().Style(
+						style.Height(tabBarHeight), style.Grow(1), style.Basis(0), style.MinWidth(96), style.MaxWidth(196),
+						style.PaddingStart(11), style.PaddingEnd(6), style.Gap(4), style.Align(style.Center),
+						style.Cursor(style.CursorPointer)).AccessSelected(active)
+					item.Draw(func(paint *ui.Painter, r ui.Rect) {
+						paintDocumentTab(paint, r, paper, active(), paint.Hovered(), !nextActive)
+					})
+					item.Drag(tabDrag{space: p.space, rel: p.rel}).OnDragging(func(in bool) {
+						if !in {
+							a.endTabDrag()
+							return
+						}
+						a.tabDragRects = a.tabRectsOf(items)
+					})
+					a.contextMenu(item, func(m *editor.PopupMenu) {
+						label := i18n.T("固定标签")
+						if tab.fixed {
+							label = i18n.T("取消固定标签")
+						}
+						menuItem(m, iconPin, label).OnClick(func() { s.setTabFixed(p, !tab.fixed); a.captureTabs(); a.saveState(); a.modelChanged() })
+						menuItem(m, iconX, i18n.T("关闭标签")).OnClick(func() { a.closeTab(p) })
+						if index >= 0 {
+							a.tabBatchMenu(m, s, index)
+						}
+					})
+					item.Children(func() {
+						ink := t.TextMuted
+						if active() {
+							ink = t.Text
+						}
+						ui.Text(name).Style(style.FontSize(13), style.TextColor(ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+						// A fixed tab keeps its pin in reach; any other tab
+						// shows its close button only while it is the open one.
+						slot := ui.Box().Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true))
+						slot.Children(func() {
+							switch {
+							case tab.fixed:
+								pin := ui.Box().Key("tab-pin:"+id).Role(ui.RoleButton).Label(i18n.T("取消固定标签")).Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable()
+								pin.Children(func() { ui.Icon(iconPin).Style(style.FontSize(13), style.TextColor(accentFill(a.look))) })
+								pin.OnClick(func() { s.setTabFixed(p, false); a.captureTabs(); a.saveState(); a.modelChanged() })
+							case active():
+								close := ui.Box().Key("tab-close:"+id).Role(ui.RoleButton).Label(i18n.T("关闭标签")).Style(style.Width(22), style.Height(22), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable()
+								close.Children(func() { ui.Icon(iconX).Style(style.FontSize(12), style.TextColor(ink)) })
+								close.OnClick(func() { a.closeTab(p) })
+							}
+						})
+					})
+					item.OnClick(func() { a.activateTab(p) })
+					items = append(items, item)
+				})
+				a.tabElems = items
 			})
+			iconButtonWithTheme(t, "document-tab-new", iconPlus, i18n.T("新建标签"), a.withKey(i18n.T("新建主页标签"), "tab-new"), false).OnClick(func() {
+				a.openHomeTab(true)
+			})
+			ui.Box().Key("tab-drag-area").Style(style.Grow(1), style.Height(tabBarHeight)).DragWindow()
 		})
 	})
 	return visible
+}
+
+// paintDocumentTab is Arc's tab: the open one is a paper card rising out of
+// the track, the others are quiet text with a hairline between them.
+func paintDocumentTab(p *ui.Painter, r ui.Rect, paper *ui.Theme, active, hovered, divider bool) {
+	if !active {
+		if hovered {
+			p.Fill(ui.Rect{X: r.X + 3, Y: r.Y + 7, W: r.W - 6, H: r.H - 12}, hoverFill(paper), 5)
+		}
+		if divider {
+			p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y + 16, W: 1, H: 14}, paper.Border, 0)
+		}
+		return
+	}
+	const radius = 7
+	left, right := r.X+radius, r.X+r.W-radius
+	top, base := r.Y+5.5, r.Y+r.H-0.5
+	edge := &ui.Path{}
+	edge.MoveTo(r.X, base).QuadTo(left, base, left, base-radius).LineTo(left, top+radius).QuadTo(left, top, left+radius, top).
+		LineTo(right-radius, top).QuadTo(right, top, right, top+radius).LineTo(right, base-radius).QuadTo(right, base, right+radius, base)
+	fill := &ui.Path{}
+	fill.MoveTo(r.X, base).QuadTo(left, base, left, base-radius).LineTo(left, top+radius).QuadTo(left, top, left+radius, top).
+		LineTo(right-radius, top).QuadTo(right, top, right, top+radius).LineTo(right, base-radius).QuadTo(right, base, right+radius, base).
+		LineTo(r.X+r.W, r.Y+r.H).LineTo(r.X, r.Y+r.H).Close()
+	p.FillPath(fill, paper.Background)
+	p.StrokePath(edge, 1, paper.Border)
 }
 
 type documentPresentation struct {
@@ -1053,6 +1100,7 @@ func (a *App) documentContent(d *document, cardWidth float32) {
 // of the document, as Arc's, the editor's word count and format menu,
 // and the more menu. It drags the window.
 func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar) {
+	a.tabBar()
 	c := ui.Current()
 	t := spaceTheme(a.baseTheme(c), a.look)
 	// The sidebar reserves the left controls; Windows and Linux can keep
@@ -1117,9 +1165,7 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 			a.contextMenu(slot, a.customToolbarContextMenu)
 		}
 		slot.Children(func() {
-			if !a.tabStrip(t) {
-				a.address(usable >= 520)
-			}
+			a.address(usable >= 520)
 			if !a.updates.whatsNewOpen && a.doc != nil && a.doc.space.IsTemporaryExternal(a.doc.rel) {
 				ui.Box().Style(style.Width(6), style.NoShrink(true))
 				a.temporaryExternalControls(t, a.doc.space, a.doc.rel)

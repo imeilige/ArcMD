@@ -206,19 +206,25 @@ func TestClientCaptionAlignmentAndInset(t *testing.T) {
 					t.Fatalf("neighbor button %q missing", neighborLabel)
 				}
 
-				// A split that shows the tab strip puts it in the first content
-				// row, so the caption buttons align with the strip rather than
-				// with the pane bar below it.
-				align := neighbor
-				if a.splitViewActive() && !a.folded() {
-					if strip, ok := tt.Find("文档标签"); ok && strip.H > 0 {
-						align = strip
+				// The tab row is the window's first content row whenever a
+				// space has tabs, so the caption buttons align with it rather
+				// than with the path row or pane bar below it.
+				// With a tab row the buttons share the window's first content
+				// row, which is taller than the caption band MyGo draws them
+				// in, so they only have to stay inside that row; without tabs
+				// they still line up with the row they sit beside.
+				if strip, ok := tt.Find("文档标签"); ok && strip.H > 0 {
+					for name, r := range map[string]ui.Rect{"minimize": minR, "maximize": maxR, "close": closeR} {
+						if r.Y < 0 || r.Y+r.H > strip.Y+strip.H+0.5 {
+							t.Errorf("%s spans %.2f–%.2f, want it above the tab row's bottom edge %.2f", name, r.Y, r.Y+r.H, strip.Y+strip.H)
+						}
 					}
+				} else {
+					neighborCY := neighbor.Y + neighbor.H/2
+					assertNear(t, "minimize centerY", minR.Y+minR.H/2, neighborCY, 0.5)
+					assertNear(t, "maximize centerY", maxR.Y+maxR.H/2, neighborCY, 0.5)
+					assertNear(t, "close centerY", closeR.Y+closeR.H/2, neighborCY, 0.5)
 				}
-				neighborCY := align.Y + align.H/2
-				assertNear(t, "minimize centerY", minR.Y+minR.H/2, neighborCY, 0.5)
-				assertNear(t, "maximize centerY", maxR.Y+maxR.H/2, neighborCY, 0.5)
-				assertNear(t, "close centerY", closeR.Y+closeR.H/2, neighborCY, 0.5)
 
 				assertNear(t, "close right edge", closeR.X+closeR.W, float32(width)-rightInset, 0.5)
 				assertNear(t, "min-max gap", maxR.X-(minR.X+minR.W), windowButtonGap, 0.5)

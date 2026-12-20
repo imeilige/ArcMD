@@ -60,16 +60,9 @@ func (a *App) splitLayout(s *splitGroup, bar ui.TitleBar, caption float32) {
 		}
 		ui.Box().Style(style.Height(height)).DragWindow()
 	}
-	// The split replaces the toolbar, so the tabs get their own row above the
-	// panes; without one a split would hide every document tab.
-	if a.tabsVisible() {
-		t := spaceTheme(a.baseTheme(ui.Current()), a.look)
-		// 36 puts the 30-DIP strip on the same center line as the caption
-		// buttons, which MyGo draws at a fixed offset from the top edge.
-		ui.Row().Key("split-tabs").Style(style.Height(36), style.Padding(0, 10, 0, 10), style.Align(style.Center)).Children(func() {
-			a.tabStrip(t)
-		})
-	}
+	// A split replaces the toolbar, so the tab row stands above the panes;
+	// without it a split would hide every document tab.
+	a.tabBar()
 	area := ui.Box().Key("split-area").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
 	size := area.Size()
 	panes := slices.Clone(s.panes)
