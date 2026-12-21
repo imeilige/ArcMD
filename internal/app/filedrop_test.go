@@ -685,7 +685,7 @@ func TestSnapshotFileDrop(t *testing.T) {
 				frame.Draw(func(p *ui.Painter, r ui.Rect) { look.paint(p, r, 0, false) })
 				frame.Children(func() {
 					ui.Column().Key("dock").Style(s.Width(sidebarWidth), s.NoShrink(true), s.Overflow(s.Clip)).Children(func() {
-						a.sidebar()
+						a.sidebar(false)
 					})
 					a.main(sidebarWidth)
 				})

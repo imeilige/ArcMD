@@ -67,6 +67,9 @@ func TestDocumentMapSnapshot(t *testing.T) {
 	a, _ := newTestApp(t)
 	openSample(t, a, "Map.arcmd", mapSample)
 	a.doc.ed.Doc.Blocks[2].Runs[0].Style.Annotation = "box"
+	if !a.folded() {
+		a.toggleSidebar()
+	}
 	toggleDocumentMap(a.doc)
 	tt := ui.NewTester(a.View, 1480, 880)
 	tt.Frame()
@@ -95,6 +98,9 @@ func TestDocumentMapSnapshot(t *testing.T) {
 				long.WriteString("| Row | Data | Value |\n")
 			}
 			openSample(t, a, "LongMap.arcmd", long.String())
+			if !a.folded() {
+				a.toggleSidebar()
+			}
 			toggleDocumentMap(a.doc)
 			settle(tt)
 			if err := tt.Click("单侧布局"); err != nil {
@@ -331,6 +337,9 @@ func TestDocumentMapNodeAndCanvasContextMenus(t *testing.T) {
 		"- 编写测试",
 	}, "\n")
 	openSample(t, a, "Plan.arcmd", sample)
+	if !a.folded() {
+		a.toggleSidebar()
+	}
 	tt.Frame()
 	toggleMindMapFromMoreMenu(t, tt)
 	settle(tt)

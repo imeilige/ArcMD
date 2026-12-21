@@ -335,9 +335,15 @@ func (a *App) actions() []action {
 			cmd(i18n.T("自定义默认附件目录名…"), "", func() { a.openAssetsDirNameModal(active) })
 		}
 	}
+	cmd(i18n.T("切换侧边栏"), a.keyLabel("sidebar"), a.toggleSidebar)
 	if a.prefs != nil && a.prefs.SidebarWidth != 0 {
 		cmd(i18n.T("侧边栏：恢复默认宽度"), "", a.resetSidebarWidth)
 	}
+	sidebarAutoPeek := i18n.T("关闭侧边栏自动弹出")
+	if !a.sidebarAutoPeekEnabled() {
+		sidebarAutoPeek = i18n.T("开启侧边栏自动弹出")
+	}
+	cmd(sidebarAutoPeek, "", a.toggleSidebarAutoPeek)
 	cmd(i18n.T("资料库"), a.keyLabel("library"), a.toggleLibrary)
 	cmd(i18n.T("所有空间"), a.keyLabel("overview"), a.toggleOverview)
 	if active != nil && !active.IsExternal() {
@@ -751,7 +757,7 @@ func (a *App) actions() []action {
 			}
 		}
 		cmd(i18n.T("重命名文档"), "", func() {
-			if a.focus || a.library.open {
+			if a.focus || a.library.open || (a.folded() && !a.sidebarAutoPeekEnabled()) {
 				a.revealSidebar()
 			}
 			a.renameIn(sp, rel)

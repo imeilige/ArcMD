@@ -162,7 +162,7 @@ func (a *App) previewView() {
 func (a *App) updatePreview(c *ui.Context) {
 	p := &a.preview
 	now := c.Now()
-	if a.focus || a.library.open {
+	if a.focus || a.library.open || (a.folded() && !a.peek) {
 		// The space sidebar that owns the preview is gone. Discard any
 		// pending hover and let the new surface keep keyboard focus.
 		p.hover, p.pointer = nil, place{}

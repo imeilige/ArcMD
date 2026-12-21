@@ -744,6 +744,30 @@ func TestAssistantScrollModePrefs(t *testing.T) {
 	}
 }
 
+func TestSidebarAutoPeekDefaultAndRoundTrip(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := s.Load()
+	if err != nil || p.NoSidebarAutoPeek {
+		t.Fatalf("default NoSidebarAutoPeek = %v, err=%v", p.NoSidebarAutoPeek, err)
+	}
+	p.NoSidebarAutoPeek = true
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Load()
+	if err != nil || !got.NoSidebarAutoPeek {
+		t.Fatalf("saved true roundtrip = %v, err=%v", got.NoSidebarAutoPeek, err)
+	}
+	got.NoSidebarAutoPeek = false
+	if err := s.Save(got); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Load()
+	if err != nil || got.NoSidebarAutoPeek {
+		t.Fatalf("saved false roundtrip = %v, err=%v", got.NoSidebarAutoPeek, err)
+	}
+}
+
 func TestAISendShortcutPrefs(t *testing.T) {
 	for _, tc := range []struct {
 		raw        AISendShortcut

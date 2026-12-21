@@ -666,6 +666,8 @@ func (a *App) toggleQA() {
 		a.focus = false
 		a.clearLibraryState()
 		a.moreMenuOpen = false
+		a.peek = false
+		a.peekLeave = time.Time{}
 		a.qa.open = true
 		a.qa.focusInput = true
 		if a.doc != nil {

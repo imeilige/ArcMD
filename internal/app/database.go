@@ -1932,6 +1932,7 @@ func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live b
 			})
 			if live && !sp.IsExternal() {
 				a.contextMenu(row, func(m *editor.PopupMenu) {
+					a.holdSidebarMenu()
 					menuItem(m, iconPencil, i18n.T("重命名视图…")).OnClick(func() {
 						a.dbViewRename = sidebarDBViewRename{
 							spaceID: sp.ID,
@@ -1958,6 +1959,7 @@ func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live b
 			var addRow ui.Element
 			if live {
 				addRow = a.menuButton(func(m *editor.PopupMenu) {
+					a.holdSidebarMenu()
 					for _, spec := range dbview.EnabledViewSpecs() {
 						vt := spec.Type
 						menuItem(m, dbview.ViewIcon(vt), spec.Label()).OnClick(func() {

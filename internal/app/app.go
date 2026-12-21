@@ -200,6 +200,9 @@ type App struct {
 	history []place
 	at      int
 
+	// sidebarHidden folds the sidebar away with ⌘\; it peeks out
+	// over the content while the pointer is at the window's edge.
+	sidebarHidden bool
 	// peekHidden suppresses closed folders' open-document peek in a space
 	// after 全部折叠, until the user opens a folder or a document again.
 	peekHidden    map[string]bool
@@ -210,6 +213,9 @@ type App struct {
 	// dockWidth is the sidebar column's animated width. A drag jumps it
 	// so the edge follows the pointer instead of easing over the fold.
 	dockWidth *ui.Animated
+	peek      bool
+	peekLeave time.Time
+	peekMenus int // mounted root menus in the floating sidebar
 	// renaming is the path of the file or folder whose name is being
 	// edited in the sidebar, and newName the name typed.
 	renaming      string
@@ -268,8 +274,6 @@ type App struct {
 	listOver     sidebarDrag
 	dividerY     float32
 	rows         []rowFrame
-	revealRow    string
-	revealSpace  string
 	slot         slotState
 	dragOffset   ui.Point // press within the sidebar row, after its indent
 	dragPose     *ui.Signal[dragCardPose]
@@ -388,9 +392,10 @@ type App struct {
 	recording   string
 	recordFocus bool
 	// focus is focus mode; narrow whether the window is narrow enough to
-	// hide the window chrome around the document (focus.go).
-	focus   bool
-	unsaved unsavedPrompt
+	// fold the sidebar away, narrowShown whether it is shown anyway
+	// (focus.go).
+	focus, narrow, narrowReady, narrowShown bool
+	unsaved                                 unsavedPrompt
 	// versions is the history window (versions.go); bin keeps what was
 	// deleted recently, which the library lists (trash.go).
 	versions   versionsState
@@ -529,6 +534,7 @@ func New(cfg Config) (*App, error) {
 		a.notify("读取偏好设置失败，本次使用默认设置且不会覆盖原文件。%v", err)
 	}
 	a.loadAutomation()
+	a.sidebarHidden = a.prefs.SidebarClosed
 	a.systemLanguage = "zh-Hans"
 	if cfg.Phone {
 		a.systemLanguages = mygo.App.PreferredLanguages()

@@ -21,15 +21,15 @@ var iconSplit = iconSidebar
 func (a *App) splitView() {
 	c := ui.Current()
 	type structure struct {
-		group    *splitGroup
-		panes    [splitLimit]*splitPane
-		vertical bool
-		bar      ui.TitleBar
-		caption  float32
+		group            *splitGroup
+		panes            [splitLimit]*splitPane
+		vertical, folded bool
+		bar              ui.TitleBar
+		caption          float32
 	}
 	ui.DynamicOn(func() structure {
 		a.watchModel()
-		k := structure{group: a.split, bar: c.TitleBar().Get(), caption: max(0, a.captionWidth()-a.qa.shown)}
+		k := structure{group: a.split, folded: a.folded(), bar: c.TitleBar().Get(), caption: max(0, a.captionWidth()-a.qa.shown)}
 		if a.split != nil {
 			copy(k.panes[:], a.split.panes)
 			k.vertical = a.split.vertical
@@ -43,13 +43,23 @@ func (a *App) splitView() {
 }
 
 func (a *App) splitLayout(s *splitGroup, bar ui.TitleBar, caption float32) {
-	// Left controls sit above the sidebar. Right controls need a full
-	// title-bar band so they cannot cover the top pane's toolbar.
-	height := float32(8)
-	if bar.Right > 0 {
-		height = max(height, bar.Height)
+	if a.folded() {
+		ui.Row().Key("split-window-bar").Style(style.Height(max(36, bar.Height)), style.Padding(0, bar.Right+caption, 0, bar.Left+4), style.Align(style.Center)).DragWindow().Children(func() {
+			iconButton("sidebar", iconSidebar, i18n.T("展开侧边栏"), a.withKey(i18n.T("展开侧边栏"), "sidebar"), false).OnClick(func() {
+				a.toggleSidebar()
+			})
+			ui.Spacer()
+			a.moreMenu()
+		})
+	} else {
+		// Left controls sit above the sidebar. Right controls need a full
+		// title-bar band so they cannot cover the top pane's toolbar.
+		height := float32(8)
+		if bar.Right > 0 {
+			height = max(height, bar.Height)
+		}
+		ui.Box().Style(style.Height(height)).DragWindow()
 	}
-	ui.Box().Style(style.Height(height)).DragWindow()
 	// A split replaces the toolbar, so the tab row stands above the panes;
 	// without it a split would hide every document tab.
 	a.tabBar()
@@ -107,7 +117,7 @@ func (a *App) splitLayout(s *splitGroup, bar ui.TitleBar, caption float32) {
 				}
 			})
 			reserve := float32(0)
-			if s.vertical && i == 0 || !s.vertical && i == len(panes)-1 {
+			if !a.folded() && (s.vertical && i == 0 || !s.vertical && i == len(panes)-1) {
 				reserve = caption
 			}
 			e.Children(func() {
@@ -578,6 +588,7 @@ func (a *App) splitSidebarRow(sp *space.Space, live bool) {
 			})
 			if live {
 				a.contextMenu(cell, func(m *editor.PopupMenu) {
+					a.holdSidebarMenu()
 					if a.split == s {
 						a.splitMenu(m, i)
 					} else {

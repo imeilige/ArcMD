@@ -198,8 +198,25 @@ func TestFocusModeAndNarrowWindow(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	if !tt.HasText("收藏") {
-		t.Fatal("narrow window lost the sidebar")
+	if !a.folded() || !tt.HasText("展开侧边栏") {
+		t.Fatalf("narrow window kept the sidebar")
+	}
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Frame()
+	if a.folded() {
+		t.Fatal("⌘\\ did not show the sidebar in a narrow window")
+	}
+	tt.Resize(1200, 760)
+	tt.Frame()
+	tt.Resize(800, 700)
+	tt.Frame()
+	if !a.folded() {
+		t.Error("narrowing again kept the sidebar shown")
+	}
+	tt.Resize(1200, 760)
+	tt.Frame()
+	if a.folded() {
+		t.Error("widening did not bring the sidebar back")
 	}
 }
 

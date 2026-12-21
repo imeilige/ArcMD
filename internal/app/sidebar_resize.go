@@ -82,6 +82,13 @@ func (a *App) sidebarPaneWidth() float32 {
 	return a.sidebarWidthFor(a.windowWidth)
 }
 
+// sidebarUnfoldWidth is how wide the window must be before a sidebar that
+// folded itself opens again. The extra room is the sidebar's own width, so
+// coming back never makes the document narrower than it was at narrowWidth.
+func (a *App) sidebarUnfoldWidth(window float32) float32 {
+	return narrowWidth + a.sidebarWidthFor(window) + 10
+}
+
 // favoriteGridWidth is the favorites grid: the file sidebar less its margins.
 func (a *App) favoriteGridWidth() float32 {
 	w := a.sidebarPaneWidth() - 20
@@ -114,9 +121,9 @@ func (a *App) setSidebarWidth(width float32) {
 func (a *App) resetSidebarWidth() { a.setSidebarWidth(float32(sidebarWidth)) }
 
 // jumpDockToSidebar moves the dock to the file sidebar's width at once.
-// Library and focus animations keep easing on their own.
+// Fold, library, and focus animations keep easing on their own.
 func (a *App) jumpDockToSidebar() {
-	if a.dockWidth == nil || a.sidebarResize.dragging || a.library.open || a.focus {
+	if a.dockWidth == nil || a.sidebarResize.dragging || a.library.open || a.folded() || a.focus {
 		return
 	}
 	a.dockWidth.Jump(a.sidebarPaneWidth())

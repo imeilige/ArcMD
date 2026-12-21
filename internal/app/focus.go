@@ -16,6 +16,115 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// narrowWidth is the window width below which the sidebar folds away by
+// itself, as Arc's does. Widening again waits until sidebarUnfoldWidth so
+// re-opening the sidebar never makes the document narrower than before.
+const narrowWidth = 900
+
+// narrowTick notes whether the window is narrow; crossing the threshold
+// forgets the sidebar shown while narrow.
+func (a *App) narrowTick(w float32) {
+	narrow := a.narrow
+	switch {
+	case !a.narrowReady:
+		narrow = w < narrowWidth
+		a.narrowReady = true
+	case !a.narrow && w < narrowWidth:
+		narrow = true
+	case a.narrow && w >= a.sidebarUnfoldWidth(w):
+		narrow = false
+	}
+	if narrow != a.narrow {
+		a.narrow, a.narrowShown = narrow, false
+	}
+}
+
+// folded reports whether the sidebar is folded away: by ⌘\, or by a
+// narrow window unless shown there.
+func (a *App) folded() bool {
+	return a.sidebarHidden || a.narrow && !a.narrowShown
+}
+
+// setSidebarHidden updates whether the sidebar is folded by user preference
+// and persists the change to prefs.json.
+func (a *App) setSidebarHidden(hidden bool) {
+	a.sidebarHidden = hidden
+	if a.prefs != nil && a.prefs.SidebarClosed != hidden {
+		a.prefs.SidebarClosed = hidden
+		a.savePrefs()
+	}
+}
+
+func (a *App) toggleSidebar() {
+	defer a.modelChanged()
+	a.finishSpaceEdit()
+	a.moreMenuOpen = false
+	a.peek = false
+	a.peekLeave = time.Time{}
+	if a.focus {
+		a.focus = false
+		a.clearLibraryState()
+		a.setSidebarHidden(false)
+		if a.narrow {
+			a.narrowShown = true
+		}
+		if !a.modalBlocksSidebarKeys() {
+			a.focusActiveDocument(true)
+		}
+		return
+	}
+	if a.library.open {
+		a.clearLibraryState()
+		if a.narrow {
+			a.narrowShown = false
+		} else {
+			a.setSidebarHidden(true)
+		}
+		if !a.modalBlocksSidebarKeys() {
+			a.focusActiveDocument(false)
+		}
+		return
+	}
+	if a.narrow {
+		if a.folded() {
+			a.setSidebarHidden(false)
+			a.narrowShown = true
+		} else {
+			a.narrowShown = false
+		}
+	} else {
+		a.setSidebarHidden(!a.sidebarHidden)
+	}
+}
+
+// sidebarAutoPeekEnabled reports whether moving the pointer to the window's
+// left edge reveals the floating sidebar while the sidebar is folded.
+func (a *App) sidebarAutoPeekEnabled() bool {
+	return a.prefs == nil || !a.prefs.NoSidebarAutoPeek
+}
+
+// setSidebarAutoPeek enables or disables left-edge hover auto-peek for the
+// folded sidebar, immediately dismissing any active floating peek when off.
+func (a *App) setSidebarAutoPeek(on bool) {
+	if a.prefs == nil {
+		return
+	}
+	next := !on
+	if a.prefs.NoSidebarAutoPeek == next && (!next || !a.peek) {
+		return
+	}
+	a.prefs.NoSidebarAutoPeek = next
+	if next {
+		a.peek = false
+		a.peekLeave = time.Time{}
+	}
+	a.savePrefs()
+}
+
+func (a *App) toggleSidebarAutoPeek() {
+	a.setSidebarAutoPeek(!a.sidebarAutoPeekEnabled())
+}
+
 // focusActiveDocument returns keyboard focus to whichever document surface is
 // active. When its host is about to remount, defer database focus to the new root.
 func (a *App) focusActiveDocument(remounting bool) {
@@ -116,6 +225,8 @@ func (a *App) toggleFocus() {
 	defer a.modelChanged()
 	a.finishSpaceEdit()
 	a.moreMenuOpen = false
+	a.peek = false
+	a.peekLeave = time.Time{}
 	a.home.closeOverlays()
 	if !a.focus {
 		a.qa.focusInput = false

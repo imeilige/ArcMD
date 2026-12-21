@@ -112,15 +112,15 @@ func TestTabStripScrollsNarrowWindow(t *testing.T) {
 	}
 	s := a.session(a.state.ActiveSpace().ID)
 	scroll := s.tabScrollState()
-	// The row starts after the docked sidebar and the column's inset, and the
-	// tabs take what is left once the "+" and the window's drag tail are
-	// reserved.
+	// The row is the window less the two 8 DIP insets of the column (the
+	// sidebar floats beside it at this width), and the tabs start after the
+	// window buttons: 78 DIPs, the expand button and its gaps.
 	const inset float32 = 8
-	start := a.sidebarPaneWidth()
-	avail := float32(640) - start - inset - tabNewWidth - tabGap - tabTail
+	left := float32(78 + 4 + 30 + 2)
+	avail := float32(640) - 2*inset - left - tabNewWidth - tabGap - tabTail
 	t.Logf("strip %+v, plus %+v, avail %v, maxX %v", strip, plus, avail, scroll.MaxX())
-	if strip.X != start {
-		t.Errorf("the strip starts at %v, want %v", strip.X, start)
+	if strip.X != inset+left {
+		t.Errorf("the strip starts at %v, want %v", strip.X, inset+left)
 	}
 	for i, el := range a.tabElems {
 		if r := el.LayoutBounds(); r.W != tabMinWidth {

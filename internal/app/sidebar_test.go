@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -109,64 +110,108 @@ func TestSidebarRenameTextContrastOnSelectedRow(t *testing.T) {
 	}
 }
 
-func TestSidebarDefaultWidth(t *testing.T) {
-	_, tt := newTestApp(t)
-	tt.Frame()
+func TestSidebarWidthAndPinning(t *testing.T) {
+	a, tt := newTestApp(t)
 	home, ok := tt.Find("空间书桌")
-	if !ok || home.X != 230 {
-		t.Fatalf("default sidebar: home %+v", home)
+	if !ok || home.X != 230 || a.sidebarHidden {
+		t.Fatalf("default sidebar: home %+v, hidden %v", home, a.sidebarHidden)
 	}
-	if !tt.HasText("Journal") {
-		t.Fatal("the sidebar is not docked")
+	tt.Click("收起侧边栏")
+	tt.Advance(time.Second)
+	folded, _ := tt.Find("文档路径")
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
+	if !a.peek {
+		t.Fatal("edge hover did not start opening without another input")
+	}
+	// Cross into the panel before its opening animation has finished.
+	tt.MoveTo(ui.Point{X: 180, Y: 400})
+	tt.Advance(time.Second)
+	if !a.peek || !tt.HasText("Journal") {
+		t.Fatal("moving ahead of the animation closed the panel")
+	}
+	floating, _ := tt.Find("文档路径")
+	if floating != folded {
+		t.Fatalf("peek moved the document: %+v -> %+v", folded, floating)
+	}
+	tt.MoveTo(ui.Point{X: 500, Y: 400})
+	tt.Advance(peekDelay / 2)
+	tt.MoveTo(ui.Point{X: 180, Y: 400})
+	tt.Advance(peekDelay)
+	if !a.peek {
+		t.Fatal("briefly leaving the floating panel made it disappear")
+	}
+	if err := tt.Click("固定侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.MoveTo(ui.Point{X: 900, Y: 400})
+	tt.Advance(time.Second)
+	if a.sidebarHidden || a.peek || !tt.HasText("Journal") {
+		t.Fatal("pinned sidebar did not remain open")
 	}
 }
 
-func TestSidebarRenameAndModal(t *testing.T) {
+func TestSidebarPeekRenameAndModal(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.Frame()
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
+	if !a.peek || !tt.HasText("Journal") {
+		t.Fatal("reduced-motion peek did not open immediately")
+	}
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
+	tt.MoveTo(ui.Point{X: 450, Y: 400})
 	tt.Advance(time.Second)
 	if err := uitest.ChooseMenuItem(tt, "重命名…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if a.renaming == "" || !tt.Focused("名称") {
-		t.Fatalf("rename lost its focus: renaming=%q", a.renaming)
+	if !a.peek || !tt.Focused("名称") {
+		t.Fatal("rename lost its floating sidebar or focus")
 	}
+	// Choosing the drawn menu item moved the pointer back over the sidebar.
+	tt.MoveTo(ui.Point{X: 450, Y: 400})
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(time.Second)
-	if a.renaming != "" {
-		t.Fatal("canceling rename did not clear it")
+	if a.peek || a.renaming != "" {
+		t.Fatal("canceling rename did not release the sidebar")
 	}
 	tt.Key(ui.Cmd, ui.KeyP)
-	if !a.palette.open {
-		t.Fatal("the command bar did not open")
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
+	if a.peek || !a.palette.open {
+		t.Fatal("edge hover opened a sidebar behind the command bar")
 	}
 }
 
-func TestSpaceSwitchKeepsSidebar(t *testing.T) {
+func TestSpaceSwitchWhilePeeking(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.state.Favorites = nil // a favorite would stay open across the switch
 	first := a.state.ActiveSpace()
 	work := a.state.Add("Work", t.TempDir())
 	a.modelChanged()
 	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Advance(time.Second)
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
+	tt.Advance(time.Second)
 	if err := tt.Click("切换到 Work"); err != nil {
 		t.Fatal(err)
 	}
-	if a.state.ActiveSpace() != work || a.doc != nil {
-		t.Fatal("space switch showed another space's document")
+	if a.state.ActiveSpace() != work || a.doc != nil || !a.sidebarHidden || !a.peek {
+		t.Fatal("space switch changed the peek mode or showed another space's document")
 	}
 	if err := tt.Click("切换到 Personal"); err != nil {
 		t.Fatal(err)
 	}
-	if a.state.ActiveSpace() != first || a.doc.rel != "Welcome.md" {
-		t.Fatal("switching back did not restore Personal")
+	if a.state.ActiveSpace() != first || a.doc.rel != "Welcome.md" || !a.peek {
+		t.Fatal("switching back did not restore Personal in the floating sidebar")
 	}
-	if !tt.HasText("Journal") {
-		t.Fatal("the sidebar left while switching spaces")
+	tt.MoveTo(ui.Point{X: 900, Y: 400})
+	tt.Advance(time.Second)
+	if a.peek || !a.sidebarHidden || tt.HasText("Journal") {
+		t.Fatal("space switch pinned the floating sidebar")
 	}
 }
 
@@ -675,4 +720,348 @@ func absDiffU8(a, b uint8) int {
 		return int(a - b)
 	}
 	return int(b - a)
+}
+
+func TestSidebarAutoPeekSettingAndBehavior(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+
+	// Default: auto-peek is enabled when folded.
+	if a.prefs.NoSidebarAutoPeek || !a.sidebarAutoPeekEnabled() {
+		t.Fatalf("expected sidebar auto-peek enabled by default, NoSidebarAutoPeek=%v", a.prefs.NoSidebarAutoPeek)
+	}
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !a.sidebarHidden || tt.HasText("Journal") {
+		t.Fatalf("expected sidebar folded, hidden=%v", a.sidebarHidden)
+	}
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !a.peek || !tt.HasText("Journal") {
+		t.Fatalf("expected default left-edge hover to peek sidebar, peek=%v", a.peek)
+	}
+	tt.MoveTo(ui.Point{X: 900, Y: 400})
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.peek {
+		t.Fatal("expected peek sidebar to retract after leaving")
+	}
+
+	// Open Settings -> General and disable auto-peek.
+	a.openSettings(tabGeneral)
+	tt.Frame()
+	scrollSettingsTo(t, tt, "侧边栏收起时自动弹出")
+	if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+		savePNG(t, filepath.Join(dir, "settings-sidebar-auto-peek-on.png"), tt)
+	}
+	if err := tt.Click("侧边栏收起时自动弹出"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+		savePNG(t, filepath.Join(dir, "settings-sidebar-auto-peek-off.png"), tt)
+	}
+	if !a.prefs.NoSidebarAutoPeek || a.sidebarAutoPeekEnabled() {
+		t.Fatal("expected NoSidebarAutoPeek=true after toggling switch off")
+	}
+	saved, err := a.prefStore.Load()
+	if err != nil || !saved.NoSidebarAutoPeek {
+		t.Fatalf("persisted NoSidebarAutoPeek=%v, err=%v", saved.NoSidebarAutoPeek, err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// With auto-peek off, hovering the left edge must not open the sidebar.
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.peek || tt.HasText("Journal") {
+		t.Fatalf("edge hover should not peek when auto-peek is off: peek=%v", a.peek)
+	}
+
+	// Manual expand button still opens the docked sidebar, and ⌘\ folds it again.
+	if err := tt.Click("展开侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.folded() || !tt.HasText("Journal") {
+		t.Fatalf("toolbar button did not expand sidebar: folded=%v", a.folded())
+	}
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !a.folded() || tt.HasText("Journal") {
+		t.Fatalf("shortcut did not fold sidebar: folded=%v", a.folded())
+	}
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.peek || tt.HasText("Journal") {
+		t.Fatalf("edge hover after manual refold should not peek: peek=%v", a.peek)
+	}
+
+	// Narrow window auto-fold also respects NoSidebarAutoPeek, while manual toggle works.
+	tt.Resize(760, 700)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !a.narrow || !a.folded() {
+		t.Fatalf("expected narrow auto-fold, narrow=%v folded=%v", a.narrow, a.folded())
+	}
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.peek || tt.HasText("Journal") {
+		t.Fatalf("narrow-window edge hover should not peek when auto-peek is off: peek=%v", a.peek)
+	}
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.folded() || !tt.HasText("Journal") {
+		t.Fatalf("manual toggle in narrow window did not open sidebar: folded=%v", a.folded())
+	}
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	// Restore wide window while folded; command palette Rename reveals the docked sidebar.
+	tt.Resize(1200, 800)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !a.folded() {
+		tt.Key(ui.Cmd, ui.KeyBackslash)
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Frame()
+	tt.Type("重命名文档")
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.folded() || a.renaming == "" || !tt.Focused("名称") {
+		t.Fatalf("palette rename with auto-peek off should reveal docked sidebar: folded=%v renaming=%q focused=%v", a.folded(), a.renaming, tt.Focused("名称"))
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	// Command palette re-enables auto-peek and restores edge hover.
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Frame()
+	tt.Type("开启侧边栏自动弹出")
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.prefs.NoSidebarAutoPeek || !a.sidebarAutoPeekEnabled() {
+		t.Fatal("command palette did not re-enable sidebar auto-peek")
+	}
+	saved, err = a.prefStore.Load()
+	if err != nil || saved.NoSidebarAutoPeek {
+		t.Fatalf("persisted NoSidebarAutoPeek after re-enable = %v, err=%v", saved.NoSidebarAutoPeek, err)
+	}
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !a.peek || !tt.HasText("Journal") {
+		t.Fatalf("expected left-edge hover to peek again after re-enabling, peek=%v", a.peek)
+	}
+
+	// Disabling while floating sidebar is currently peeking immediately dismisses it.
+	a.setSidebarAutoPeek(false)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.peek || tt.HasText("Journal") {
+		t.Fatalf("disabling auto-peek while peeking should dismiss floating sidebar: peek=%v", a.peek)
+	}
+	tt.MoveTo(ui.Point{X: 900, Y: 400})
+	tt.Frame()
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.peek || tt.HasText("Journal") {
+		t.Fatalf("hover after dismissing active peek should stay closed: peek=%v", a.peek)
+	}
+}
+
+func TestSidebarAutoPeekI18n(t *testing.T) {
+	prev := i18n.Language()
+	t.Cleanup(func() { i18n.SetLanguage(prev) })
+
+	keys := []string{
+		"窗口",
+		"侧边栏收起时自动弹出",
+		"指针移至窗口左边缘时浮出侧边栏。关闭后可通过工具栏按钮手动展开。",
+		"指针移至窗口左边缘时浮出侧边栏；关闭后仅通过 %s 或工具栏按钮手动展开。",
+		"关闭侧边栏自动弹出",
+		"开启侧边栏自动弹出",
+	}
+
+	i18n.SetLanguage("en")
+	for _, k := range keys {
+		if got := i18n.T(k); got == k || got == "" {
+			t.Errorf("missing en translation for %q (got %q)", k, got)
+		}
+	}
+
+	i18n.SetLanguage("zh-Hant")
+	for _, k := range keys {
+		if got := i18n.T(k); got == k || got == "" {
+			t.Errorf("missing zh-Hant translation for %q (got %q)", k, got)
+		}
+	}
+}
+
+func TestSidebarToggleButtonTooltipMatchesPlatformKey(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+
+	hideRect, ok := tt.Find("收起侧边栏")
+	if !ok {
+		t.Fatal("missing 收起侧边栏 button")
+	}
+	wantHide := a.withKey("收起侧边栏", "sidebar")
+	tt.MoveTo(ui.Point{X: hideRect.X + hideRect.W/2, Y: hideRect.Y + hideRect.H/2})
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText(wantHide) {
+		t.Fatalf("expected docked sidebar toggle tooltip %q, texts=%v", wantHide, tt.Texts())
+	}
+
+	// Fold and hover left edge to verify floating "固定侧边栏" tooltip too.
+	tt.MoveTo(ui.Point{X: 900, Y: 400})
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Advance(time.Second)
+	tt.Frame()
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
+	tt.Advance(time.Second)
+	tt.Frame()
+	pinRect, ok := tt.Find("固定侧边栏")
+	if !ok {
+		t.Fatal("missing 固定侧边栏 button in floating sidebar")
+	}
+	wantPin := a.withKey("固定侧边栏", "sidebar")
+	tt.MoveTo(ui.Point{X: pinRect.X + pinRect.W/2, Y: pinRect.Y + pinRect.H/2})
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText(wantPin) {
+		t.Fatalf("expected floating sidebar toggle tooltip %q, texts=%v", wantPin, tt.Texts())
+	}
+}
+
+func TestSidebarAutoPeekHintWithoutShortcut(t *testing.T) {
+	a, tt := newTestApp(t)
+	if !a.rebind("sidebar", nil) {
+		t.Fatal("could not clear sidebar shortcut")
+	}
+	a.openSettings(tabGeneral)
+	tt.Frame()
+	scrollSettingsTo(t, tt, "侧边栏收起时自动弹出")
+	if !tt.HasText("指针移至窗口左边缘时浮出侧边栏。关闭后可通过工具栏按钮手动展开。") {
+		t.Fatal("sidebar hint should omit the shortcut when it is unbound")
+	}
+	if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+		savePNG(t, filepath.Join(dir, "settings-sidebar-auto-peek-unbound.png"), tt)
+	}
+}
+
+func TestSidebarFoldedStatePersistsAcrossLaunches(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+
+	if a.sidebarHidden || a.prefs.SidebarClosed || !tt.HasText("Journal") {
+		t.Fatalf("expected sidebar open by default: hidden=%v pref=%v", a.sidebarHidden, a.prefs.SidebarClosed)
+	}
+
+	// Narrow-window auto-fold is temporary and must not persist SidebarClosed.
+	tt.Resize(760, 700)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !a.narrow || !a.folded() {
+		t.Fatalf("expected narrow auto-fold: narrow=%v folded=%v", a.narrow, a.folded())
+	}
+	if a.sidebarHidden || a.prefs.SidebarClosed {
+		t.Fatalf("narrow auto-fold should not set SidebarClosed: hidden=%v pref=%v", a.sidebarHidden, a.prefs.SidebarClosed)
+	}
+	tt.Resize(1200, 800)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.folded() || !tt.HasText("Journal") {
+		t.Fatalf("expected sidebar unfolded after widening: folded=%v", a.folded())
+	}
+
+	// Fold via ⌘\ and verify persistence.
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !a.sidebarHidden || !a.prefs.SidebarClosed || tt.HasText("Journal") {
+		t.Fatalf("expected sidebar folded: hidden=%v pref=%v", a.sidebarHidden, a.prefs.SidebarClosed)
+	}
+	saved, err := a.prefStore.Load()
+	if err != nil || !saved.SidebarClosed {
+		t.Fatalf("persisted SidebarClosed=%v, err=%v", saved.SidebarClosed, err)
+	}
+
+	// Relaunch with the same Config: sidebar starts folded immediately on the first frame.
+	reopened, err := New(a.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt2 := ui.NewTester(reopened.View, 1200, 800)
+	tt2.Frame()
+	if !reopened.sidebarHidden || !reopened.folded() || tt2.HasText("Journal") {
+		t.Fatalf("relaunched sidebar should start folded: hidden=%v folded=%v", reopened.sidebarHidden, reopened.folded())
+	}
+	if _, ok := tt2.Find("展开侧边栏"); !ok {
+		t.Fatal("expected expand sidebar button on first frame when starting folded")
+	}
+
+	// Expand via toolbar button and verify persistence back to open.
+	if err := tt2.Click("展开侧边栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt2.Advance(time.Second)
+	tt2.Frame()
+	if reopened.sidebarHidden || reopened.prefs.SidebarClosed || !tt2.HasText("Journal") {
+		t.Fatalf("expected sidebar open after clicking expand: hidden=%v pref=%v", reopened.sidebarHidden, reopened.prefs.SidebarClosed)
+	}
+	saved, err = reopened.prefStore.Load()
+	if err != nil || saved.SidebarClosed {
+		t.Fatalf("persisted SidebarClosed after reopen = %v, err=%v", saved.SidebarClosed, err)
+	}
+
+	// Relaunch again: sidebar starts open.
+	reopened2, err := New(a.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt3 := ui.NewTester(reopened2.View, 1200, 800)
+	tt3.Frame()
+	if reopened2.sidebarHidden || reopened2.folded() || !tt3.HasText("Journal") {
+		t.Fatalf("relaunched sidebar should start open: hidden=%v folded=%v", reopened2.sidebarHidden, reopened2.folded())
+	}
+
+	// Fold and then revealSidebar() (e.g. starting a space draft) persists open state.
+	reopened2.toggleSidebar()
+	if !reopened2.prefs.SidebarClosed {
+		t.Fatal("expected SidebarClosed=true after toggleSidebar")
+	}
+	reopened2.revealSidebar()
+	if reopened2.sidebarHidden || reopened2.prefs.SidebarClosed {
+		t.Fatalf("expected revealSidebar to clear SidebarClosed: hidden=%v pref=%v", reopened2.sidebarHidden, reopened2.prefs.SidebarClosed)
+	}
+	saved, err = reopened2.prefStore.Load()
+	if err != nil || saved.SidebarClosed {
+		t.Fatalf("persisted SidebarClosed after revealSidebar = %v, err=%v", saved.SidebarClosed, err)
+	}
 }

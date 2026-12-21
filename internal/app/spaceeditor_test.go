@@ -110,12 +110,13 @@ func TestEditSpacePreviewsAndSavesOnDismiss(t *testing.T) {
 func TestNewSpaceInSidebar(t *testing.T) {
 	a, tt := newTestApp(t)
 	before := len(a.state.Spaces)
+	a.sidebarHidden = true
 	if err := tt.Click("新建空间"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.spaceForm.cardOpen || !tt.HasText("新建空间") || !tt.HasText("编辑主题") {
-		t.Fatalf("draft not shown: card %v", a.spaceForm.cardOpen)
+	if a.sidebarHidden || !a.spaceForm.cardOpen || !tt.HasText("新建空间") || !tt.HasText("编辑主题") {
+		t.Fatalf("draft not shown: hidden %v, card %v", a.sidebarHidden, a.spaceForm.cardOpen)
 	}
 
 	// The icon picker finds an emoji by name, keeping the theme card open.

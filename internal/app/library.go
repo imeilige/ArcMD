@@ -180,6 +180,8 @@ func (a *App) openLibrary(page libraryPage) {
 	a.qa.focusInput = false
 	a.clearPendingDocumentFocus()
 	a.moreMenuOpen = false
+	a.peek = false
+	a.peekLeave = time.Time{}
 	a.home.closeOverlays()
 	l := &a.library
 	if !l.open {
