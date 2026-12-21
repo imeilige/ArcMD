@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/agentmcp"
+	"github.com/Ciao1019/ArcMD/internal/automation"
 	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/clipper"
 	"github.com/Ciao1019/ArcMD/internal/comments"
@@ -33,6 +34,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/mcpclient"
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/search"
@@ -48,7 +50,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "1.9.7"
+const Version = "1.9.8"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
@@ -361,6 +363,24 @@ type App struct {
 	prefStore   prefs.Store
 	prefs       *prefs.Prefs
 	prefsBroken bool
+	// auto is the daily automation configuration and its UI/runtime state.
+	// It is kept beside prefs.json in automations.json.
+	auto             automation.Config
+	autoStore        automation.Store
+	autoBroken       bool
+	autoBusy         bool
+	autoAttempted    string
+	autoRetryAt      time.Time
+	autoStatus       string
+	autoErr          string
+	autoMCPArgs      string
+	autoMCPToolArgs  string
+	autoMCPEnv       string
+	autoMCPStatusMap string
+	autoTools        []mcpclient.Tool
+	autoToolsBusy    bool
+	autoToolsErr     string
+	autoToolsFor     string
 	// pageWidthBeforeFull remembers the last non-full page width so toggling
 	// full width off returns to what the reader used before (pagewidth.go).
 	pageWidthBeforeFull string
@@ -496,6 +516,7 @@ func New(cfg Config) (*App, error) {
 		openDocs:   make(map[place]*document),
 		readingPos: make(map[place]readingPosition),
 		prefStore:  prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")},
+		autoStore:  automation.Store{Path: filepath.Join(cfg.ConfigDir, "automations.json")},
 		bin:        trashbin.Bin{Dir: filepath.Join(cfg.ConfigDir, "trash")},
 		qa:         qaState{secrets: prefs.Secrets{Dir: filepath.Join(cfg.ConfigDir, "credentials")}},
 		// The spaces fade in on coming back from the library, not at start.
@@ -507,6 +528,7 @@ func New(cfg Config) (*App, error) {
 		a.prefs, a.prefsBroken = &prefs.Prefs{Version: prefs.CurrentVersion}, true
 		a.notify("读取偏好设置失败，本次使用默认设置且不会覆盖原文件。%v", err)
 	}
+	a.loadAutomation()
 	a.systemLanguage = "zh-Hans"
 	if cfg.Phone {
 		a.systemLanguages = mygo.App.PreferredLanguages()

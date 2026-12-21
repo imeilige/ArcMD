@@ -289,6 +289,8 @@ func (a *App) dispatchControl(ctx context.Context, req ControlRequest) (any, err
 	switch strings.TrimSpace(req.Action) {
 	case "clip.ai":
 		return a.handleClipAIAsync(ctx, req.Params)
+	case "automation.run":
+		return a.handleAutomationRunAsync(ctx, req.Params)
 	case "plugin.update":
 		return a.ctlPluginUpdate(ctx, req.Params)
 	default:
@@ -326,9 +328,10 @@ func callLiveIPC(ctx context.Context, cfg Config, req ControlRequest) (any, erro
 	// caller's cancellation without imposing the short interactive IPC limit.
 	var callCtx context.Context
 	var cancel context.CancelFunc
-	if strings.TrimSpace(req.Action) == "plugin.update" {
+	switch strings.TrimSpace(req.Action) {
+	case "plugin.update", "automation.run":
 		callCtx, cancel = context.WithCancel(reqCtx)
-	} else {
+	default:
 		callCtx, cancel = context.WithTimeout(reqCtx, timeout)
 	}
 	defer cancel()

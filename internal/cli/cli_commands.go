@@ -902,6 +902,28 @@ func handleDailyPath(ctx cliExecContext) int {
 	return 0
 }
 
+func handleAutomationRun(ctx cliExecContext) int {
+	res, live, code := execControlAction(ctx, "automation.run", map[string]any{
+		"space": ctx.space,
+	})
+	if code != 0 {
+		return code
+	}
+	if ctx.kv.JSON {
+		return writeControlJSON(ctx, res, live)
+	}
+	m := normalizeMap(res)
+	if boolVal(m, "created") {
+		fmt.Fprintf(ctx.stdout, "Created %s (%d external task(s))\n", strVal(m, "path"), intVal(m, "tasks"))
+	} else {
+		fmt.Fprintf(ctx.stdout, "Skipped %s (%s)\n", strVal(m, "path"), strVal(m, "reason"))
+	}
+	for _, warning := range sliceVal(m, "warnings") {
+		fmt.Fprintln(ctx.stderr, "warning:", fmt.Sprint(warning))
+	}
+	return 0
+}
+
 func handleDailyRead(ctx cliExecContext) int {
 	from, err := ctx.kv.getInt("from", 0)
 	if err != nil {
@@ -2137,6 +2159,16 @@ func buildCLIRegistry() []CommandSpec {
 			Flags:    []FlagSpec{{Name: "json", Description: "Output structured JSON"}},
 			Examples: []string{"arcmd daily:path"},
 			Handler:  handleDailyPath,
+		},
+		{
+			Name:     "automation:run",
+			Aliases:  []string{"automation"},
+			Category: "Daily Notes",
+			Summary:  "Run the configured daily journal automation now",
+			Usage:    "automation:run [space=<name>] [json]",
+			Flags:    []FlagSpec{{Name: "json", Description: "Output structured JSON"}},
+			Examples: []string{"arcmd automation:run", `arcmd automation:run space=Work json`},
+			Handler:  handleAutomationRun,
 		},
 		{
 			Name:     "daily:read",

@@ -29,6 +29,7 @@ func (a *App) settingsDaily(pal settingsLook) {
 	a.dailyDirRow(pal, now)
 	settingsDivider(pal)
 	a.dailyTemplateRow(pal)
+	a.settingsDailyAutomation(pal)
 	settingsCallout(pal, "daily-existing", iconCalendar,
 		i18n.T("日记只会新建一次；之后再次打开只读取原文件。"))
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/agentmcp"
+	"github.com/Ciao1019/ArcMD/internal/automation"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
@@ -26,6 +27,7 @@ func newHeadlessApp(cfg Config) (*App, error) {
 		openDocs:   make(map[place]*document),
 		readingPos: make(map[place]readingPosition),
 		prefStore:  prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")},
+		autoStore:  automation.Store{Path: filepath.Join(cfg.ConfigDir, "automations.json")},
 		bin:        trashbin.Bin{Dir: filepath.Join(cfg.ConfigDir, "trash")},
 		qa:         qaState{secrets: prefs.Secrets{Dir: filepath.Join(cfg.ConfigDir, "credentials")}},
 		trashFile:  trashItemHeadless,
@@ -35,6 +37,7 @@ func newHeadlessApp(cfg Config) (*App, error) {
 	} else {
 		a.prefs, a.prefsBroken = &prefs.Prefs{Version: prefs.CurrentVersion}, true
 	}
+	a.loadAutomation()
 	a.systemLanguage = "zh-Hans"
 	a.applyLanguage()
 	st, err := a.store.Load()
@@ -150,6 +153,8 @@ func (a *App) handleControl(req ControlRequest) (any, error) {
 		return a.ctlDailyWrite(req.Params, false)
 	case "daily.prepend":
 		return a.ctlDailyWrite(req.Params, true)
+	case "automation.run":
+		return a.ctlAutomationRun(req.Params)
 	case "tasks.list":
 		return a.ctlTasksList(req.Params)
 	case "tasks.update":

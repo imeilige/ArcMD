@@ -245,6 +245,14 @@ func TestObsidianCLIEndToEndSpacesFilesDailyTasksGraphPropsTemplatesHistoryExpor
 	if code != 0 || !strings.HasSuffix(strings.TrimSpace(out), ".md") {
 		t.Fatalf("daily:path failed (%d): out=%q err=%q", code, out, errStr)
 	}
+	out, errStr, code = runTestCLI(t, cfg, "", "space=Work", "automation:run")
+	if code != 0 || !strings.Contains(out, "Created") {
+		t.Fatalf("automation:run failed (%d): out=%q err=%q", code, out, errStr)
+	}
+	out, errStr, code = runTestCLI(t, cfg, "", "space=Work", "automation:run", "json")
+	if code != 0 || !strings.Contains(out, `"created": false`) {
+		t.Fatalf("automation:run should be idempotent (%d): out=%q err=%q", code, out, errStr)
+	}
 	_, errStr, code = runTestCLI(t, cfg, "", "space=Work", "daily:append", `content=- [ ] Daily standup`)
 	if code != 0 {
 		t.Fatalf("daily:append failed (%d): %s", code, errStr)

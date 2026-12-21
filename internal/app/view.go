@@ -383,6 +383,7 @@ func (a *App) maintainWindow(c *ui.Context) {
 	a.replaceHistoryTick(c)
 	a.pluginSyncTick()
 	a.pluginUpdateTick()
+	a.automationTick()
 	a.styleConfigTick()
 	a.showNotices(c)
 }
