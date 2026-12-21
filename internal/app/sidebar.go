@@ -104,11 +104,7 @@ func (a *App) countVisibleSidebarRows(sp *space.Space, pins, nodes []*vault.Node
 			if count > limit {
 				return
 			}
-			if rootPins {
-				if sp.PinsCollapsed && !a.holdsOpen(sp, n.Path) {
-					continue
-				}
-			} else if a.hidden(sp, n) {
+			if !rootPins && a.hidden(sp, n) {
 				continue
 			}
 			count++
@@ -573,11 +569,6 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 							virt.beginSection("pinned")
 							slotHere := live && a.slot.active && a.slot.parent == pinRoot
 							for i, n := range pins {
-								// Folded, the section keeps only the pin holding the
-								// open document in sight.
-								if sp.PinsCollapsed && !a.holdsOpen(sp, n.Path) {
-									continue
-								}
 								if slotHere && !a.slot.emitted && a.slot.index <= i {
 									virt.step(rh, true)
 									a.dragSlot(0, pinRoot, a.slot.index, a.slot.self)
@@ -683,6 +674,10 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 		live, edit, dark             bool
 		darkness                     int
 		virtualized                  bool
+		// reveal is the row a path crumb asked for; it keeps the list
+		// rebuilding until that row is built and can scroll itself into
+		// sight (revealpath.go).
+		reveal string
 	}
 	ui.Themed(th).Key("theme").Style(style.Grow(1), style.MinHeight(0), style.Background(style.Transparent)).Children(func() {
 		// Cra's column: the header 8 DIPs under the favorites when shown, or
@@ -696,11 +691,11 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 				pad.Children(func() {
 					type headerState struct {
 						name, icon, symbol, edit string
-						collapsed, live          bool
+						live                     bool
 					}
 					ui.DynamicOn(func() headerState {
 						a.watchModel()
-						h := headerState{sp.Name, sp.Icon, sp.Symbol, "", sp.PinsCollapsed, isLive()}
+						h := headerState{sp.Name, sp.Icon, sp.Symbol, "", isLive()}
 						if f := &a.spaceForm; f.open && f.id == sp.ID {
 							h.edit = f.edit
 						}
@@ -719,12 +714,12 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 				pins := pinnedNodes(sp, nodes)
 				virt := a.countVisibleSidebarRows(sp, pins, nodes, sidebarVirtualThreshold) > sidebarVirtualThreshold
 				if !virt {
-					return treeState{treeEpoch: a.treeEpoch, live: isLive()}
+					return treeState{treeEpoch: a.treeEpoch, live: isLive(), reveal: a.revealRow}
 				}
 				lk := a.columnLook(sp)
 				return treeState{
 					"", a.sidebarRevision, a.treeEpoch, a.doc, a.renaming, sp.Name, a.sidebarDensity(), a.picksFingerprint(), isLive(), a.spaceForm.open,
-					lk.Dark, int(lk.darkness*100 + 0.5), true,
+					lk.Dark, int(lk.darkness*100 + 0.5), true, a.revealRow,
 				}
 			}, func(ts treeState) {
 				if ts.folder != "" {
@@ -1083,9 +1078,6 @@ func (a *App) buildSidebarSnapshot(sp *space.Space, live bool, rowEls map[string
 	// Collect pinned section.
 	slotPin := live && a.slot.active && a.slot.parent == pinRoot
 	for i, n := range pins {
-		if sp.PinsCollapsed && !a.holdsOpen(sp, n.Path) {
-			continue
-		}
 		if slotPin && !a.slot.emitted && a.slot.index <= i {
 			emitSlot(&snap.pinned, 0, pinRoot, a.slot.index, a.slot.self)
 			a.slot.emitted = true
@@ -1703,32 +1695,10 @@ func (a *App) spaceHeader(sp *space.Space, live bool) {
 		}
 		return t.TextMuted
 	}
-	collapsed := sp.PinsCollapsed
 	h.Children(func() {
 		icon := ui.Box().Key("header-icon").Style(style.Width(26), style.Height(26)).Style(style.Margin(0, 0, 0, 5), style.Align(style.Center), style.Justify(style.Center))
-		if live {
-			icon.Focusable().Style(style.Cursor(style.CursorPointer)).Role(ui.RoleButton).Label(i18n.T("折叠或展开置顶")).Expanded(!collapsed).Tooltip(i18n.T("折叠或展开置顶"))
-		}
 		icon.Children(func() {
-			hasIcon := sp.Icon != "" || sp.Symbol != ""
-			ui.DynamicOn(func() bool { return (live && lit.Get()) || collapsed && !hasIcon }, func(chevron bool) {
-				if chevron {
-					turn := float32(0)
-					if collapsed {
-						turn = -90
-					}
-					ui.Icon(iconChevronDown).Key("chevron").Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted)).
-						Style(style.Pose(style.Transform{Rotate: turn}), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseInOut}, Pose: true}))
-				} else {
-					spaceGlyph(sp.Icon, sp.Symbol, sp.Name, 14.5, style.Palette.Accent)
-				}
-			})
-		})
-		icon.OnClick(func() {
-			if live {
-				sp.PinsCollapsed = !sp.PinsCollapsed
-				a.saveState()
-			}
+			spaceGlyph(sp.Icon, sp.Symbol, sp.Name, 14.5, style.Palette.Accent)
 		})
 		f := &a.spaceForm
 		if live && f.open && f.id == sp.ID && f.edit == "name" {
@@ -2159,6 +2129,7 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 			})
 			a.rows = append(a.rows, rowFrame{rel: n.Path, parent: parent, index: index, depth: depth, dir: n.Dir, open: open, r: rb, el: row})
 		}
+		a.revealPendingRow(sp, n.Path, row)
 	}
 
 	if live && n.Dir && !sp.IsExternal() && !a.modalBlocksSidebarKeys() {

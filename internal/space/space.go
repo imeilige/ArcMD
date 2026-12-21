@@ -62,9 +62,6 @@ type Space struct {
 	// list, above its line, as Arc's pinned tabs and folders: paths in
 	// order.
 	Pins []string `json:"pins,omitempty"`
-	// PinsCollapsed folds the pinned section away, as a click on Arc's
-	// space header does: only the pin holding the open document shows.
-	PinsCollapsed bool `json:"pinsCollapsed,omitempty"`
 	// LastOpen is the document shown when the space was left.
 	LastOpen string `json:"lastOpen,omitempty"`
 	// ReadOnlyDocs holds the paths the reader locked locally. Older spaces
@@ -634,9 +631,9 @@ type State struct {
 // Version 4 moved each space's Pinned to the State's Favorites, which every
 // space shows. Version 5 added Space.Order, the order dragging leaves the
 // sidebar in, and State.FavoritesHintDismissed; older states have neither.
-// Version 6 added Space.Pins, what is pinned at the top of a space's list,
-// and Space.PinsCollapsed. Version 7 added State.Bookmarks, the places
-// marked in documents; older states have none. Version 8 added
+// Version 6 added Space.Pins, what is pinned at the top of a space's list.
+// Version 7 added State.Bookmarks, the places marked in documents; older
+// states have none. Version 8 added
 // Space.Sort, folders sorted by name or time. Version 9 adds the built-in
 // external space and its explicit ExternalFiles collection; older states
 // acquire it on the first external open. Version 10 added

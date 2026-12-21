@@ -50,7 +50,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "1.9.9"
+const Version = "1.9.10"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
@@ -483,6 +483,9 @@ type App struct {
 	readingPos         map[place]readingPosition
 	readingPosDirty    bool
 	fonts              fontState
+	// revealRow and revealSpace carry the sidebar row a path crumb asked for
+	// until the frame that builds it scrolls it into sight (revealpath.go).
+	revealRow, revealSpace string
 }
 
 // trashItem moves the file or folder at p to the system's trash.

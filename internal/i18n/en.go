@@ -713,7 +713,6 @@ var en = map[string]string{
 	"把文档拖到侧边栏顶部，或右键选择「添加到收藏」。收藏是全局的：无论在哪个空间，点一下磁贴就能打开它。": "Drag a document to the top of the sidebar, or right-click it and choose Add to Favorites. Favorites are global: from any space, one click on the tile opens it.",
 	"折叠/展开当前块":  "Fold/Unfold Current Block",
 	"折叠块":       "Toggle",
-	"折叠或展开置顶":   "Fold or unfold pins",
 	"拆分单元格":     "Split Cell",
 	"取消合并单元格":   "Unmerge Cell",
 	"水平对齐":      "Horizontal Align",
