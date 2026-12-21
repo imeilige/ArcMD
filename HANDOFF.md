@@ -87,11 +87,26 @@
 
 ## 1.9.7：去掉侧边栏折叠 + 路径可点（2026-12-21）
 
+- **已被 1.9.9 撤销**：用户随后确认 1.9.7 删错了——他要的是空间名前面那个 ∨ 按钮，不是侧边栏收起整套。侧边栏折叠在 1.9.9 恢复，1.9.10 只摘掉 ∨ 与 `PinsCollapsed`。
+
 - 侧边栏不再折叠（`9fbbfce`）：侧栏头部的「收起侧边栏」、折叠时工具栏与分屏面板的「展开侧边栏」、`⌘\`、左缘 peek 浮层、窄窗自动折叠、`sidebarClosed` / `noSidebarAutoPeek` 偏好与设置行全部删除；`folded()`、`narrow*`、`peek*`、`holdSidebarMenu` 一并清掉，dock 宽度只由拖拽与偏好决定。
 - 路径面包屑（`internal/app/revealpath.go`）：点空间名回到列表顶部并清空选中；点文件夹展开祖先与自身、选中该行并滚到视口中间；点文件名定位到文档行；点胶囊空白处仍开命令栏。收藏磁贴、分屏组、跨空间文档没有独立行时回落命令栏。外部空间的空间 crumb 显示文件夹名而不是绝对路径。
 - 已知取舍：`address` 外层改成 `RoleGroup`（嵌套 button 不合法，MyGo 又会把 button 子树从 a11y 树里裁掉），代价是胶囊本身不再是键盘焦点；真实 macOS a11y 树里 crumb 是否暴露给 VoiceOver 尚未逐项验证（Tester 里 `AccessByRole` 能取到）。
 
-## 验证结果（2026-12-21）
+## 1.9.10：空间头部图标不再折叠置顶（2026-12-21）
+
+- ① 去掉：`spaceHeader` 的图标恒画 `spaceGlyph`，不再悬停变 ∨、不再可点；`space.PinsCollapsed` 字段与侧栏、拖拽、多选、快照里的折叠分支删除，置顶区恒展开。测试新增 `TestHeaderIconDoesNotFoldPins`，删掉 `TestHeaderFoldsPins` / `TestFoldSlides`。
+- ② 保留：侧边栏收起（`⌘\`、`▯|` 按钮、左缘浮层、窄窗自动折叠）在 1.9.9 已随 revert 恢复，本次未动。
+- ③ 保留：`•••` 空间菜单未动。
+- 路径面包屑随 1.9.9 的 revert 一起被撤掉，本次重新加回（`internal/app/revealpath.go` + `view.go` 的 `address()` + `sidebar.go` 的 `treeState.reveal`）；顺带修掉一个只在恢复折叠后才暴露的问题：列表走 `rowEls` 快照路径时定位钩子没被调用，导致点文件名后不滚动，现在两分支都会调 `revealPendingRow`（`TestPathCrumbScrollsToDocument` 重新变绿）。
+
+## 验证结果（1.9.10）
+
+- 已测试（`416957c` 之后重跑）：`gofmt -l .` 无输出、`go vet ./...` 通过、`go test ./... -count=1` 全绿、`GOOS=linux/windows CGO_ENABLED=0 go build ./...` 通过。
+- 已打包：`dist/darwin-arm64/ArcMD.app`、`dist/darwin-arm64/arcmd-1.9.10-arm64.dmg`，`codesign --verify --deep --strict` 通过，Info.plist 版本 1.9.10，`dist/darwin-arm64/SHA256SUMS` 记录 `9c7acab203835c0e776fd24d56509ff1bc4ebe6edc66bbfc12f26a75add383fa`；已替换 `/Applications/ArcMD.app`（旧包移到 `/tmp/ArcMD-prev-*.app`）并重启。
+- 目检：Tester 快照 `/tmp/snap110/header-crumbs.png` 确认——侧栏顶部 ▯| 收起按钮回来了、空间名前的图标是绿色图标（没有 ∨）、路径行是 `Personal / Journal / 2026 / 2026-12 / Day.md` 逐段 crumb、Day 行选中。
+
+## 1.9.7 验证（历史）
 
 - 已测试（`dbe7155` 之后重跑）：`gofmt -l .` 无输出、`go vet ./...` 通过、`go test ./... -count=1` 全绿、`GOOS=linux/windows CGO_ENABLED=0 go build ./...` 通过。
 - 已打包：`dist/darwin-arm64/ArcMD.app`、`dist/darwin-arm64/arcmd-1.9.7-arm64.dmg`，`codesign --verify --deep --strict` 通过，Info.plist 版本 1.9.7，`dist/darwin-arm64/SHA256SUMS` 记录 `87a47062678b8dd3cc43394fbb986da7ae34435b1407379ad37cbe13c8befba1`；已替换 `/Applications/ArcMD.app`（旧包移到 `/tmp/ArcMD-prev-*.app`）并重启。
