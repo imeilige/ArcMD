@@ -2,7 +2,6 @@ package app
 
 import (
 	"testing"
-	"time"
 
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -42,7 +41,7 @@ func TestClearFormattingCommandBarShortcutAndSettings(t *testing.T) {
 		t.Fatalf("command bar altered block kind: %s", ed.Doc.Blocks[0].Kind)
 	}
 
-	// Undo restores styles, then ⇧⌘\ clears formatting without toggling the sidebar.
+	// Undo restores styles, then ⇧⌘\ clears formatting.
 	tt.Key(ui.Cmd, ui.KeyZ)
 	tt.Frame()
 	if ed.Doc.Blocks[0].Runs[0].Style.Link != "https://example.com" {
@@ -52,23 +51,9 @@ func TestClearFormattingCommandBarShortcutAndSettings(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyBackslash)
 	tt.Frame()
-	if a.sidebarHidden {
-		t.Fatal("⇧⌘\\ toggled the sidebar instead of clearing formatting")
-	}
 	if r := ed.Doc.Blocks[0].Runs[0]; r.Style != (model.Style{}) {
 		t.Fatalf("⇧⌘\\ did not clear formatting: %+v", r.Style)
 	}
-
-	// Plain ⌘\ still toggles the sidebar.
-	tt.Key(ui.Cmd, ui.KeyBackslash)
-	tt.Advance(time.Second)
-	tt.Frame()
-	if !a.sidebarHidden {
-		t.Fatal("⌘\\ stopped toggling the sidebar")
-	}
-	tt.Key(ui.Cmd, ui.KeyBackslash)
-	tt.Advance(time.Second)
-	tt.Frame()
 
 	// Settings lists "清除样式" under shortcuts and allows rebinding; English translation works.
 	a.openSettings(tabShortcuts)

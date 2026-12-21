@@ -50,7 +50,6 @@ var bindings = []binding{
 	{id: "new-folder", label: "新建文件夹", defaults: []editor.Combo{combo(ui.Cmd|ui.Shift, ui.KeyN)}},
 	{id: "daily", label: "今日笔记", defaults: []editor.Combo{combo(ui.Cmd|ui.Alt, ui.KeyT)}},
 	{id: "replace-all", label: "在所有文档中查找和替换", defaults: []editor.Combo{combo(ui.Cmd|ui.Shift, ui.KeyR)}},
-	{id: "sidebar", label: "收起/展开侧边栏", defaults: []editor.Combo{combo(ui.Cmd, ui.KeyBackslash)}},
 	{id: "focus", label: "专注模式", defaults: []editor.Combo{combo(ui.Cmd|ui.Shift, ui.KeyF)}},
 	{id: "settings", label: "设置", defaults: []editor.Combo{combo(ui.Cmd, ui.KeyComma)}},
 	{id: "source", label: "富文本 ⇄ Markdown 源码", defaults: []editor.Combo{combo(ui.Cmd|ui.Shift, ui.KeyM)}},
@@ -433,7 +432,7 @@ func shortcutGroupOf(b binding) string {
 		return "writing"
 	}
 	switch b.id {
-	case "sidebar", "focus", "source", "outline", "mindmap", "minimap", "full-width",
+	case "focus", "source", "outline", "mindmap", "minimap", "full-width",
 		"zoom-in", "zoom-out", "zoom-reset",
 		"split-add", "split-close", "split-next",
 		"bookmark", "bookmarks", "prev-bookmark", "next-bookmark", "comments":

@@ -199,16 +199,9 @@ type Prefs struct {
 	WindowMinWidth float32 `json:"windowMinWidth,omitempty"`
 	// SidebarWidth is the docked file sidebar's width. 0 keeps the default 230.
 	SidebarWidth float32 `json:"sidebarWidth,omitempty"`
-	// SidebarClosed folds the file sidebar away across launches; false keeps
-	// the sidebar open by default.
-	SidebarClosed bool `json:"sidebarClosed,omitempty"`
 	// FootprintClosed collapses the Space Desk writing-footprint heatmap; it is
 	// expanded by default.
 	FootprintClosed bool `json:"footprintClosed,omitempty"`
-	// NoSidebarAutoPeek disables the floating sidebar peek when hovering the
-	// window's left edge while the sidebar is folded; the sidebar then opens
-	// only when explicitly toggled.
-	NoSidebarAutoPeek bool `json:"noSidebarAutoPeek,omitempty"`
 	// PreferPresetPaper uses the selected swatch's background even when
 	// style.json specifies a paper color. Other style fields still apply.
 	PreferPresetPaper bool `json:"preferPresetPaper,omitempty"`

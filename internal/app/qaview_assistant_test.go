@@ -395,10 +395,7 @@ func TestAssistantPanelDragResizeClampResetAndPersist(t *testing.T) {
 		tt.Frame()
 		tt.Advance(slide)
 		tt.Frame()
-		dockTarget := float32(sidebarWidth)
-		if a.folded() {
-			dockTarget = 0
-		}
+		dockTarget := a.sidebarPaneWidth()
 		avail := max(float32(0), float32(winW)-dockTarget)
 		if a.qa.shown > avail || a.qa.shown <= 0 {
 			t.Fatalf("narrow window (w=%v) overflow: shown=%v avail=%v", winW, a.qa.shown, avail)

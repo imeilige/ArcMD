@@ -127,9 +127,6 @@ func TestSidebarDragResizeClampResetPeekAndLibrary(t *testing.T) {
 	tt.Frame()
 	tt.Advance(slide + 50*time.Millisecond)
 	tt.Frame()
-	if a.folded() {
-		t.Fatal("sidebar folded at 900")
-	}
 	want := float32(900) - sidebarMinDocWidth
 	if got := sidebarEdge(t, tt); !nearWidth(got, want) {
 		t.Fatalf("window clamp = %v, want %v", got, want)
@@ -202,44 +199,11 @@ func TestSidebarDragResizeClampResetPeekAndLibrary(t *testing.T) {
 		t.Fatalf("palette reset: edge=%v prefs=%v", sidebarEdge(t, tt), a.prefs.SidebarWidth)
 	}
 
-	// The floating peek uses the saved width and does not push the document.
+	// A saved width is what the dock shows, with no peek to work around.
 	a.setSidebarWidth(360)
 	tt.Frame()
-	tt.Click("收起侧边栏")
-	tt.Advance(slide)
-	tt.Frame()
-	if !a.folded() {
-		t.Fatal("collapse did not fold the sidebar")
-	}
-	if _, ok := tt.Find("调整侧边栏宽度"); ok {
-		t.Fatal("resize handle visible while the sidebar is folded")
-	}
-	foldedDoc, ok := tt.Find("文档路径")
-	if !ok {
-		t.Fatal("document path missing while folded")
-	}
-	tt.MoveTo(ui.Point{X: 3, Y: 400})
-	tt.Advance(time.Second)
-	if !a.peek {
-		t.Fatal("edge hover did not open the peek")
-	}
-	pin, ok := tt.Find("固定侧边栏")
-	if !ok || pin.X < 280 || pin.X > 360 {
-		t.Fatalf("peek did not use the saved width: %+v", pin)
-	}
-	if path, ok := tt.Find("文档路径"); !ok || path != foldedDoc {
-		t.Fatalf("peek moved the document: %+v -> %+v", foldedDoc, path)
-	}
-	tt.MoveTo(ui.Point{X: 900, Y: 400})
-	tt.Advance(time.Second)
-	if a.peek {
-		t.Fatal("peek stayed open after the pointer left")
-	}
-	tt.Key(ui.Cmd, ui.KeyBackslash)
-	tt.Advance(slide)
-	tt.Frame()
-	if a.folded() || !nearWidth(sidebarEdge(t, tt), 360) {
-		t.Fatalf("unfold did not restore 360: folded=%v edge=%v", a.folded(), sidebarEdge(t, tt))
+	if a.prefs.SidebarWidth != 360 || !nearWidth(sidebarEdge(t, tt), 360) {
+		t.Fatalf("saved width: edge=%v prefs=%v", sidebarEdge(t, tt), a.prefs.SidebarWidth)
 	}
 
 	// Library mode keeps its own width and has no file-sidebar handle.
@@ -269,38 +233,6 @@ func TestSidebarDragResizeClampResetPeekAndLibrary(t *testing.T) {
 	tt.Frame()
 	if a.prefs.SidebarWidth != 0 || a.prefs.EffectiveSidebarWidth() != prefs.DefaultSidebarWidth {
 		t.Fatalf("appearance reset kept sidebar width %v", a.prefs.SidebarWidth)
-	}
-}
-
-func TestWideSidebarDelaysAutoUnfold(t *testing.T) {
-	a, tt := newTestApp(t)
-	tt.Frame()
-	a.setSidebarWidth(400)
-	tt.Frame()
-	if a.folded() || !nearWidth(sidebarEdge(t, tt), 400) {
-		t.Fatalf("setup: folded=%v edge=%v", a.folded(), sidebarEdge(t, tt))
-	}
-	tt.Resize(840, 720)
-	tt.Frame()
-	tt.Advance(slide + 50*time.Millisecond)
-	tt.Frame()
-	if !a.folded() {
-		t.Fatal("expected the sidebar to fold below 900")
-	}
-	// 1200 is wide enough for the default 230 sidebar, but not for 400.
-	tt.Resize(1200, 720)
-	tt.Frame()
-	tt.Advance(slide + 50*time.Millisecond)
-	tt.Frame()
-	if !a.folded() {
-		t.Fatal("wide sidebar unfolded at 1200 and would squeeze the document")
-	}
-	tt.Resize(1400, 720)
-	tt.Frame()
-	tt.Advance(slide + 50*time.Millisecond)
-	tt.Frame()
-	if a.folded() || !nearWidth(sidebarEdge(t, tt), 400) {
-		t.Fatalf("unfold at 1400: folded=%v edge=%v", a.folded(), sidebarEdge(t, tt))
 	}
 }
 

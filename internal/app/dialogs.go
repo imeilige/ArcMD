@@ -126,13 +126,11 @@ func (a *App) finishSpaceEdit() {
 	a.cancelSpaceForm()
 }
 
-// revealSidebar docks the sidebar, where the space form is.
+// revealSidebar leaves focus mode and the library so the file sidebar,
+// where the space form lives, is on screen.
 func (a *App) revealSidebar() {
-	a.setSidebarHidden(false)
-	a.narrowShown = true
 	a.focus = false
 	a.clearLibraryState()
-	a.peek = false
 }
 
 // submitSpace makes or updates the space the form describes.

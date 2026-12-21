@@ -216,7 +216,7 @@ func (a *App) duplicateEntry(sp *space.Space, rel string) {
 	a.refreshTree()
 	a.refreshSearch()
 
-	sidebarVisible := sp == a.state.ActiveSpace() && !a.focus && (!a.folded() || a.peek)
+	sidebarVisible := sp == a.state.ActiveSpace() && !a.focus
 	if sidebarVisible {
 		a.renameIn(sp, to)
 		a.pendingDupUndo = &place{space: sp.ID, rel: to}

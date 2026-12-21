@@ -95,7 +95,7 @@ func TestPreviewCloses(t *testing.T) {
 
 // A mode shortcut leaves even a folder search kept open by typing.
 func TestModeSwitchDismissesFolderPreview(t *testing.T) {
-	for _, dest := range []string{"focus", "library", "folded"} {
+	for _, dest := range []string{"focus", "library"} {
 		t.Run(dest, func(t *testing.T) {
 			a, tt := newTestApp(t)
 			a.state.Favorites = nil
@@ -112,8 +112,6 @@ func TestModeSwitchDismissesFolderPreview(t *testing.T) {
 			}
 
 			switch dest {
-			case "folded":
-				tt.Key(ui.Cmd, ui.KeyBackslash)
 			case "focus":
 				tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
 			default:

@@ -803,8 +803,6 @@ func (a *App) toggleCommentsPanel() {
 		a.focus = false
 		a.clearLibraryState()
 		a.moreMenuOpen = false
-		a.peek = false
-		a.peekLeave = time.Time{}
 		d.commentsOpen = true
 	} else {
 		d.commentsOpen = !d.commentsOpen

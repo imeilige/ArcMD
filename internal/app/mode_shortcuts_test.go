@@ -225,34 +225,16 @@ func TestModeShortcutSidebarQASplitAndCreate(t *testing.T) {
 	tt.Resize(1360, 860)
 	tt.Frame()
 
-	// Focus mode -> sidebar shortcut exits focus and shows sidebar.
-	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
-	settle(tt)
-	tt.Key(ui.Cmd, ui.KeyBackslash)
-	settle(tt)
-	if a.focus || a.folded() || !tt.HasText("收藏") {
-		t.Fatalf("focus -> sidebar: focus=%v folded=%v", a.focus, a.folded())
-	}
-	if !tt.Focused("文档") {
-		t.Fatal("showing the sidebar from focus mode lost the typing focus")
-	}
-
-	// Open library -> sidebar shortcut closes library and folds sidebar;
-	// pressing sidebar shortcut again unfolds it.
+	// The library opens over the sidebar and the same shortcut closes it.
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyL)
 	settle(tt)
 	if !a.library.open {
 		t.Fatal("expected library open")
 	}
-	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyL)
 	settle(tt)
-	if a.library.open || !a.folded() {
-		t.Fatalf("library -> sidebar: library=%v folded=%v", a.library.open, a.folded())
-	}
-	tt.Key(ui.Cmd, ui.KeyBackslash)
-	settle(tt)
-	if a.folded() {
-		t.Fatal("second ⌘\\ did not unfold sidebar")
+	if a.library.open {
+		t.Fatal("library shortcut did not close the library")
 	}
 
 	// Focus mode -> QA shortcut exits focus and opens QA panel.
@@ -322,8 +304,8 @@ func TestModeShortcutSidebarQASplitAndCreate(t *testing.T) {
 	settle(tt)
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyN)
 	settle(tt)
-	if a.focus || a.library.open || a.folded() || a.renaming == "" {
-		t.Fatalf("new-folder from focus: focus=%v library=%v folded=%v renaming=%q", a.focus, a.library.open, a.folded(), a.renaming)
+	if a.focus || a.library.open || a.renaming == "" {
+		t.Fatalf("new-folder from focus: focus=%v library=%v renaming=%q", a.focus, a.library.open, a.renaming)
 	}
 	tt.Key(0, ui.KeyEscape)
 	settle(tt)

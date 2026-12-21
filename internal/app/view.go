@@ -24,10 +24,9 @@ const (
 	// sidebarWidth is the Zen profile's 230 CSS-pixel sidebar, used when
 	// prefs leave the width unset. A drag on the docked edge can change it.
 	sidebarWidth = 230
-	// slide is how long the sidebar takes to fold and unfold.
+	// slide is how long the dock takes to give the sidebar its width back
+	// when leaving focus mode or the library.
 	slide = 240 * time.Millisecond
-	// peekDelay lets the pointer cross the floating panel's small outer gap.
-	peekDelay = 160 * time.Millisecond
 )
 
 // Content returns the window's content: the view of the app.
@@ -55,7 +54,6 @@ func (a *App) View() {
 	a.windowWidth = c.Size().Peek().Width
 	ui.Watch(func() float32 { return c.Size().Get().Width }, func(w, _ float32) {
 		a.windowWidth = w
-		a.narrowTick(w)
 		a.modelChanged()
 	})
 	a.syncOpen()
@@ -157,9 +155,6 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 				if a.library.open {
 					return a.libraryWidth(c.Size().Get().Width)
 				}
-				if a.folded() {
-					return 0
-				}
 				return a.sidebarPaneWidth()
 			}
 			width := ui.AnimateTo(target, ui.Animation{Duration: slide, Ease: ui.EaseOut})
@@ -178,13 +173,13 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 						return
 					}
 					side := ui.Column().Key("side").Style(style.Width(func() float32 { a.watchModel(); return a.sidebarPaneWidth() }), style.Grow(1), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: librarySlideIn, Ease: ui.EaseOut}, Opacity: true}), style.Enter(style.Opacity(0)))
-					side.Children(func() { ui.Show(func() bool { return width.Get() > .5 }, func() { a.sidebar(false) }) })
+					side.Children(func() { ui.Show(func() bool { return width.Get() > .5 }, func() { a.sidebar() }) })
 				})
 			})
 			a.mainWithDock(width.Get)
 			ui.DynamicOn(func() bool {
 				a.watchModel()
-				return !a.library.open && !a.folded()
+				return !a.library.open
 			}, func(show bool) {
 				if show {
 					a.sidebarResizeHandle(width.Get)
@@ -193,7 +188,6 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 		})
 	})
 	a.mainWindowButtons()
-	a.modalView(func() bool { return a.folded() && !a.library.open && !a.focus && a.sidebarAutoPeekEnabled() }, a.peekSidebar)
 	type commentPopKey struct {
 		open, composing bool
 		doc             *document
@@ -487,7 +481,6 @@ func (a *App) shortcuts() {
 		a.commandShortcut("new-folder", func() { a.newFolder(a.currentDir()) })
 		a.commandShortcut("daily", func() { a.openDaily() })
 		a.commandShortcut("replace-all", func() { a.openReplaceAll() })
-		a.commandShortcut("sidebar", func() { a.toggleSidebar() })
 		modeShortcut("focus", a.toggleFocus)
 		a.commandShortcut("source", func() { a.toggleSource() })
 		a.commandShortcut("prev-space", func() { a.stepSpace(-1) })
@@ -567,59 +560,6 @@ func (a *App) currentDir() string {
 		return dir
 	}
 	return ""
-}
-
-// peekSidebar shows the folded sidebar over the content while the pointer
-// is at the window's left edge or over it, as Arc does.
-func (a *App) peekSidebar() {
-	c := ui.Current()
-	edge := ui.NewSignal(false)
-	panelHover := ui.NewSignal(false)
-	show := func() float32 {
-		a.watchModel()
-		over := edge.Get() || panelHover.Get()
-
-		switch {
-		case a.palette.open || a.settingsOpen || !a.sidebarAutoPeekEnabled():
-			a.peek = false
-			a.peekLeave = time.Time{}
-		case over || a.peekMenus > 0 || a.renaming != "":
-			a.peek = true
-			a.peekLeave = time.Time{}
-		case a.peek:
-			if a.peekLeave.IsZero() {
-				a.peekLeave = c.Now().Add(peekDelay)
-			}
-			if wait := a.peekLeave.Sub(c.Now()); wait > 0 {
-				a.wakeModelAfter(wait)
-			} else {
-				a.peek = false
-				a.peekLeave = time.Time{}
-			}
-		}
-		return b2f(a.peek)
-	}
-	progress := ui.AnimateTo(show, ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut})
-	pane := func() float32 { a.watchModel(); return a.sidebarPaneWidth() }
-	ui.Overlay(func() {
-		ui.Box().Key("peek-edge").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Width(func() float32 {
-			if progress.Get() > 0.001 {
-				return pane() + 12
-			}
-			return 8
-		})).OnHover(edge.Set)
-
-		panel := ui.Column().Key("peek").Style(style.Position(style.Absolute), style.Left(6), style.Top(6), style.Width(pane), style.Bottom(6), style.Radius(12), style.Background(func() style.Color { a.watchModel(); return a.look.opaqueTop() }), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 32, Spread: 0, Color: black.Alpha(0.28)}), style.Overflow(style.Clip)).Draw(func(p *ui.Painter, r ui.Rect) { a.look.paint(p, r, 12, false) })
-
-		panel.Style(style.X(func() float32 { return -(pane() + 24) * (1 - progress.Get()) })).Hidden(func() bool { return progress.Get() < 0.01 })
-		panel.OnHover(panelHover.Set)
-		// A right-click returns focus to the sidebar when its menu closes.
-		panel.FocusRing(false).OnMenuPress(func(ui.Point) {
-			panel.Focus(ui.FocusOptions{PreventScroll: true})
-		})
-		a.observeModel(panel)
-		panel.Children(func() { ui.Show(func() bool { return progress.Get() >= .01 }, func() { a.sidebar(true) }) })
-	})
 }
 
 // main is the toolbar over the card holding the open document.
@@ -712,7 +652,7 @@ func (a *App) mainWithDock(dock func() float32) {
 					}
 					return toolbarState{
 						rel: rel, presentation: a.pagePresentation(a.doc), doc: a.doc, library: a.library.open,
-						folded: a.folded(), news: a.updates.whatsNewOpen, zoom: a.pageZoom(), qa: a.qa.open,
+						news: a.updates.whatsNewOpen, zoom: a.pageZoom(), qa: a.qa.open,
 						commentsOpen: commentsOpen, commentsCount: commentsCount,
 						width: int(cw), panel: int(pw + 0.5), caption: a.captionWidth(), bar: c.TitleBar().Get(),
 						dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5),
@@ -877,14 +817,8 @@ func (a *App) tabBar() bool {
 		if a.rightPanelShown > 0.5 {
 			right = 0
 		}
-		// A folded sidebar leaves the window buttons over the left edge, so the
-		// tabs start after them and after the toolbar's expand button.
-		left := float32(0)
-		if a.folded() {
-			left = bar.Left + 4 + 30 + 2
-		}
 		row := ui.Row().Key("document-tabs-row").Style(
-			style.PaddingStart(left), style.Height(tabBarHeight), style.PaddingEnd(right),
+			style.Height(tabBarHeight), style.PaddingEnd(right),
 			style.MinWidth(0), style.Background(track), style.Overflow(style.Clip),
 		).Draw(func(paint *ui.Painter, r ui.Rect) {
 			paint.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, style.Palette.Border.Alpha(0.35), 0)
@@ -893,7 +827,7 @@ func (a *App) tabBar() bool {
 			// The strip's share of the row: all of it but the "+" button, the
 			// small gap before it and the tail a drag of the window needs.
 			avail := func() float32 {
-				return max(0, a.contentWidth(c)-left-right-tabNewWidth-tabGap-tabTail)
+				return max(0, a.contentWidth(c)-right-tabNewWidth-tabGap-tabTail)
 			}
 			// The strip as the space's tabs are now: it follows the tabs it
 			// holds, which the model tells of, and the width it was given.
@@ -1202,11 +1136,6 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 			a.moreMenu()
 			return
 		}
-		if a.folded() {
-			iconButtonWithTheme(t, "show-sidebar", iconSidebar, i18n.T("展开侧边栏"), a.withKey(i18n.T("展开侧边栏"), "sidebar"), false).OnClick(func() {
-				a.toggleSidebar()
-			})
-		}
 		if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
 			homeBtn := iconButtonWithTheme(t, "space-home", iconHome, i18n.T("空间书桌"), a.withKey(i18n.T("空间书桌"), "space-home"), false)
 			if !a.updates.whatsNewOpen && a.doc == nil && a.split == nil && !(a.spaceForm.open && a.spaceForm.id == "") {
@@ -1287,7 +1216,7 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 func (a *App) address(reserveDrag bool) {
 	c := ui.Current()
 	t := spaceTheme(a.baseTheme(c), a.look)
-	f := ui.Row().Key("address").Style(style.Shrink(1), style.MinWidth(0), style.Height(30), style.Radius(8), style.Padding(0, 8, 0, 8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("文档路径"))
+	f := ui.Row().Key("address").Style(style.Shrink(1), style.MinWidth(0), style.Height(30), style.Radius(8), style.Padding(0, 8, 0, 8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Role(ui.RoleGroup).Label(i18n.T("文档路径"))
 	if reserveDrag {
 		f.Style(style.MaxWidth(style.Percent(80)))
 	}
@@ -1321,16 +1250,7 @@ func (a *App) address(reserveDrag bool) {
 		}
 		fileIcon(a.doc.rel, a.iconTitle(a.doc.space.ID, a.doc.rel), 16)
 		sp := a.doc.space
-		parts := []string{sp.Name}
-		if dir := path.Dir(a.doc.rel); dir != "." {
-			parts = append(parts, strings.Split(dir, "/")...)
-		}
-		ui.Text(strings.Join(parts, " / ")+" /").Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-		tip := a.doc.rel
-		if sp.IsExternal() {
-			tip = sp.ExternalFiles[a.doc.rel]
-		}
-		ui.Text(path.Base(a.doc.rel)).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(tip)
+		a.pathCrumbs(t, sp, a.doc.rel)
 		d := a.doc
 		ui.DynamicOn(func() string {
 			a.watchModel()

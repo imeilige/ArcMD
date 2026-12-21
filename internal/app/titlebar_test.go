@@ -23,13 +23,10 @@ func titleBarTestApp(t *testing.T, mode string, width int, bar ui.TitleBar) (*Ap
 	tt.SetTitleBar(bar)
 	tt.Resize(float32(width), float32(760))
 	switch mode {
-	case "folded":
-		a.sidebarHidden = true
 	case "focus":
 		a.toggleFocus()
-	case "split", "split-folded", "split-vertical":
+	case "split", "split-vertical":
 		a.openSplit(a.state.ActiveSpace(), "Journal/Ideas.md", false, false)
-		a.sidebarHidden = mode == "split-folded"
 		a.split.vertical = mode == "split-vertical"
 	}
 	a.modelChanged()
@@ -51,7 +48,7 @@ func TestTitleBarControlsStayClear(t *testing.T) {
 		{"macos", ui.TitleBar{Height: 46, Left: 78}},
 		{"fullscreen", ui.TitleBar{}},
 	} {
-		for _, mode := range []string{"normal", "folded", "focus", "split", "split-folded", "split-vertical"} {
+		for _, mode := range []string{"normal", "focus", "split", "split-vertical"} {
 			for _, width := range []int{640, 1240} {
 				t.Run(fmt.Sprintf("%s/%s/%d", profile.name, mode, width), func(t *testing.T) {
 					a, tt := titleBarTestApp(t, mode, width, profile.bar)
@@ -65,9 +62,6 @@ func TestTitleBarControlsStayClear(t *testing.T) {
 						labels = []string{"退出专注模式"}
 					} else if a.split != nil {
 						labels = []string{"分屏 1 文档路径", "分屏 2 文档路径", "关闭分屏 1", "关闭分屏 2"}
-						if a.folded() {
-							labels = append(labels, "展开侧边栏", "更多")
-						}
 					}
 					for _, label := range labels {
 						r, ok := tt.Find(label)
@@ -154,10 +148,8 @@ func TestClientCaptionAlignmentAndInset(t *testing.T) {
 		whatsNew   bool
 	}{
 		{"normal", "normal", "更多", windowCaptionInset, false, false},
-		{"folded", "folded", "更多", windowCaptionInset, false, false},
 		{"focus", "focus", "退出专注模式", windowCaptionInset, false, false},
 		{"split", "split", "关闭分屏 2", windowCaptionInset + splitPaneBarInset, false, false},
-		{"split-folded", "split-folded", "更多", windowCaptionInset, false, false},
 		{"split-vertical", "split-vertical", "关闭分屏 1", windowCaptionInset + splitPaneBarInset, false, false},
 		{"qa", "normal", "关闭助手", windowCaptionInset, true, false},
 		{"split-whatsnew", "split", "更多", windowCaptionInset, false, true},
@@ -197,10 +189,6 @@ func TestClientCaptionAlignmentAndInset(t *testing.T) {
 				}
 				neighborLabel := tc.neighbor
 				rightInset := tc.rightInset
-				if a.splitViewActive() && a.folded() && !tc.qa {
-					neighborLabel = "更多"
-					rightInset = windowCaptionInset
-				}
 				neighbor, ok := tt.Find(neighborLabel)
 				if !ok {
 					t.Fatalf("neighbor button %q missing", neighborLabel)
@@ -408,7 +396,6 @@ func TestClientCaptionSnapshot(t *testing.T) {
 		{"normal-dark", "normal", true, false, false, false},
 		{"normal-dark-hover-close", "normal", true, false, true, false},
 		{"normal-light-maximized", "normal", false, false, false, true},
-		{"folded-dark", "folded", true, false, false, false},
 		{"focus-dark", "focus", true, false, false, false},
 		{"split-dark", "split", true, false, false, false},
 		{"split-light", "split", false, false, false, false},
@@ -442,7 +429,7 @@ func TestClientCaptionSnapshot(t *testing.T) {
 }
 
 func TestWindowsTitleBarFullscreen(t *testing.T) {
-	_, tt := titleBarTestApp(t, "folded", 1240, windowsTitleBar)
+	_, tt := titleBarTestApp(t, "normal", 1240, windowsTitleBar)
 	// Display scaling must not turn the native button reserve into pixels.
 	tt.SetScale(1.5)
 	before, ok := tt.Find("更多")
@@ -467,7 +454,7 @@ func TestWindowsTitleBarFullscreen(t *testing.T) {
 
 func TestWindowsTitleBarSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the Windows title bar layout")
-	for _, mode := range []string{"normal", "folded", "focus", "split", "split-folded"} {
+	for _, mode := range []string{"normal", "focus", "split"} {
 		for _, width := range []int{640, 1240} {
 			name := fmt.Sprintf("%s-%d", mode, width)
 			t.Run(name, func(t *testing.T) {
@@ -479,7 +466,7 @@ func TestWindowsTitleBarSnapshot(t *testing.T) {
 }
 
 func TestLongDocumentNameKeepsToolbarReachable(t *testing.T) {
-	a, tt := titleBarTestApp(t, "folded", 640, windowsTitleBar)
+	a, tt := titleBarTestApp(t, "normal", 640, windowsTitleBar)
 	a.doc.rel = "这是一篇标题很长很长的文档用于检查窄窗口中的工具栏不会丢失任何操作按钮.arcmd"
 	settle(tt)
 	for _, label := range []string{"文档路径", "更多格式", "更多"} {
@@ -493,7 +480,7 @@ func TestLongDocumentNameKeepsToolbarReachable(t *testing.T) {
 func TestLongTitleSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render long document names")
 	for _, width := range []int{640, 1240} {
-		a, tt := titleBarTestApp(t, "folded", width, windowsTitleBar)
+		a, tt := titleBarTestApp(t, "normal", width, windowsTitleBar)
 		a.doc.rel = "这是一篇标题很长很长的文档用于检查窄窗口中的工具栏不会丢失任何操作按钮.arcmd"
 		settle(tt)
 		savePNG(t, filepath.Join(dir, fmt.Sprintf("long-title-%d.png", width)), tt)
@@ -530,12 +517,10 @@ func TestToolbarKeepsWindowDragSpace(t *testing.T) {
 		dirtyDoc    bool
 		minDragRoom float32
 	}{
-		{"folded-normal-title", "folded", false, false, false, 400},
 		{"normal-sidebar-normal-title", "normal", false, false, false, 200},
-		{"folded-long-title", "folded", true, false, false, 120},
 		{"normal-sidebar-long-title", "normal", true, false, false, 80},
-		{"folded-empty-doc", "folded", false, true, false, 400},
-		{"folded-dirty-doc", "folded", false, false, true, 350},
+		{"normal-sidebar-empty-doc", "normal", false, true, false, 200},
+		{"normal-sidebar-dirty-doc", "normal", false, false, true, 100},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := titleBarTestApp(t, tc.mode, 1240, macBar)

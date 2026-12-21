@@ -162,14 +162,13 @@ func TestTourFromCommandBarAndSettings(t *testing.T) {
 	if a.tour.open {
 		t.Fatal("the tour shows without being asked")
 	}
-	a.toggleSidebar()
 	a.openPalette()
 	tt.Frame()
 	tt.Type("新手教程")
 	tt.Key(0, ui.KeyEnter)
 	settleTour(tt)
-	if !a.tour.open || a.palette.open || a.folded() {
-		t.Fatalf("command bar: tour %v, palette %v, folded %v", a.tour.open, a.palette.open, a.folded())
+	if !a.tour.open || a.palette.open {
+		t.Fatalf("command bar: tour %v, palette %v", a.tour.open, a.palette.open)
 	}
 	tt.Key(0, ui.KeyEscape)
 	settleTour(tt)
@@ -334,8 +333,11 @@ func TestTourPinsAfterScrolling(t *testing.T) {
 	tt.Resize(640, 420)
 	settleTour(tt)
 	card = checkTourCard(t, tt, tourSteps[5], 640, 420)
-	if a.tour.holed || abs32(card.X+card.W/2-320) > .5 {
-		t.Fatalf("hidden sidebar left a highlight %v or shifted card %v", a.tour.hole, card)
+	if !a.tour.holed {
+		t.Fatal("the docked sidebar row lost its highlight in a narrow window")
+	}
+	if card.X < 0 || card.X+card.W > 640 || card.Y < 0 || card.Y+card.H > 420 {
+		t.Fatalf("tour card %v runs outside the 640x420 window", card)
 	}
 }
 

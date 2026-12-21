@@ -184,29 +184,6 @@ func TestFoldersRenameAndMove(t *testing.T) {
 	}
 }
 
-func TestSidebarFolds(t *testing.T) {
-	a, tt := newTestApp(t)
-	tt.Key(ui.Cmd, ui.KeyBackslash)
-	tt.Advance(time.Second)
-	tt.Frame()
-	if !a.sidebarHidden || tt.HasText("Journal") {
-		t.Fatalf("sidebar still shows: %v", a.sidebarHidden)
-	}
-	// Pointing at the window's left edge peeks at it.
-	tt.MoveTo(ui.Point{X: 3, Y: 400})
-	tt.Frame()
-	tt.Advance(time.Second)
-	tt.Frame()
-	if !a.peek || !tt.HasText("Journal") {
-		t.Errorf("no peek: %v", a.peek)
-	}
-	tt.MoveTo(ui.Point{X: 900, Y: 400})
-	tt.Advance(peekDelay + time.Millisecond)
-	if a.peek {
-		t.Error("peek stayed as the pointer left")
-	}
-}
-
 func TestSpacesSwitchAndRemember(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.state.Favorites = nil // a favorite would stay open across the switch

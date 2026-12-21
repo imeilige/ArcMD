@@ -94,17 +94,14 @@ func TestLibrarySpaces(t *testing.T) {
 }
 
 // The rail switches pages, and the library reopens on the page last
-// shown; the plugins page lists official plugins; it opens over a
-// folded sidebar.
+// shown; the plugins page lists official plugins.
 func TestLibraryPages(t *testing.T) {
 	a, tt := libraryApp(t)
 	wireCloudSyncMock(t, a)
-	a.toggleSidebar()
-	settle(tt)
 	a.toggleLibrary()
 	settle(tt)
 	if _, ok := tt.Find("最近删除"); !ok {
-		t.Fatal("the folded sidebar hides the library")
+		t.Fatal("the library did not open over the sidebar")
 	}
 	if err := tt.Click("插件"); err != nil {
 		t.Fatal(err)

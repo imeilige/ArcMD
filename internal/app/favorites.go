@@ -291,7 +291,6 @@ func (a *App) favoriteTile(i int, f space.Favorite, grid *ui.Memo[favoriteGrid],
 		a.renameUnder(tile)
 	}
 	a.contextMenu(tile, func(m *editor.PopupMenu) {
-		a.holdSidebarMenu()
 		menuItem(m, iconColumns2, i18n.T("在分屏中打开")).Disabled(sp == nil || a.doc == nil && a.split == nil).OnClick(func() {
 			a.openSplit(sp, f.Path, false, false)
 		})

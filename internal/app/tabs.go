@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -401,8 +400,6 @@ func (a *App) openHomeTab(newTab bool) {
 	a.focus = false
 	a.clearLibraryState()
 	a.moreMenuOpen = false
-	a.peek = false
-	a.peekLeave = time.Time{}
 	s := a.session(sp.ID)
 	var p place
 	if !newTab {

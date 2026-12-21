@@ -5,58 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
-
-func TestNarrowWindowWideningHysteresisKeepsBodyWide(t *testing.T) {
-	a, tt := newTestApp(t)
-	tt.Frame()
-
-	// Narrow below 900 folds the sidebar away.
-	tt.Resize(840, 720)
-	tt.Frame()
-	tt.Advance(slide + 50*time.Millisecond)
-	tt.Frame()
-	if !a.folded() {
-		t.Fatal("expected sidebar folded below narrowWidth")
-	}
-	surface840, ok := tt.Find("文档")
-	if !ok {
-		t.Fatal("missing document surface at 840")
-	}
-
-	// Widening into 900..1139 keeps the sidebar folded so the page grows wider
-	// instead of shrinking by 230 DIP as soon as 900 is crossed.
-	tt.Resize(1020, 720)
-	tt.Frame()
-	tt.Advance(slide + 50*time.Millisecond)
-	tt.Frame()
-	if !a.folded() {
-		t.Fatal("sidebar unfolded prematurely at 1020 and squeezed the body")
-	}
-	surface1020, _ := tt.Find("文档")
-	if surface1020.W <= surface840.W+100 {
-		t.Fatalf("widening window from 840 to 1020 did not widen document surface: %v -> %v", surface840.W, surface1020.W)
-	}
-
-	// Widening past the default sidebar's unfold width (1140+) brings the sidebar back while
-	// keeping the document card wider than it was at 840.
-	tt.Resize(1200, 720)
-	tt.Frame()
-	tt.Advance(slide + 50*time.Millisecond)
-	tt.Frame()
-	if a.folded() {
-		t.Fatal("sidebar did not unfold once wide enough at 1200")
-	}
-	surface1200, _ := tt.Find("文档")
-	if surface1200.W < surface840.W {
-		t.Fatalf("unfolding sidebar at 1200 made document narrower than at 840: %v < %v", surface1200.W, surface840.W)
-	}
-}
 
 func TestAutosaveToggleAndUnsavedPrompt(t *testing.T) {
 	a, tt := newTestApp(t)
