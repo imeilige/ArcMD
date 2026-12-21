@@ -2,7 +2,7 @@
   "name": "ArcMD",
   "slug": "arcmd",
   "identifier": "com.cizai.arcmd",
-  "version": "1.9.8",
+  "version": "1.9.9",
   "license": "MIT",
   "copyright": "Copyright (c) 2026 ArcMD contributors",
   "icon": "resources/icon.png",
@@ -56,10 +56,7 @@
   ],
   "macos": {
     "icon": "resources/icon.icns",
-    "signingIdentity": "Developer ID Application: Shanghai Lianjue Ludong Technology Co., Ltd. (SG699GQAR9)",
-    "notarize": {
-      "keychainProfile": "arcmd-notary"
-    }
+    "signingIdentity": "Apple Development: m@zhangguoli.cn (7R7W6ZS8SW)"
   },
   "linux": {
     "webview": false,

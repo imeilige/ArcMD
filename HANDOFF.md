@@ -7,6 +7,15 @@
 - 分支：`personal/next`，基线 `upstream/main@a25af9b`。
 - 推送目标：仅 `origin`（`git@github.com:imeilige/ArcMD.git`）；禁止推 `upstream`。
 
+## 1.9.9：恢复侧边栏折叠与个人签名（2026-12-21）
+
+- 用户确认 ArcMD 只在本机自用，不分发。`mygo.json` 的 `signingIdentity` 固定为 `Apple Development: m@zhangguoli.cn (7R7W6ZS8SW)`，删除 `notarize`，默认构建不再要求 Developer ID 或公证凭据。
+- 撤销 1.9.7 的侧边栏折叠移除（`2028865`），恢复侧栏折叠、`⌘\`、左缘浮层、窄窗自动折叠与 `sidebarClosed` / `noSidebarAutoPeek`；路径行恢复为单行「空间 / 文件夹 / 文件」文本。与自动化冲突的 `internal/app/app.go` 初始化已同时保留 `a.loadAutomation()` 和 `a.sidebarHidden = a.prefs.SidebarClosed`。
+- 1.9.8 的每日日记自动化保留，目标已存在时不覆盖，设置入口仍是「日记 › 自动创建」。
+- 验证：`./tools/gofmt --check .`、`go vet ./...`、`go test ./... -count=1 -timeout 20m`、Linux/Windows 交叉编译全部通过；快照沿用 1.9.8 的每日日记自动化截图。
+- 打包：`CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.14 build` 默认通过（无需 `-sign` / `-skip-notarize`）。产物 `dist/darwin-arm64/ArcMD.app`、`arcmd-1.9.9-arm64.dmg`、`SHA256SUMS`；二进制 SHA-256 `c192e9151bc02caaa0650cdcce239201136cfd8183f149bab9bed66521869b25`，DMG SHA-256 `69a450a374519c148aa39ec93c007b3d07547d7b433b2841a16b15aaccc6dceb`；`codesign --verify --deep --strict` 通过，版本 1.9.9，DMG 内含 `ArcMD.app` 与 `/Applications` 快捷方式。
+- 1.9.8 备份在 `/Users/guoli/Documents/ArcMD-builds/pre-1.9.9-20261221/ArcMD.app`；旧安装包移到 `/tmp/ArcMD-1.9.8-installed-20261221.app`。已安装并重启 `/Applications/ArcMD.app`（PID `93594`），签名、版本和二进制 SHA 与 `dist` 一致，`spaces.json` 仍为 version 15 且 1 个空间，`crash.log` 为 0 字节。
+
 ## 1.9.8：每日日记自动化（2026-12-21）
 
 - 从 `codex/personal`（1.7.0 / MyGo v0.11.1）移植到 `personal/next`（MyGo v1.0.0-beta.14）：`internal/tasks`、`internal/mcpclient`、`internal/automation` 保持纯领域包；`internal/app/automation.go` 按新 MyGo API 重写，设置页在 `internal/app/dailysettings_automation.go`，入口是「设置 › 日记 › 自动创建」。
@@ -22,7 +31,7 @@
 
 - 产物固定在 `dist/darwin-arm64/`：`ArcMD.app`、`arcmd-1.9.8-arm64.dmg`、`SHA256SUMS`。二进制 SHA-256 `578ead5a25bba44f37e65993fb9cc45b84f98f626a639b8f4e5400e5afc9700d`，DMG SHA-256 `d374508ca29077bfb3a7e68904d7f581609496d1ae07dda05787aeb3e348cf26`；`codesign --verify --deep --strict` 通过，版本 1.9.8，`com.cizai.arcmd`，DMG 内含 `ArcMD.app` 与 `/Applications` 快捷方式。
 - 1.9.7 备份在 `/Users/guoli/Documents/ArcMD-builds/pre-1.9.8-20261221/ArcMD.app`；旧安装包移到 `/tmp/ArcMD-1.9.7-installed-20261221.app`。已安装并重启 `/Applications/ArcMD.app`，签名、版本和二进制 SHA 与 `dist` 一致，`spaces.json` 仍为 version 15 且 1 个空间，`crash.log` 为 0 字节。
-- 待决定：`mygo.json` 的 `signingIdentity` 仍是失效的 `Developer ID Application: Shanghai Lianjue Ludong Technology Co., Ltd. (SG699GQAR9)`。改成开发证书会改变正式分发签名，先不改，等确认。
+- 签名已由 1.9.9 接手：改为本机 Apple Development 证书并移除公证配置；这个个人分支不再以正式分发为目标。
 
 ## 已确认的决定
 

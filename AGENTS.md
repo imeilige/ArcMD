@@ -8,6 +8,8 @@ ArcMD 是一个开源的原生富文本文档编辑器，交互和气质参考 A
 
 新增功能、设置页、对话框和较大改动一律从 `personal/next` 开始（worktree `/Users/guoli/Projects/github.com/imeilige/ArcMD-next`）。`/Users/guoli/Projects/github.com/imeilige/ArcMD` 的 `codex/personal` 是 1.7.0 旧线（MyGo v0.11.1），只作历史参考；本机运行数据已是 `spaces.json` v15，旧线只理解 v14，不能用来加载或替换当前应用。
 
+本分支只在本机个人使用，不分发：macOS 默认用 `Apple Development: m@zhangguoli.cn (7R7W6ZS8SW)` 签名，不配置公证；默认 `mygo build` 的产物打包后直接替换 `/Applications/ArcMD.app`。
+
 ## 技术栈
 
 | 项 | 版本 / 说明 |
