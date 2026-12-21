@@ -7,6 +7,23 @@
 - 分支：`personal/next`，基线 `upstream/main@a25af9b`。
 - 推送目标：仅 `origin`（`git@github.com:imeilige/ArcMD.git`）；禁止推 `upstream`。
 
+## 1.9.8：每日日记自动化（2026-12-21）
+
+- 从 `codex/personal`（1.7.0 / MyGo v0.11.1）移植到 `personal/next`（MyGo v1.0.0-beta.14）：`internal/tasks`、`internal/mcpclient`、`internal/automation` 保持纯领域包；`internal/app/automation.go` 按新 MyGo API 重写，设置页在 `internal/app/dailysettings_automation.go`，入口是「设置 › 日记 › 自动创建」。
+- 设计不绑定滴答清单：MCP 命令、参数、工具、工具参数、任务数组路径和状态映射均可配置；来源状态先归一为 `todo` / `in_progress` / `waiting` / `done` / `canceled` / `deferred`，再由处置策略决定「移除 / 归档 / 仍然带入」。已完成和已废弃默认移除，规则可在设置里分别调整。
+- 每日生成只新建目标日记，已存在时绝不覆盖；上一篇日记或模板作为正文来源，外部 MCP 任务每次重新取快照，并用 `<!-- arcmd:mcp-source -->` 标记整段重建。应用关闭时不运行；`arcmd automation:run` 可交给系统定时任务，窗口打开时经 IPC 同步运行，失败 10 分钟后重试。
+- 验证：`gofmt -l .` 无输出，`go vet ./...`、`go test ./... -count=1 -timeout 15m`、Linux/Windows 交叉编译全部通过；快照 `/tmp/nextshots/settings-daily-automation.png`、`settings-daily-mcp-json.png`、`settings-daily-en.png` 已目检。
+- 打包：`mygo.json` 里的 `Developer ID Application` 身份在本机钥匙串中已不存在，使用现有开发证书构建：
+
+  ```sh
+  CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.14 build \
+    -sign "Apple Development: m@zhangguoli.cn (7R7W6ZS8SW)" -skip-notarize
+  ```
+
+- 产物固定在 `dist/darwin-arm64/`：`ArcMD.app`、`arcmd-1.9.8-arm64.dmg`、`SHA256SUMS`。二进制 SHA-256 `578ead5a25bba44f37e65993fb9cc45b84f98f626a639b8f4e5400e5afc9700d`，DMG SHA-256 `d374508ca29077bfb3a7e68904d7f581609496d1ae07dda05787aeb3e348cf26`；`codesign --verify --deep --strict` 通过，版本 1.9.8，`com.cizai.arcmd`，DMG 内含 `ArcMD.app` 与 `/Applications` 快捷方式。
+- 1.9.7 备份在 `/Users/guoli/Documents/ArcMD-builds/pre-1.9.8-20261221/ArcMD.app`；旧安装包移到 `/tmp/ArcMD-1.9.7-installed-20261221.app`。已安装并重启 `/Applications/ArcMD.app`，签名、版本和二进制 SHA 与 `dist` 一致，`spaces.json` 仍为 version 15 且 1 个空间，`crash.log` 为 0 字节。
+- 待决定：`mygo.json` 的 `signingIdentity` 仍是失效的 `Developer ID Application: Shanghai Lianjue Ludong Technology Co., Ltd. (SG699GQAR9)`。改成开发证书会改变正式分发签名，先不改，等确认。
+
 ## 已确认的决定
 
 1. 下方「保留」清单全部保留。
