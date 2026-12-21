@@ -59,8 +59,18 @@
 
 ## 验证结果（2026-12-20）
 
-- 已测试（`f2f2408` 之后重跑）：`gofmt -l .` 无输出、`go vet ./...` 通过、`go test ./... -count=1` 全绿、`GOOS=linux/windows CGO_ENABLED=0 go build ./...` 通过。
-- 已打包：`dist/darwin-arm64/ArcMD.app`、`dist/darwin-arm64/arcmd-1.9.6-arm64.dmg`，`codesign --verify --deep --strict` 通过，Info.plist 版本 1.9.6，`dist/darwin-arm64/SHA256SUMS` 记录 `934aeb86d2468b12814f00d1f04aca5416d0db02182255c0b4247f63565c7dbd`；已替换 `/Applications/ArcMD.app`（旧包移到 `/tmp/ArcMD-prev-*.app`）并重启，实机截图 `/tmp/arcmd-live-196.png` 确认足迹默认展开、文件夹近况消失、标签收窄到最小宽度且末端「＋」在位、桌宠不再出现。
+## 1.9.7：去掉侧边栏折叠 + 路径可点（2026-12-21）
+
+- 侧边栏不再折叠（`9fbbfce`）：侧栏头部的「收起侧边栏」、折叠时工具栏与分屏面板的「展开侧边栏」、`⌘\`、左缘 peek 浮层、窄窗自动折叠、`sidebarClosed` / `noSidebarAutoPeek` 偏好与设置行全部删除；`folded()`、`narrow*`、`peek*`、`holdSidebarMenu` 一并清掉，dock 宽度只由拖拽与偏好决定。
+- 路径面包屑（`internal/app/revealpath.go`）：点空间名回到列表顶部并清空选中；点文件夹展开祖先与自身、选中该行并滚到视口中间；点文件名定位到文档行；点胶囊空白处仍开命令栏。收藏磁贴、分屏组、跨空间文档没有独立行时回落命令栏。外部空间的空间 crumb 显示文件夹名而不是绝对路径。
+- 已知取舍：`address` 外层改成 `RoleGroup`（嵌套 button 不合法，MyGo 又会把 button 子树从 a11y 树里裁掉），代价是胶囊本身不再是键盘焦点；真实 macOS a11y 树里 crumb 是否暴露给 VoiceOver 尚未逐项验证（Tester 里 `AccessByRole` 能取到）。
+
+## 验证结果（2026-12-21）
+
+- 已测试（`dbe7155` 之后重跑）：`gofmt -l .` 无输出、`go vet ./...` 通过、`go test ./... -count=1` 全绿、`GOOS=linux/windows CGO_ENABLED=0 go build ./...` 通过。
+- 已打包：`dist/darwin-arm64/ArcMD.app`、`dist/darwin-arm64/arcmd-1.9.7-arm64.dmg`，`codesign --verify --deep --strict` 通过，Info.plist 版本 1.9.7，`dist/darwin-arm64/SHA256SUMS` 记录 `87a47062678b8dd3cc43394fbb986da7ae34435b1407379ad37cbe13c8befba1`；已替换 `/Applications/ArcMD.app`（旧包移到 `/tmp/ArcMD-prev-*.app`）并重启。
+- 目检：`/tmp/crumbshots/crumbs.png`（Tester 快照）确认路径为 `Personal / Journal / 2026 / 2026-12 / Day.md`、侧栏无折叠按钮、Day 行被选中；实机 `/tmp/arcmd-live-197.png`、`/tmp/arcmd-path.png` 确认路径行与侧栏头部形态。
+- 未在实机逐点点击验证 crumb：该屏幕区域被另一个常驻浮层应用（HealthTick 的悬浮窗口，也就是截图里那只企鹅）遮挡，System Events 的点击会落到它上面；行为由 `internal/app/revealpath_test.go` 覆盖。
 - 未测试：真实 macOS 窗口内逐项点击（标签拖拽手感、Space Home 标签、引用折叠、搜索规则设置页、今日笔记设置、查找/替换历史）；未做真机多屏/全屏切换目检。
 - 签名说明：本机只有 `Apple Development` 身份，没有 `Developer ID Application`，因此 DMG 用开发证书签名、`-skip-notarize` 跳过公证；正式分发前需用 Developer ID 重签并公证。
 - 本机可用的签名身份现在是 `Apple Development: m@zhangguoli.cn (7R7W6ZS8SW)`；文档里早先记录的 `guoli.vip@gmail.com` 已不存在，用旧串会报 `no identity found`。
